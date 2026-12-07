@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.1.15";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-07 10:55:00";
-  const SYSTEM_APP_RELEASE_NOTES = "人員與權限設定保存前新增前後差異明細比對、信箱共用白名單提醒與重複信箱警告";
+  const SYSTEM_APP_VERSION = "v1.1.16";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-07 17:25:00";
+  const SYSTEM_APP_RELEASE_NOTES = "修復 ERP 三表上傳併發互蓋、改為等待雲端同步並誠實回報、重整保留三表狀態與清空同步雲端";
 
   // 通行證安全暫存輔助函式：優先使用關閉分頁即清除之 sessionStorage，並自動無痛移轉既有 localStorage 通行證
   function getStoredGoogleAccessToken() {
@@ -3163,7 +3163,8 @@ document.addEventListener("DOMContentLoaded", () => {
         throw new Error("尚未取得 Google 登入通行證，請先完成 Google 帳號登入");
       }
       const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-      const timer = controller ? setTimeout(() => controller.abort(), 20000) : null;
+      const timeoutMs = action === "admin_upload_forecast_base" ? 45000 : 20000;
+      const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
       try {
         const resp = await origFetch(targetUrl, {
           method: "POST",
@@ -20193,8 +20194,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-07）｜人員設定保存前前後差異比對、共用白名單與重複信箱警示</span>
-        <span class="help-changelog-tag">最新版本・白名單防誤改升級</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-07）｜ERP 三表上傳排隊鎖、等待雲端同步誠實回報、狀態持久化與清空同步雲端</span>
+        <span class="help-changelog-tag">最新版本・三表穩定同步升級</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. 先前上傳 ERP 三表時，本機寫入後將整包底數送往 Google 雲端採背景非同步執行且無排隊鎖；若連續選檔上傳三張表，三筆雲端請求同時競爭可能互相覆蓋，甚至雲端逾時或失敗時畫面仍顯示「匯入成功」，導致重整後客戶與注文殘消失。<br>
+          2. 網頁重新整理後，三個上傳欄位一率顯示「尚未匯入」，無法得知雲端目前是否存有完整三表；且重選同名檔案不會觸發上傳。<br>
+          3. 「清空底數」原本僅清本機暫存而未同步清空雲端，導致重整後舊殘缺資料再度出現。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/js/app.js</code>：升級頂端 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.1.16</code>；於 <code>callCloudGatewayAction</code> 將 <code>admin_upload_forecast_base</code> 逾時延長至 45 秒；於 <code>initSalesForecastModule</code> 新增 <code>isErpUploading</code> 排隊鎖、<code>setErpUploadControlsDisabled</code>、<code>summarizeErpBaseStats</code>、<code>refreshErpImportStatusFromCache</code> 與 <code>runQueuedErpUpload</code>；改寫 <code>persistErpBaseToStoreAndCloud</code> 實際等待雲端回傳並顯示三表合計健康摘要（失敗明確紅字告警）；修正 <code>btnConfirmClearFcBase</code> 同步清空雲端；於 <code>buildForecastComputedModel</code> 補回 <code>effectivePrevYm</code> 並於逐戶卡片顯示實際前期月份。<code>buildShihlinForecastMatrixXlsxBytes</code> 與 <code>renderMatrixPreviewTable</code> 維持完全不變。<br>
+          2. <code>web/index.html</code> &amp; <code>web/sw.js</code>：同步版本號與快取參數至 <code>v1.1.16</code>（<code>20261207_v1_1_16</code>），並更新清空確認提示說明。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>排隊保護與誠實同步</strong>：任一 ERP 檔案解析與雲端同步期間暫鎖其餘選檔與清空鈕，必須等 Google 雲端確認寫入成功才解鎖並顯示綠燈；若雲端同步失敗立即以紅字告知，絕不假裝成功。<br>
+          2. <strong>權限隔離與清空把關</strong>：清空底數與讀取全區狀態僅限經核驗之真實管理員或區域主管執行；單一業務畫面記憶體維持僅保留該業務切片，絕不因刷新狀態而洩漏他人底數。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 若後續要測試連續重傳同檔名之 ERP 報表，<code>runQueuedErpUpload</code> 於 <code>finally</code> 已自動清空 <code>input.value</code>，可直接重選同名檔案觸發解析。<br>
+          2. 逐戶卡片顯示之「前期實績 (N月)」由 <code>effectivePrevYm</code> 自動對應最新已結帳月份，若預測前月已有結帳資料會優先採用前月。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.1.15（2026-12-07）｜人員設定保存前前後差異比對、共用白名單與重複信箱警示</span>
+        <span class="help-changelog-tag">歷史版本・白名單防誤改升級</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">
@@ -27841,24 +27872,147 @@ document.addEventListener("DOMContentLoaded", () => {
       return parsed?.firstSheetRows || [];
     }
 
+    let isErpUploading = false;
+
+    function setErpUploadControlsDisabled(disabled, busyMsg = "") {
+      const clearBtn = document.getElementById("btnFcClearBase");
+      [fileInvoice, fileAnnual, fileBacklog, clearBtn].forEach(el => {
+        if (el) el.disabled = !!disabled;
+      });
+      if (disabled && summaryBanner && busyMsg) {
+        summaryBanner.textContent = busyMsg;
+        summaryBanner.classList.remove("is-ok", "is-err");
+      }
+    }
+
+    function summarizeErpBaseStats(baseObj) {
+      const baseMap = baseObj?.base_by_sales || {};
+      const salesKeys = Object.keys(baseMap);
+      let invSalesCount = 0;
+      let invSumK = 0;
+      let annCustCount = 0;
+      let annTwdSum = 0;
+      let bkCustCount = 0;
+      let bkTwdSum = 0;
+
+      salesKeys.forEach(sName => {
+        const sNode = baseMap[sName];
+        if (!sNode || typeof sNode !== "object") return;
+        const invMap = sNode.invoice_prev_by_prod || {};
+        const invVals = Object.values(invMap).map(v => Number(v) || 0).filter(v => v !== 0);
+        if (invVals.length > 0) {
+          invSalesCount++;
+          invVals.forEach(v => { invSumK += v; });
+        }
+        Object.values(sNode.customers || {}).forEach(cObj => {
+          const prods = Object.values(cObj?.by_prod || {});
+          let hasAnn = false;
+          let hasBk = false;
+          prods.forEach(p => {
+            const ann = Number(p?.annual_twd) || 0;
+            if (ann !== 0 || Object.keys(p?.by_ym_twd || {}).length > 0) {
+              hasAnn = true;
+              annTwdSum += ann;
+            }
+            Object.values(p?.backlog_ym_twd || {}).forEach(bv => {
+              const n = Number(bv) || 0;
+              if (n > 0) {
+                hasBk = true;
+                bkTwdSum += n;
+              }
+            });
+          });
+          if (hasAnn) annCustCount++;
+          if (hasBk) bkCustCount++;
+        });
+      });
+
+      return {
+        salesCount: salesKeys.length,
+        invSalesCount,
+        invSumK: Math.round(invSumK),
+        annCustCount,
+        annSumK: Math.round(annTwdSum / 1000),
+        bkCustCount,
+        bkSumK: Math.round(bkTwdSum / 1000)
+      };
+    }
+
+    function refreshErpImportStatusFromCache(targetBaseObj = null) {
+      const stats = summarizeErpBaseStats(targetBaseObj || fcErpBaseCache);
+      if (statInvoice) {
+        statInvoice.textContent = stats.invSalesCount > 0
+          ? `已載入（${stats.invSalesCount} 位業務，合計 ${stats.invSumK.toLocaleString()} 千元）`
+          : "尚未匯入";
+      }
+      if (statAnnual) {
+        statAnnual.textContent = stats.annCustCount > 0
+          ? `已載入（${stats.annCustCount.toLocaleString()} 家客戶，合計 ${stats.annSumK.toLocaleString()} 千元）`
+          : "尚未匯入";
+      }
+      if (statBacklog) {
+        statBacklog.textContent = stats.bkCustCount > 0
+          ? `已載入（${stats.bkCustCount.toLocaleString()} 家客戶，欠貨 ${stats.bkSumK.toLocaleString()} 千元）`
+          : "尚未匯入";
+      }
+      if (summaryBanner && !isErpUploading && !summaryBanner.classList.contains("is-err")) {
+        const curTxt = String(summaryBanner.textContent || "");
+        const hasAny = stats.invSalesCount > 0 || stats.annCustCount > 0 || stats.bkCustCount > 0;
+        if (hasAny && (!curTxt || curTxt.includes("目前尚未匯入報表") || curTxt.startsWith("[已載入底數]"))) {
+          summaryBanner.textContent = `[已載入底數] 共 ${stats.salesCount} 位業務｜發票 ${stats.invSumK.toLocaleString()} 千元｜年度銷售 ${stats.annCustCount.toLocaleString()} 家 (${stats.annSumK.toLocaleString()} 千元)｜注文殘 ${stats.bkCustCount.toLocaleString()} 家 (${stats.bkSumK.toLocaleString()} 千元)`;
+          summaryBanner.classList.add("is-ok");
+        } else if (!hasAny && curTxt.startsWith("[已載入底數]")) {
+          summaryBanner.textContent = "目前尚未匯入報表，請選取上方真實報表檔案進行匯入。";
+          summaryBanner.classList.remove("is-ok");
+        }
+      }
+    }
+
     async function persistErpBaseToStoreAndCloud(basePayload, summaryMsg = "") {
-      await fetch("/api/forecast-base", {
+      const localResp = await fetch("/api/forecast-base", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(basePayload)
       });
+      if (!localResp.ok) {
+        throw new Error("寫入本機暫存失敗");
+      }
+      const stats = summarizeErpBaseStats(basePayload);
+      const healthSuffix = `｜目前三表合計：${stats.salesCount} 位業務、發票 ${stats.invSumK.toLocaleString()} 千元、銷售 ${stats.annCustCount.toLocaleString()} 家 (${stats.annSumK.toLocaleString()} 千元)、注文殘 ${stats.bkCustCount.toLocaleString()} 家 (${stats.bkSumK.toLocaleString()} 千元)`;
+
       if (window.__shihlinDataGateway) {
         const cfg = window.__shihlinDataGateway.getConfig();
         if (cfg.mode === "cloud_drive" && cfg.url) {
-          window.__shihlinDataGateway.uploadForecastBase(basePayload).catch(e => {
-            console.warn("[預測底數雲端同步提醒]", e?.message || e);
-          });
+          if (summaryBanner) {
+            summaryBanner.textContent = "本機解析完成，正在同步至 Google 雲端，請稍候...";
+            summaryBanner.classList.remove("is-ok", "is-err");
+          }
+          try {
+            await window.__shihlinDataGateway.uploadForecastBase(basePayload);
+          } catch (cloudErr) {
+            const errMsg = cloudErr?.message || String(cloudErr || "未知錯誤");
+            if (summaryBanner) {
+              summaryBanner.textContent = `[警告：雲端同步失敗] 本機已暫存，但尚未寫入 Google 雲端，請稍後重試。原因：${errMsg}`;
+              summaryBanner.classList.remove("is-ok");
+              summaryBanner.classList.add("is-err");
+            }
+            throw new Error(`雲端同步失敗：${errMsg}`);
+          }
+          if (summaryBanner && summaryMsg) {
+            summaryBanner.textContent = `${summaryMsg}（已同步 Google 雲端${healthSuffix}）`;
+            summaryBanner.classList.remove("is-err");
+            summaryBanner.classList.add("is-ok");
+          }
+          return { cloudOk: true };
         }
       }
+
       if (summaryBanner && summaryMsg) {
-        summaryBanner.textContent = summaryMsg;
+        summaryBanner.textContent = `${summaryMsg}（本機模式${healthSuffix}）`;
+        summaryBanner.classList.remove("is-err");
         summaryBanner.classList.add("is-ok");
       }
+      return { cloudOk: true };
     }
 
     // 解析【圖三：發票實績（萬元）】樞紐表
@@ -28377,6 +28531,7 @@ document.addEventListener("DOMContentLoaded", () => {
         scope,
         scopeTitle: scope === "ALL" ? "北區全體彙整" : scope,
         m1, m2, m3,
+        effectivePrevYm,
         m1Roc: ymToRocLabel(m1),
         m1Short: ymToShortRoc(m1),
         m2Short: ymToShortRoc(m2),
@@ -28573,12 +28728,15 @@ document.addEventListener("DOMContentLoaded", () => {
             </div>
           `;
 
+          const prevMoMatch = String(model.effectivePrevYm || "").match(/-(\d{2})$/);
+          const prevLabel = prevMoMatch ? `前期實績 (${parseInt(prevMoMatch[1], 10)}月)` : "上月實績";
+
           return `
             <div class="fc-cust-prod-row" data-fc-key="${escapeHtml(r.key)}" data-bk1="${r.bkM1}" data-bk2="${r.bkM2}" data-bk3="${r.bkM3}">
               <div class="fc-prod-top-line">
                 <span class="status-pill">${escapeHtml(prodMap[r.prodCode] || r.prodCode)}</span>
                 <div class="fc-prod-ref-line">
-                  <span>上月實績：${r.prev.toLocaleString()}</span>
+                  <span>${escapeHtml(prevLabel)}：${r.prev.toLocaleString()}</span>
                   <span>今年月均：${r.avg.toLocaleString()}</span>
                   <span class="fc-prod-ref-backlog">在手注文殘：${r.bkM1.toLocaleString()} / ${r.bkM2.toLocaleString()} / ${r.bkM3.toLocaleString()}</span>
                 </div>
@@ -29100,6 +29258,19 @@ document.addEventListener("DOMContentLoaded", () => {
       if (currentViewMode === "matrix") {
         renderMatrixPreviewTable(model);
       }
+
+      if (btnToggleAdmin && !btnToggleAdmin.classList.contains("hidden")) {
+        if (scope === "ALL") {
+          refreshErpImportStatusFromCache(fcErpBaseCache);
+        } else if (canAccessAdminConsole() || isSalesManager(getRealLoggedInSalesName())) {
+          try {
+            const fullB = await fetchFullErpBaseForManagerUpload();
+            refreshErpImportStatusFromCache(fullB);
+          } catch (e) {
+            refreshErpImportStatusFromCache(fcErpBaseCache);
+          }
+        }
+      }
     }
 
     // 只帶入當前業務上月「客戶名稱 + 產品別」清單，三個月預估一律留空，絕不複製上月實績或預估金額
@@ -29211,38 +29382,37 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     });
 
-    fileInvoice?.addEventListener("change", async () => {
-      const f = fileInvoice.files?.[0];
+    async function runQueuedErpUpload(inputEl, label, handlerFn) {
+      const f = inputEl?.files?.[0];
       if (!f) return;
-      try {
-        await handleUploadInvoiceSheet(f);
-        showAuthToast("發票實績匯入完成");
-      } catch (err) {
-        showAuthToast(`匯入失敗：${err.message}`);
+      if (isErpUploading) {
+        showAuthToast("上一份報表仍在解析與同步雲端，請稍候完成後再選檔");
+        if (inputEl) inputEl.value = "";
+        return;
       }
-    });
+      isErpUploading = true;
+      setErpUploadControlsDisabled(true, `正在解析「${label}」並同步至 Google 雲端，請勿關閉或重複選檔...`);
+      try {
+        await handlerFn(f);
+        showAuthToast(`${label}匯入並同步完成`);
+      } catch (err) {
+        const msg = err?.message || String(err || "未知錯誤");
+        if (summaryBanner) {
+          summaryBanner.textContent = `[匯入失敗] ${label}：${msg}`;
+          summaryBanner.classList.remove("is-ok");
+          summaryBanner.classList.add("is-err");
+        }
+        showAuthToast(`匯入失敗：${msg}`);
+      } finally {
+        isErpUploading = false;
+        setErpUploadControlsDisabled(false);
+        if (inputEl) inputEl.value = "";
+      }
+    }
 
-    fileAnnual?.addEventListener("change", async () => {
-      const f = fileAnnual.files?.[0];
-      if (!f) return;
-      try {
-        await handleUploadAnnualSalesSheet(f);
-        showAuthToast("整年度銷售實績匯入歸戶完成");
-      } catch (err) {
-        showAuthToast(`匯入失敗：${err.message}`);
-      }
-    });
-
-    fileBacklog?.addEventListener("change", async () => {
-      const f = fileBacklog.files?.[0];
-      if (!f) return;
-      try {
-        await handleUploadBacklogSheet(f);
-        showAuthToast("客戶注文殘匯入歸戶完成");
-      } catch (err) {
-        showAuthToast(`匯入失敗：${err.message}`);
-      }
-    });
+    fileInvoice?.addEventListener("change", () => runQueuedErpUpload(fileInvoice, "發票實績", handleUploadInvoiceSheet));
+    fileAnnual?.addEventListener("change", () => runQueuedErpUpload(fileAnnual, "整年度銷售實績", handleUploadAnnualSalesSheet));
+    fileBacklog?.addEventListener("change", () => runQueuedErpUpload(fileBacklog, "客戶注文殘", handleUploadBacklogSheet));
 
     document.getElementById("btnFcLoadDemoBase")?.addEventListener("click", async () => {
       await loadDemoForecastBase();
@@ -29256,17 +29426,49 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("btnCancelClearFcBase")?.addEventListener("click", closeClearModal);
     document.getElementById("btnConfirmClearFcBase")?.addEventListener("click", async () => {
       closeClearModal();
-      fcErpBaseCache = { updated_at: "", summary: {}, base_by_sales: {} };
-      await fetch("/api/forecast-base", { method: "DELETE" });
-      if (statInvoice) statInvoice.textContent = "尚未匯入";
-      if (statAnnual) statAnnual.textContent = "尚未匯入";
-      if (statBacklog) statBacklog.textContent = "尚未匯入";
-      if (summaryBanner) {
-        summaryBanner.textContent = "目前已清空 ERP 三表統計底數（業務已填寫之個人預估仍保留）。";
-        summaryBanner.classList.remove("is-ok", "is-err");
+      if (isErpUploading) {
+        showAuthToast("報表同步中，請稍候再操作");
+        return;
       }
-      await reloadAndRenderForecastAll();
-      showAuthToast("已清空預測統計底數");
+      const isRealMgr = canAccessAdminConsole() || isSalesManager(getRealLoggedInSalesName());
+      if (!isRealMgr) {
+        showAuthToast("僅限主管或管理員可清空底數");
+        return;
+      }
+      isErpUploading = true;
+      setErpUploadControlsDisabled(true, "正在清空本機與 Google 雲端 ERP 底數，請稍候...");
+      try {
+        fcErpBaseCache = { updated_at: "", summary: {}, base_by_sales: {} };
+        await fetch("/api/forecast-base", { method: "DELETE" });
+        const cfg = window.__shihlinDataGateway?.getConfig?.();
+        if (cfg && cfg.mode === "cloud_drive" && cfg.url) {
+          await window.__shihlinDataGateway.uploadForecastBase({
+            updated_at: new Date().toISOString(),
+            summary: {},
+            base_by_sales: {}
+          });
+        }
+        if (statInvoice) statInvoice.textContent = "尚未匯入";
+        if (statAnnual) statAnnual.textContent = "尚未匯入";
+        if (statBacklog) statBacklog.textContent = "尚未匯入";
+        if (summaryBanner) {
+          summaryBanner.textContent = "已同步清空本機與雲端 ERP 三表統計底數（業務已填寫之個人預估仍保留）。";
+          summaryBanner.classList.remove("is-ok", "is-err");
+        }
+        await reloadAndRenderForecastAll();
+        showAuthToast("已清空本機與雲端預測統計底數");
+      } catch (err) {
+        const msg = err?.message || String(err || "未知錯誤");
+        if (summaryBanner) {
+          summaryBanner.textContent = `[警告：雲端清空失敗] 本機已清空，但雲端未同步：${msg}`;
+          summaryBanner.classList.remove("is-ok");
+          summaryBanner.classList.add("is-err");
+        }
+        showAuthToast(`雲端清空失敗：${msg}`);
+      } finally {
+        isErpUploading = false;
+        setErpUploadControlsDisabled(false);
+      }
     });
 
     // 將在手注文殘一鍵帶入「尚未填寫」的空白預估欄（不覆蓋業務已手動微調的數字）

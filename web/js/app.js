@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.1.13";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-04 15:45:00";
-  const SYSTEM_APP_RELEASE_NOTES = "業績預測改版為逐戶確認卡片模式、新增帶入上月客戶清單（零金額）與匯出前防漏填確認";
+  const SYSTEM_APP_VERSION = "v1.1.14";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-07 09:55:00";
+  const SYSTEM_APP_RELEASE_NOTES = "修復 ERP 三表上傳互相覆蓋歸零問題、前期實績自動對齊最新結帳月與非主管視角隱藏匯入區";
 
   // 通行證安全暫存輔助函式：優先使用關閉分頁即清除之 sessionStorage，並自動無痛移轉既有 localStorage 通行證
   function getStoredGoogleAccessToken() {
@@ -20024,8 +20024,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-04）｜業績預測逐戶確認卡片、帶入上月客戶清單與跨業務暫存隔離強化</span>
-        <span class="help-changelog-tag">最新版本・業績預測輸入體驗升級</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-07）｜ERP 三表上傳合併防互蓋、前期實績最新月自動對齊與非主管視角隱藏匯入區</span>
+        <span class="help-changelog-tag">最新版本・底數合併與權限體驗修復</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <code>v1.1.13</code> 強化單一業務記憶體隔離後，若主管在單一業務視角或分批依序上傳 ERP 三張報表（發票實績、整年度銷售實績、客戶注文殘），後上傳的報表會直接拿畫面的單一業務快取整包覆蓋後端底數，導致前面已匯入的客戶明細與注文殘被洗掉歸零。<br>
+          2. 當預測月份為下下月（如 2027/01）而 ERP 銷售實績僅結帳至前前月（如 2026/11）時，原本固定只找「前一個月」會導致各客戶上月實績顯示為 0。<br>
+          3. 主管在業績預測下拉選單切換檢視非主管業務時，「ERP 報表匯入（主管專用）」區塊原本仍持續顯示，容易讓使用者誤以為一般業務也能匯入全區報表。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/js/app.js</code>：升級頂端 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.1.14</code>；於 <code>initSalesForecastModule</code> 新增 <code>fetchFullErpBaseForManagerUpload</code> 與 <code>pickMatchingErpSheetRows</code>，重寫 <code>persistErpBaseToStoreAndCloud</code>、<code>handleUploadInvoiceSheet</code>、<code>handleUploadAnnualSalesSheet</code> 與 <code>handleUploadBacklogSheet</code> 改採先取回全區完整底數再局部合併指定欄位；新增 <code>resolveEffectivePrevYmForSalesNodes</code> 並更新 <code>computeCustProdMetricsK</code>、<code>buildForecastComputedModel</code> 與 <code>importPrevMonthCustomerListOnly</code> 自動對齊最新結帳月；更新 <code>refreshManagerVisibilityAndScopeOptions</code> 於切至非主管業務視角時隱藏匯入區。<code>buildShihlinForecastMatrixXlsxBytes</code> 與 <code>renderMatrixPreviewTable</code> 維持完全不變。<br>
+          2. <code>web/index.html</code> &amp; <code>web/sw.js</code>：同步版本號與快取參數至 <code>v1.1.14</code>（<code>20261207_v1_1_14</code>）。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>三表局部合併與真實權限驗證</strong>：<code>fetchFullErpBaseForManagerUpload</code> 嚴格檢核真實登入者（<code>getRealLoggedInSalesName()</code>）必須為管理員或區域主管才允許讀取並合併寫入全區底數；三張表各自只更新自己對應欄位（發票更新 <code>invoice_prev_by_prod</code>、銷售更新 <code>annual_total / annual_twd / by_ym_twd</code>、注文殘更新 <code>backlog_ym_twd</code>），任一順序上傳皆不互蓋，且單一業務畫面記憶體仍維持只留該業務切片之隔離保護。<br>
+          2. <strong>非主管視角隱藏匯入與零金額帶入</strong>：切到非主管業務時自動隱藏與收合 ERP 匯入專區；「帶入上月客戶清單」在無上月預測草稿而退回讀取 ERP 底數時，同步包含有最新結帳實績或有在手注文殘之客戶產品組合，且一律寫入空白預估（<code>confirmed: false</code>）。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. <code>pickMatchingErpSheetRows</code> 同時相容單工作表 Excel 與整合型多工作表 Excel（自動依頁籤名稱關鍵字與標題列辨識對應工作表）。<br>
+          2. 若業務要進行 100% 真實權限與視角測試，仍建議由主管於「人員管理」暫時綁定測試信箱後以無痕視窗登入驗證，正式開放前務必改回該業務本人信箱。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.1.13（2026-12-04）｜業績預測逐戶確認卡片、帶入上月客戶清單與跨業務暫存隔離強化</span>
+        <span class="help-changelog-tag">歷史版本・業績預測輸入體驗升級</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">
@@ -27506,11 +27536,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function refreshManagerVisibilityAndScopeOptions() {
       const curActiveSales = localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "";
+      const realSales = getRealLoggedInSalesName();
       const isAdmin = localStorage.getItem("is_admin_user") === "true";
       const isMgr = isSalesManager(curActiveSales) || isAdmin;
       const regionScope = getActiveUserRegionScope();
-      if (btnToggleAdmin) btnToggleAdmin.classList.toggle("hidden", !isMgr);
-      if (!isMgr && adminCard) adminCard.classList.add("hidden");
 
       if (selMgrScope) {
         selMgrScope.classList.toggle("hidden", !isMgr);
@@ -27528,9 +27557,14 @@ document.addEventListener("DOMContentLoaded", () => {
           }
         }
       }
+      const sc = getViewingScope();
+      // 主管切至一般非主管業務視角時自動隱藏並收合 ERP 匯入區，模擬一般業務實際畫面
+      const canShowErpUpload = isMgr && (sc === "ALL" || isSalesManager(sc) || (isAdmin && sc === realSales));
+      if (btnToggleAdmin) btnToggleAdmin.classList.toggle("hidden", !canShowErpUpload);
+      if (!canShowErpUpload && adminCard) adminCard.classList.add("hidden");
+
       const badge = document.getElementById("forecastSalesBadge");
       if (badge) {
-        const sc = getViewingScope();
         badge.textContent = sc === "ALL" ? `檢視視角：${regionScope}全體彙整` : `檢視身份：${sc}`;
       }
     }
@@ -27565,16 +27599,59 @@ document.addEventListener("DOMContentLoaded", () => {
       return salesNode.customers[cClean].by_prod[prodCode];
     }
 
-    async function persistErpBaseToStoreAndCloud(summaryMsg = "") {
+    // 僅限真實主管／管理員取得全區現有 ERP 底數，供三表上傳局部合併使用，防止三表互蓋或遺失他區資料
+    async function fetchFullErpBaseForManagerUpload() {
+      const isRealMgr = canAccessAdminConsole() || isSalesManager(getRealLoggedInSalesName());
+      if (!isRealMgr) {
+        throw new Error("僅限主管或管理員權限可匯入 ERP 報表");
+      }
+      let fullBase = { updated_at: "", summary: {}, base_by_sales: {} };
+      try {
+        const r = await fetch("/api/forecast-base?sales_name=ALL");
+        if (r.ok) {
+          const data = await r.json();
+          if (data && typeof data === "object") {
+            fullBase = JSON.parse(JSON.stringify({
+              updated_at: data.updated_at || "",
+              summary: data.summary || {},
+              base_by_sales: data.base_by_sales || {}
+            }));
+          }
+        }
+      } catch (e) {}
+      if (!fullBase.base_by_sales || typeof fullBase.base_by_sales !== "object") {
+        fullBase.base_by_sales = {};
+      }
+      return fullBase;
+    }
+
+    // 相容單工作表與整合型多工作表 Excel：自動依工作表名稱與標題列鎖定目標明細表
+    function pickMatchingErpSheetRows(parsed, sheetKeywords, headerCheckFn) {
+      const sheetNames = Array.isArray(parsed?.sheetNames) ? parsed.sheetNames : [];
+      const sheets = parsed?.sheets || {};
+      for (const sName of sheetNames) {
+        if (sheetKeywords.some(kw => sName.includes(kw))) {
+          const rows = sheets[sName];
+          if (Array.isArray(rows) && headerCheckFn(rows)) return rows;
+        }
+      }
+      for (const sName of sheetNames) {
+        const rows = sheets[sName];
+        if (Array.isArray(rows) && headerCheckFn(rows)) return rows;
+      }
+      return parsed?.firstSheetRows || [];
+    }
+
+    async function persistErpBaseToStoreAndCloud(basePayload, summaryMsg = "") {
       await fetch("/api/forecast-base", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(fcErpBaseCache)
+        body: JSON.stringify(basePayload)
       });
       if (window.__shihlinDataGateway) {
         const cfg = window.__shihlinDataGateway.getConfig();
         if (cfg.mode === "cloud_drive" && cfg.url) {
-          window.__shihlinDataGateway.uploadForecastBase(fcErpBaseCache).catch(e => {
+          window.__shihlinDataGateway.uploadForecastBase(basePayload).catch(e => {
             console.warn("[預測底數雲端同步提醒]", e?.message || e);
           });
         }
@@ -27588,33 +27665,31 @@ document.addEventListener("DOMContentLoaded", () => {
     // 解析【圖三：發票實績（萬元）】樞紐表
     async function handleUploadInvoiceSheet(file) {
       const parsed = await parseExcelOrCsvFileInBrowser(file);
-      const rows = parsed.firstSheetRows || [];
-      let headerIdx = -1;
-      let colSales = 0, colProd = 1, colAmt = 2;
-
-      for (let r = 0; r < Math.min(20, rows.length); r++) {
-        const row = rows[r] || [];
-        const sIdx = row.findIndex(c => String(c || "").includes("營業員"));
-        const pIdx = row.findIndex(c => String(c || "").includes("產品別"));
-        if (sIdx >= 0 && pIdx >= 0) {
-          headerIdx = r;
-          colSales = sIdx;
-          colProd = pIdx;
-          // 優先找「總計」前一欄（單月實績欄）或最後一個數值欄
-          const totIdx = row.findIndex(c => String(c || "").includes("總計"));
-          colAmt = totIdx > pIdx + 1 ? totIdx - 1 : pIdx + 1;
-          break;
+      const findInvoiceHeader = rowsList => {
+        for (let r = 0; r < Math.min(25, rowsList.length); r++) {
+          const row = rowsList[r] || [];
+          const sIdx = row.findIndex(c => String(c || "").includes("營業員"));
+          const pIdx = row.findIndex(c => String(c || "").includes("產品別"));
+          if (sIdx >= 0 && pIdx >= 0) {
+            const totIdx = row.findIndex(c => String(c || "").includes("總計"));
+            return { headerIdx: r, colSales: sIdx, colProd: pIdx, colAmt: totIdx > pIdx + 1 ? totIdx - 1 : pIdx + 1 };
+          }
         }
-      }
-      if (headerIdx < 0) throw new Error("找不到「營業員」與「產品別」標題列，請確認是否為發票實績報表");
+        return null;
+      };
+      const rows = pickMatchingErpSheetRows(parsed, ["發票實績", "發票"], r => !!findInvoiceHeader(r));
+      const hdr = findInvoiceHeader(rows);
+      if (!hdr) throw new Error("找不到「營業員」與「產品別」標題列，請確認是否為發票實績報表");
+      const { headerIdx, colSales, colProd, colAmt } = hdr;
+
+      const fullBase = await fetchFullErpBaseForManagerUpload();
+      const baseMap = fullBase.base_by_sales;
+      // 只重置發票核對欄，完整保留既有客戶銷售實績與注文殘
+      Object.values(baseMap).forEach(sn => { sn.invoice_prev_by_prod = {}; });
 
       let lastSalesRaw = "";
       let countRows = 0;
       let sumK = 0;
-      const baseMap = fcErpBaseCache.base_by_sales || {};
-      // 先重置舊發票核對欄
-      Object.values(baseMap).forEach(sn => { sn.invoice_prev_by_prod = {}; });
-
       for (let r = headerIdx + 1; r < rows.length; r++) {
         const row = rows[r] || [];
         const rawS = String(row[colSales] || "").trim();
@@ -27637,42 +27712,46 @@ document.addEventListener("DOMContentLoaded", () => {
         countRows++;
       }
 
-      fcErpBaseCache.base_by_sales = baseMap;
-      fcErpBaseCache.updated_at = new Date().toISOString();
+      fullBase.updated_at = new Date().toISOString();
       if (statInvoice) statInvoice.textContent = `已解析 ${countRows} 筆（合計 ${sumK.toLocaleString()} 千元）`;
-      await persistErpBaseToStoreAndCloud(`[匯入成功] 發票實績已轉換為千元（共 ${countRows} 筆明細，總計 ${sumK.toLocaleString()} 千元）。`);
+      await persistErpBaseToStoreAndCloud(fullBase, `[匯入成功] 發票實績已轉換為千元並與現有底數合併（共 ${countRows} 筆明細，總計 ${sumK.toLocaleString()} 千元）。`);
       await reloadAndRenderForecastAll();
     }
 
     // 解析【圖四：銷售實績－整年度（元）】明細表
     async function handleUploadAnnualSalesSheet(file) {
       const parsed = await parseExcelOrCsvFileInBrowser(file);
-      const rows = parsed.firstSheetRows || [];
-      let headerIdx = -1;
-      let cProd = -1, cYm = -1, cDate = -1, cCust = -1, cSub = -1, cSales = -1;
-
-      for (let r = 0; r < Math.min(15, rows.length); r++) {
-        const row = rows[r] || [];
-        const pI = row.findIndex(x => String(x || "").trim() === "產品別" || String(x || "").includes("產品別"));
-        const sI = row.findIndex(x => String(x || "").includes("營業員"));
-        const custI = row.findIndex(x => String(x || "").trim() === "客戶" || String(x || "").includes("客戶名稱"));
-        if (pI >= 0 && sI >= 0 && custI >= 0) {
-          headerIdx = r;
-          cProd = pI;
-          cSales = sI;
-          cCust = custI;
-          cYm = row.findIndex(x => String(x || "").trim() === "年月");
-          cDate = row.findIndex(x => String(x || "").includes("日期"));
-          cSub = row.findIndex(x => String(x || "").includes("小計") || String(x || "").includes("金額"));
-          break;
+      const findAnnualHeader = rowsList => {
+        for (let r = 0; r < Math.min(15, rowsList.length); r++) {
+          const row = rowsList[r] || [];
+          const pI = row.findIndex(x => String(x || "").trim() === "產品別" || String(x || "").includes("產品別"));
+          const sI = row.findIndex(x => String(x || "").includes("營業員"));
+          const custI = row.findIndex(x => String(x || "").trim() === "客戶" || String(x || "").includes("客戶名稱"));
+          const subI = row.findIndex(x => String(x || "").includes("小計") || String(x || "").includes("金額"));
+          if (pI >= 0 && sI >= 0 && custI >= 0 && subI >= 0) {
+            return {
+              headerIdx: r,
+              cProd: pI,
+              cSales: sI,
+              cCust: custI,
+              cYm: row.findIndex(x => String(x || "").trim() === "年月"),
+              cDate: row.findIndex(x => String(x || "").includes("日期")),
+              cSub: subI
+            };
+          }
         }
-      }
-      if (headerIdx < 0 || cSub < 0) {
+        return null;
+      };
+      const rows = pickMatchingErpSheetRows(parsed, ["銷售實績", "整年度"], r => !!findAnnualHeader(r));
+      const hdr = findAnnualHeader(rows);
+      if (!hdr) {
         throw new Error("找不到「產品別、客戶、小計、營業員」標題列，請確認是否為整年度銷售實績明細表");
       }
+      const { headerIdx, cProd, cYm, cDate, cCust, cSub, cSales } = hdr;
 
-      const baseMap = fcErpBaseCache.base_by_sales || {};
-      // 清除舊年度銷售重新聚合，但保留既有注文殘
+      const fullBase = await fetchFullErpBaseForManagerUpload();
+      const baseMap = fullBase.base_by_sales;
+      // 清除舊年度銷售重新聚合，但完整保留既有發票實績與注文殘
       Object.values(baseMap).forEach(sNode => {
         Object.values(sNode.customers || {}).forEach(cObj => {
           cObj.annual_total = 0;
@@ -27703,42 +27782,46 @@ document.addEventListener("DOMContentLoaded", () => {
         rowCnt++;
       }
 
-      fcErpBaseCache.base_by_sales = baseMap;
-      fcErpBaseCache.updated_at = new Date().toISOString();
+      fullBase.updated_at = new Date().toISOString();
       const totalK = Math.round(totalTwd / 1000);
       if (statAnnual) statAnnual.textContent = `已聚合 ${rowCnt.toLocaleString()} 列（總計 ${totalK.toLocaleString()} 千元）`;
-      await persistErpBaseToStoreAndCloud(`[匯入成功] 整年度銷售實績已依業務與前 28 大客戶自動歸戶（共 ${rowCnt.toLocaleString()} 筆，總計 ${totalK.toLocaleString()} 千元）。`);
+      await persistErpBaseToStoreAndCloud(fullBase, `[匯入成功] 整年度銷售實績已依業務與前 28 大客戶自動歸戶（共 ${rowCnt.toLocaleString()} 筆，總計 ${totalK.toLocaleString()} 千元）。`);
       await reloadAndRenderForecastAll();
     }
 
     // 解析【圖五：客戶注文殘（元）】未交訂單明細表
     async function handleUploadBacklogSheet(file) {
       const parsed = await parseExcelOrCsvFileInBrowser(file);
-      const rows = parsed.firstSheetRows || [];
-      let headerIdx = -1;
-      let cCust = -1, cProd = -1, cDue = -1, cAmt = -1, cSales = -1;
-
-      for (let r = 0; r < Math.min(15, rows.length); r++) {
-        const row = rows[r] || [];
-        const custI = row.findIndex(x => String(x || "").trim() === "客戶" || String(x || "").includes("客戶名稱"));
-        const pI = row.findIndex(x => String(x || "").includes("產品別"));
-        const sI = row.findIndex(x => String(x || "").includes("營業員"));
-        const amtI = row.findIndex(x => String(x || "").includes("欠貨金額") || String(x || "").includes("未交金額"));
-        if (custI >= 0 && pI >= 0 && sI >= 0 && amtI >= 0) {
-          headerIdx = r;
-          cCust = custI;
-          cProd = pI;
-          cSales = sI;
-          cAmt = amtI;
-          cDue = row.findIndex(x => String(x || "").includes("預定交期") || String(x || "").includes("交期"));
-          break;
+      const findBacklogHeader = rowsList => {
+        for (let r = 0; r < Math.min(15, rowsList.length); r++) {
+          const row = rowsList[r] || [];
+          const custI = row.findIndex(x => String(x || "").trim() === "客戶" || String(x || "").includes("客戶名稱"));
+          const pI = row.findIndex(x => String(x || "").includes("產品別"));
+          const sI = row.findIndex(x => String(x || "").includes("營業員"));
+          const amtI = row.findIndex(x => String(x || "").includes("欠貨金額") || String(x || "").includes("未交金額"));
+          if (custI >= 0 && pI >= 0 && sI >= 0 && amtI >= 0) {
+            return {
+              headerIdx: r,
+              cCust: custI,
+              cProd: pI,
+              cSales: sI,
+              cAmt: amtI,
+              cDue: row.findIndex(x => String(x || "").includes("預定交期") || String(x || "").includes("交期"))
+            };
+          }
         }
-      }
-      if (headerIdx < 0) {
+        return null;
+      };
+      const rows = pickMatchingErpSheetRows(parsed, ["注文殘", "欠貨", "未交"], r => !!findBacklogHeader(r));
+      const hdr = findBacklogHeader(rows);
+      if (!hdr) {
         throw new Error("找不到「客戶、產品別、欠貨金額、營業員」標題列，請確認是否為客戶注文殘明細表");
       }
+      const { headerIdx, cCust, cProd, cDue, cAmt, cSales } = hdr;
 
-      const baseMap = fcErpBaseCache.base_by_sales || {};
+      const fullBase = await fetchFullErpBaseForManagerUpload();
+      const baseMap = fullBase.base_by_sales;
+      // 只重置注文殘，完整保留既有發票實績與年度銷售明細
       Object.values(baseMap).forEach(sNode => {
         Object.values(sNode.customers || {}).forEach(cObj => {
           Object.values(cObj.by_prod || {}).forEach(pNode => {
@@ -27766,11 +27849,10 @@ document.addEventListener("DOMContentLoaded", () => {
         rowCnt++;
       }
 
-      fcErpBaseCache.base_by_sales = baseMap;
-      fcErpBaseCache.updated_at = new Date().toISOString();
+      fullBase.updated_at = new Date().toISOString();
       const totalK = Math.round(totalBacklogTwd / 1000);
       if (statBacklog) statBacklog.textContent = `已解析 ${rowCnt.toLocaleString()} 列（欠貨合計 ${totalK.toLocaleString()} 千元）`;
-      await persistErpBaseToStoreAndCloud(`[匯入成功] 客戶注文殘已自動換算交期月份並歸戶（共 ${rowCnt.toLocaleString()} 筆，總計 ${totalK.toLocaleString()} 千元）。`);
+      await persistErpBaseToStoreAndCloud(fullBase, `[匯入成功] 客戶注文殘已自動換算交期月份並歸戶（共 ${rowCnt.toLocaleString()} 筆，總計 ${totalK.toLocaleString()} 千元）。`);
       await reloadAndRenderForecastAll();
     }
 
@@ -27779,9 +27861,29 @@ document.addEventListener("DOMContentLoaded", () => {
       showAuthToast("已停用範例測試底數，請直接匯入真實 ERP 報表");
     }
 
+    // 取得目前資料內最適合當作「前期實績」的結帳月份（若預測前一個月尚未有銷售明細，自動取最新已結帳月份）
+    function resolveEffectivePrevYmForSalesNodes(salesNodesList, m1Ym) {
+      const expectedPrevYm = shiftYearMonth(m1Ym, -1);
+      const availYms = new Set();
+      (salesNodesList || []).forEach(sNode => {
+        Object.values(sNode?.customers || {}).forEach(cObj => {
+          Object.values(cObj?.by_prod || {}).forEach(pNode => {
+            Object.keys(pNode?.by_ym_twd || {}).forEach(ym => {
+              if (/^\d{4}-\d{2}$/.test(ym) && ym <= expectedPrevYm) availYms.add(ym);
+            });
+          });
+        });
+      });
+      if (availYms.has(expectedPrevYm)) return expectedPrevYm;
+      if (availYms.size > 0) {
+        return Array.from(availYms).sort().pop();
+      }
+      return expectedPrevYm;
+    }
+
     // 計算單一客戶產品在指定預測月份 M1 / M2 / M3 的參考指標（單位：千元）
-    function computeCustProdMetricsK(pNode, m1Ym) {
-      const prevYm = shiftYearMonth(m1Ym, -1);
+    function computeCustProdMetricsK(pNode, m1Ym, effectivePrevYm = "") {
+      const prevYm = effectivePrevYm || shiftYearMonth(m1Ym, -1);
       const m2Ym = shiftYearMonth(m1Ym, 1);
       const m3Ym = shiftYearMonth(m1Ym, 2);
 
@@ -27815,6 +27917,9 @@ document.addEventListener("DOMContentLoaded", () => {
         ? (scopedList.length > 0 ? scopedList : getOrderedSalespersons()).map(s => s.name)
         : [scope];
 
+      const scopedErpNodes = targetSalesList.map(sName => fcErpBaseCache.base_by_sales?.[sName]).filter(Boolean);
+      const effectivePrevYm = resolveEffectivePrevYmForSalesNodes(scopedErpNodes, m1);
+
       // 合併所選範圍之客戶實績、注文殘與業務填報值
       const mergedCustMap = new Map(); // custName -> { annualTotal, byProd: { code -> {prev, avg, bkM1, bkM2, bkM3, estM1, estM2, estM3} } }
       const activeSimpleRows = [];
@@ -27847,7 +27952,7 @@ document.addEventListener("DOMContentLoaded", () => {
             cDest.annualTotal += Number(cSrc.annual_total) || 0;
 
             Object.keys(cSrc.by_prod || {}).forEach(pCode => {
-              const m = computeCustProdMetricsK(cSrc.by_prod[pCode], m1);
+              const m = computeCustProdMetricsK(cSrc.by_prod[pCode], m1, effectivePrevYm);
               const cell = ensureProdCell(cDest, pCode);
               cell.prev += m.prevK;
               cell.avg += m.avgK;
@@ -28821,13 +28926,19 @@ document.addEventListener("DOMContentLoaded", () => {
       } catch (e) {}
 
       if (candidateKeys.size === 0) {
-        const custMap = fcErpBaseCache.base_by_sales?.[scope]?.customers || {};
+        const sNode = fcErpBaseCache.base_by_sales?.[scope];
+        const effectivePrevYm = resolveEffectivePrevYmForSalesNodes(sNode ? [sNode] : [], m1);
+        const custMap = sNode?.customers || {};
         Object.keys(custMap).forEach(cName => {
           const byProd = custMap[cName]?.by_prod || {};
           Object.keys(byProd).forEach(pCode => {
             const pNode = byProd[pCode];
-            const hasPrevOrAnnual = (Number(pNode?.by_ym_twd?.[prevYm]) || 0) > 0 || (Number(pNode?.annual_twd) || 0) > 0;
-            if (hasPrevOrAnnual) candidateKeys.add(`${cName}||${pCode}`);
+            const hasBacklog = Object.values(pNode?.backlog_ym_twd || {}).some(v => (Number(v) || 0) > 0);
+            const hasPrevOrAnnual =
+              (Number(pNode?.by_ym_twd?.[prevYm]) || 0) > 0 ||
+              (Number(pNode?.by_ym_twd?.[effectivePrevYm]) || 0) > 0 ||
+              (Number(pNode?.annual_twd) || 0) > 0;
+            if (hasPrevOrAnnual || hasBacklog) candidateKeys.add(`${cName}||${pCode}`);
           });
         });
       }

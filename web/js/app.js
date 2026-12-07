@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.1.14";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-07 09:55:00";
-  const SYSTEM_APP_RELEASE_NOTES = "修復 ERP 三表上傳互相覆蓋歸零問題、前期實績自動對齊最新結帳月與非主管視角隱藏匯入區";
+  const SYSTEM_APP_VERSION = "v1.1.15";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-07 10:55:00";
+  const SYSTEM_APP_RELEASE_NOTES = "人員與權限設定保存前新增前後差異明細比對、信箱共用白名單提醒與重複信箱警告";
 
   // 通行證安全暫存輔助函式：優先使用關閉分頁即清除之 sessionStorage，並自動無痛移轉既有 localStorage 通行證
   function getStoredGoogleAccessToken() {
@@ -5546,10 +5546,136 @@ document.addEventListener("DOMContentLoaded", () => {
     const btnConfirmSaveSalesSettings = document.getElementById("btnConfirmSaveSalesSettings");
     const spanSaveSummaryTotal = document.getElementById("spanSaveSummaryTotal");
     const spanSaveSummaryManagers = document.getElementById("spanSaveSummaryManagers");
+    const spanSaveDiffCount = document.getElementById("spanSaveDiffCount");
+    const boxSaveSalesDiffList = document.getElementById("boxSaveSalesDiffList");
+    const boxSaveSalesEmailWarn = document.getElementById("boxSaveSalesEmailWarn");
 
     const hideSaveModal = () => {
       if (modalConfirmSaveSalespersonSettings) modalConfirmSaveSalespersonSettings.classList.add("hidden");
     };
+
+    // 比對已存名冊與目前草稿，產生前後差異明細並偵測共用白名單／重複信箱風險
+    function buildSalesRosterDiffItems({ isAdmin, myRegion }) {
+      const normGroup = (s) => {
+        const g = String(s?.group || "").trim();
+        if (g === "直賣" || g === "經銷") return g;
+        const r = String(s?.role || "");
+        if (r.includes("直賣")) return "直賣";
+        if (r.includes("經銷")) return "經銷";
+        return "";
+      };
+      const inScope = (s) => isAdmin || normalizeSalesRegion(s?.region) === myRegion;
+      const oldActive = getOrderedSalespersons().filter(inScope);
+      const newActive = (currentSalespersonsDraft || []).filter(inScope);
+      const oldDeact = getDeactivatedSalespersons().filter(inScope);
+      const newDeact = (currentDeactivatedDraft || []).filter(inScope);
+      const oldMgrSet = new Set(getManagerSalesList());
+
+      const oldActMap = new Map(oldActive.map(s => [s.name, s]));
+      const newActMap = new Map(newActive.map(s => [s.name, s]));
+      const oldDeactMap = new Map(oldDeact.map(s => [s.name, s]));
+      const newDeactMap = new Map(newDeact.map(s => [s.name, s]));
+
+      const items = [];
+      let hasEmailChange = false;
+
+      // 1. 新增／復職／欄位異動檢查
+      newActive.forEach(ns => {
+        const name = String(ns.name || "").trim();
+        if (!name) return;
+        const nReg = normalizeSalesRegion(ns.region);
+        const nGrp = normGroup(ns);
+        const nEmail = String(ns.email || "").trim().toLowerCase();
+
+        if (!oldActMap.has(name)) {
+          if (oldDeactMap.has(name)) {
+            items.push({ tag: "復職恢復", cls: "tag-add", text: `${name}（恢復為在職，區域：${nReg}）` });
+          } else {
+            items.push({
+              tag: "新增人員",
+              cls: "tag-add",
+              text: `${name}（區域：${nReg}，通路：${nGrp || "未指定"}，信箱：${nEmail || "未設定"}）`
+            });
+            if (nEmail) hasEmailChange = true;
+          }
+          return;
+        }
+
+        const os = oldActMap.get(name);
+        const oReg = normalizeSalesRegion(os.region);
+        const oGrp = normGroup(os);
+        const oEmail = String(os.email || "").trim().toLowerCase();
+
+        if (oEmail !== nEmail) {
+          hasEmailChange = true;
+          items.push({
+            tag: "修改信箱",
+            cls: "tag-email",
+            text: `${name}：${oEmail || "（未設定）"} -> ${nEmail || "（已清空）"}`
+          });
+        }
+        if (oReg !== nReg) {
+          items.push({ tag: "修改區域", cls: "tag-edit", text: `${name}：${oReg} -> ${nReg}` });
+        }
+        if (oGrp !== nGrp) {
+          items.push({ tag: "修改通路", cls: "tag-edit", text: `${name}：${oGrp || "空白"} -> ${nGrp || "空白"}` });
+        }
+        if (isAdmin) {
+          const oMgr = oldMgrSet.has(name);
+          const nMgr = !!ns.isManager;
+          if (oMgr !== nMgr) {
+            items.push({
+              tag: "修改權限",
+              cls: "tag-edit",
+              text: `${name}：${oMgr ? "具數據管理權限" : "一般業務"} -> ${nMgr ? "具數據管理權限" : "一般業務"}`
+            });
+          }
+        }
+      });
+
+      // 2. 停用或永久移除檢查
+      oldActive.forEach(os => {
+        const name = String(os.name || "").trim();
+        if (!name || newActMap.has(name)) return;
+        if (newDeactMap.has(name)) {
+          items.push({ tag: "停用人員", cls: "tag-del", text: `${name}（移入停用名單，保留歷史資料）` });
+        } else {
+          items.push({ tag: "移除人員", cls: "tag-del", text: `${name}（自名冊移除）` });
+        }
+      });
+
+      // 3. 在職順序調整檢查（僅比對共同保留之在職人員相對順序）
+      const commonOldNames = oldActive.map(s => s.name).filter(n => newActMap.has(n));
+      const commonNewNames = newActive.map(s => s.name).filter(n => oldActMap.has(n));
+      const orderChangedNames = [];
+      for (let i = 0; i < commonOldNames.length; i++) {
+        if (commonOldNames[i] !== commonNewNames[i]) {
+          orderChangedNames.push(commonNewNames[i]);
+        }
+      }
+      if (orderChangedNames.length > 0) {
+        items.push({
+          tag: "調整順序",
+          cls: "tag-edit",
+          text: `人員排列順序已變更（涉及 ${orderChangedNames.slice(0, 6).join("、")}${orderChangedNames.length > 6 ? " 等" : ""}）`
+        });
+      }
+
+      // 4. 掃描範圍內在職人員是否有重複信箱
+      const emailOwnersMap = new Map();
+      newActive.forEach(ns => {
+        const em = String(ns.email || "").trim().toLowerCase();
+        if (!em) return;
+        if (!emailOwnersMap.has(em)) emailOwnersMap.set(em, []);
+        emailOwnersMap.get(em).push(String(ns.name || "").trim());
+      });
+      const duplicateEmails = [];
+      emailOwnersMap.forEach((owners, em) => {
+        if (owners.length > 1) duplicateEmails.push({ email: em, owners });
+      });
+
+      return { items, hasEmailChange, duplicateEmails };
+    }
 
     if (btnCloseSaveSalesModal) btnCloseSaveSalesModal.addEventListener("click", hideSaveModal);
     if (btnCancelSaveSalesSettings) btnCancelSaveSalesSettings.addEventListener("click", hideSaveModal);
@@ -5596,6 +5722,49 @@ document.addEventListener("DOMContentLoaded", () => {
           spanSaveSummaryManagers.innerText = isAdmin
             ? `${effectiveMgrs.length} 位（${effectiveMgrs.join("、")}）`
             : `${myRegion}主管維護（權限項目由系統管理員控管）`;
+        }
+
+        try {
+          const diffRes = buildSalesRosterDiffItems({ isAdmin, myRegion });
+          if (spanSaveDiffCount) {
+            spanSaveDiffCount.textContent = String(diffRes.items.length);
+          }
+          if (boxSaveSalesDiffList) {
+            if (diffRes.items.length === 0) {
+              boxSaveSalesDiffList.innerHTML = `<div class="roster-diff-empty">目前未偵測到任何欄位變更。</div>`;
+            } else {
+              boxSaveSalesDiffList.innerHTML = diffRes.items
+                .map(it => `<div class="roster-diff-item"><span class="roster-diff-tag ${it.cls}">${escapeHtml(it.tag)}</span><span>${escapeHtml(it.text)}</span></div>`)
+                .join("");
+            }
+          }
+          if (boxSaveSalesEmailWarn) {
+            const warnMsgs = [];
+            if (diffRes.hasEmailChange) {
+              warnMsgs.push("[共用白名單提醒] 修改 Google 登入信箱將同步寫入共用白名單試算表，可能影響該同仁於其他共用白名單系統的登入權限。");
+            }
+            if (diffRes.duplicateEmails.length > 0) {
+              const dupDetail = diffRes.duplicateEmails
+                .map(d => `${d.email}（同時綁定於：${d.owners.join("、")}）`)
+                .join("；");
+              warnMsgs.push(`[重複信箱警告] 偵測到同一信箱重複綁定多位人員：${dupDetail}，可能導致登入身分衝突，建議先修正後再保存。`);
+            }
+            if (warnMsgs.length > 0) {
+              boxSaveSalesEmailWarn.innerHTML = warnMsgs.map(m => `<div>${escapeHtml(m)}</div>`).join("");
+              boxSaveSalesEmailWarn.classList.remove("hidden");
+            } else {
+              boxSaveSalesEmailWarn.innerHTML = "";
+              boxSaveSalesEmailWarn.classList.add("hidden");
+            }
+          }
+        } catch (diffErr) {
+          if (spanSaveDiffCount) spanSaveDiffCount.textContent = "0";
+          if (boxSaveSalesDiffList) {
+            boxSaveSalesDiffList.innerHTML = `<div class="roster-diff-empty">無法產生差異明細，請確認各欄位格式後再試。</div>`;
+          }
+          if (boxSaveSalesEmailWarn) {
+            boxSaveSalesEmailWarn.classList.add("hidden");
+          }
         }
 
         if (modalConfirmSaveSalespersonSettings) {
@@ -20024,8 +20193,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-07）｜ERP 三表上傳合併防互蓋、前期實績最新月自動對齊與非主管視角隱藏匯入區</span>
-        <span class="help-changelog-tag">最新版本・底數合併與權限體驗修復</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-07）｜人員設定保存前前後差異比對、共用白名單與重複信箱警示</span>
+        <span class="help-changelog-tag">最新版本・白名單防誤改升級</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. 人員與權限設定原有的保存確認視窗僅顯示總人數與具權限主管名單，未列出本次實際修改的欄位前後對照，管理員或主管容易在不知情下誤改業務信箱或權限。<br>
+          2. Google 試算表白名單同時支援舊版報價系統登入；若誤改在職業務信箱或將同一信箱同時綁定於兩位同仁，將導致同仁無法登入或發生身分衝突。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code> &amp; <code>web/css/style.css</code>：擴充 <code>#modalConfirmSaveSalespersonSettings</code> 加入「本次變更差異明細」（<code>#spanSaveDiffCount</code>、<code>#boxSaveSalesDiffList</code>）與信箱異動／重複警示區塊（<code>#boxSaveSalesEmailWarn</code>），並追加 <code>.roster-diff-*</code> 雙模樣式。<br>
+          2. <code>web/js/app.js</code>：升級頂端 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.1.15</code>；於 <code>initSettings</code> 新增 <code>buildSalesRosterDiffItems</code> 並在 <code>btnSaveSalespersonSettings</code> 觸發時渲染前後差異與重複信箱警告；實際存檔與雲端寫入函式維持完全不變。<br>
+          3. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 至 <code>shihlin-fa-pwa-v1.1.15</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>分區差異比對隔離</strong>：區域主管僅比對所屬區域之在職與停用名冊，絕不顯示或外洩其他區域同仁信箱與異動紀錄；所有比對文字皆經 <code>escapeHtml</code> 跳脫處理。<br>
+          2. <strong>共用白名單與重複信箱警示</strong>：偵測到任何新增含信箱人員或修改既有信箱時，立即顯示共用白名單影響提醒；若同一在職信箱出現於兩位以上人員，亦同步顯示重複信箱警告。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 本版僅強化保存前「差異預覽」，未更動 <code>btnConfirmSaveSalesSettings</code> 之寫入與 <code>cloud_gateway.gs</code> 白名單同步結構。<br>
+          2. 進行測試時請勿覆蓋在職同仁原本之 Google 登入信箱，以免影響其於共用白名單舊系統之存取權限。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.1.14（2026-12-07）｜ERP 三表上傳合併防互蓋、前期實績最新月自動對齊與非主管視角隱藏匯入區</span>
+        <span class="help-changelog-tag">歷史版本・底數合併與權限體驗修復</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

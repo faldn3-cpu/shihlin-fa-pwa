@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261207_v1_1_14" />
+  <link rel="stylesheet" href="css/style.css?v=20261207_v1_1_15" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -2865,7 +2865,7 @@
 
           <div class="settings-version-tag">
             <span id="settingsFooterVersionText" class="version-text"
-              data-version-template="系統版本：{v}">系統版本：v1.1.14</span>
+              data-version-template="系統版本：{v}">系統版本：v1.1.15</span>
             <button id="btnClearCacheSettings" class="btn-clear-cache" type="button" title="清除快取並載入最新版">
               <svg class="icon-svg-xs" viewBox="0 0 24 24">
                 <path
@@ -3287,7 +3287,7 @@
 
       <!-- 保存業務人員與權限設定警示確認對話框 (優雅微軟 Fluent 警示視窗) -->
       <div id="modalConfirmSaveSalespersonSettings" class="modal-overlay hidden">
-        <div class="fluent-dialog" style="max-width: 440px;">
+        <div class="fluent-dialog" style="max-width: 520px;">
           <div class="dialog-header"
             style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border-light); padding-bottom:10px;">
             <div style="display:flex; align-items:center; gap:8px;">
@@ -3316,6 +3316,11 @@
                   style="color:var(--text-primary); text-align:right; max-width:65%;">0 位</strong>
               </div>
             </div>
+            <div class="roster-diff-section">
+              <div class="roster-diff-title">本次變更差異明細（<span id="spanSaveDiffCount">0</span> 項）</div>
+              <div id="boxSaveSalesDiffList" class="roster-diff-list"></div>
+            </div>
+            <div id="boxSaveSalesEmailWarn" class="roster-diff-email-warn hidden"></div>
             <p style="margin:0; font-size:0.9rem; line-height:1.5; color:var(--text-primary);">
               確認保存並套用設定嗎？
             </p>
@@ -4645,7 +4650,7 @@
 
       <div class="login-card-footer">
         <span class="login-security-badge">企業授權存取保護</span>
-        <span data-version-template="系統版本：{v}">系統版本：v1.1.14</span>
+        <span data-version-template="系統版本：{v}">系統版本：v1.1.15</span>
       </div>
     </div>
   </div>
@@ -4835,13 +4840,13 @@
   <div id="authToastBanner" class="auth-toast-banner hidden"></div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261207_v1_1_14"></script>
+  <script src="js/app.js?v=20261207_v1_1_15"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261207_v1_1_14')
+        navigator.serviceWorker.register('./sw.js?v=20261207_v1_1_15')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

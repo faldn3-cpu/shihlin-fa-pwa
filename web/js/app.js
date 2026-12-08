@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.1.20";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-08 13:50:00";
-  const SYSTEM_APP_RELEASE_NOTES = "業績預測改採極簡雙模式（簡易引導填寫與全快捷鍵 Excel 總表）、修正預測注文殘實績欄位順序與底色並強化查詢權限隔離";
+  const SYSTEM_APP_VERSION = "v1.1.21";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-08 14:30:00";
+  const SYSTEM_APP_RELEASE_NOTES = "修正業績預測 Excel 客戶欄編輯偏移與唯讀欄自動跳格、修復簡易模式切換同步與捲軸定位、下二下三月常駐展開，並統一中分類三碼英文與滑鼠即時浮動說明";
 
   // 通行證安全暫存輔助函式：優先使用關閉分頁即清除之 sessionStorage，並自動無痛移轉既有 localStorage 通行證
   function getStoredGoogleAccessToken() {
@@ -20551,8 +20551,39 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-08）｜業績預測雙模式（簡易引導與全快捷鍵 Excel 總表）及預測注文殘實績欄位配色校正</span>
-        <span class="help-changelog-tag">最新版本・業績預測雙模式升級</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-08）｜業績預測輸入框與跳格修復、雙模式同步與中分類三碼浮動說明</span>
+        <span class="help-changelog-tag">最新版本・業績預測操作與分類精修</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. 修正 Excel 總表點選或編輯凍結「客戶名稱」欄時，因 active 樣式覆蓋 sticky 定位導致輸入框向右偏移並壓到鄰欄之版面錯位問題，並讓 <code>Tab / Shift+Tab / 左鍵 / 右鍵</code> 自動跳過唯讀「注文殘／實績」欄直達可編輯儲存格。<br>
+          2. 修正從「簡易填寫」新增或輸入預測後切至「Excel 總表」時因欄位槽位或捲軸未歸位導致未顯示剛輸入客戶的問題，並移除簡易模式「下二月／下三月預估」收合鈕改為永遠展開防漏填。<br>
+          3. 依實務表頭順序重整 16 大產品線並完成 22 個中分類代碼歸併（<code>LPN</code> 含 <code>LPD</code> 與 <code>LPB</code> 獨立分欄、<code>LCA</code> 含 <code>LCG/LCH/LCM/LCR</code>、<code>LSA</code> 含 <code>LSB</code>），畫面統一精簡顯示三碼英文並提供滑鼠懸停即時浮動說明。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code> &amp; <code>web/css/style.css</code>：移除 <code>#btnFcEasyToggleNextMonths</code> 改為常駐標題 <code>.fc-easy-nextmonths-head</code>；新增 <code>.fc-sticky-col1/2/12.is-active-cell</code> 與 <code>.fc-mx-cell.is-editing</code> 修正凍結欄編輯位置；新增三碼懸停樣式 <code>.fc-prod-code-tip</code> 與獨立提示框 <code>#fcFloatingTooltip</code>；更新載入參數為 <code>20261208_v1_1_21</code>。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.1.21</code>；重整 <code>FORECAST_PRODUCT_COLS</code> 與 <code>mapRawProductToForecastCol</code>；於 <code>initSalesForecastModule</code> 新增 <code>reconcileEasyCustomersToMatrixSlots</code>、<code>getEditableColsForRow</code>、<code>showFcTooltip</code>／<code>hideFcTooltip</code>，強化 <code>moveActiveSheetCell</code> 唯讀欄跳格、<code>setForecastViewMode</code> 切入定位歸位與 <code>renderEasyNextMonthsGrid</code> 即時輸入同步。<br>
+          3. <code>web/sw.js</code>：同步更新離線快取版本 <code>CACHE_NAME</code> 至 <code>shihlin-fa-pwa-v1.1.21</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>中分類歸併不重覆不遺漏</strong>：全部 22 個中分類代碼精準映射至 16 欄（<code>LCE, LPN[含LPD], LPB, LNK, LNH, LEB, LWT, LPC, LCA[含LCG/LCH/LCM/LCR], LEA, LNM, LSA[含LSB], LSP, LER, LFB, LTP</code>），並保留舊碼相容對應。<br>
+          2. <strong>防 XSS 浮動提示與唯讀防護</strong>：<code>#fcFloatingTooltip</code> 強制使用 <code>textContent</code> 純文字輸出絕不解析 HTML；鍵盤自動跳格僅提升操作效率，底層 <code>applyMatrixCellMutation</code> 與全體彙整唯讀鎖仍嚴格阻擋寫入「注文殘／實績」欄，切帳登出於 <code>clearForecastUIState</code> 同步清場。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. <code>FC_SUM_COL</code> 與 <code>FC_LAST_EST_COL</code> 已改由 <code>FORECAST_PRODUCT_COLS.length</code> 動態計算（現行 16 欄對應合計欄索引 50、最末預測欄 47），未來增減大類不需逐行找寫死欄號，但擴充代碼仍須核對 <code>mapRawProductToForecastCol</code> 歸併表。<br>
+          2. <code>#fcFloatingTooltip</code> 以事件委派掛載於 <code>document.body</code>，任何需要中文說明的三碼元件僅需加上 <code>class="fc-prod-code-tip" data-fc-tip="..."</code> 即可，不會被表格捲軸裁切。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.1.20（2026-12-08）｜業績預測雙模式（簡易引導與全快捷鍵 Excel 總表）及預測注文殘實績欄位配色校正</span>
+        <span class="help-changelog-tag">歷史版本・業績預測雙模式升級</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">
@@ -28015,22 +28046,22 @@ document.addEventListener("DOMContentLoaded", () => {
   // 17. 業績預測中心模組 (整合圖三發票實績、圖四整年銷售、圖五客戶注文殘 + 雙軌極簡填報 + 圖二總表與 Excel 輸出)
   // ============================================================================
   const FORECAST_PRODUCT_COLS = [
-    { code: "LCE", short: "LCE 士林人機", header: "LCE (士林人機)", group: "士林品", match: ["LCE"] },
-    { code: "LPN", short: "LPN 士林PLC泛用", header: "LPN (士林PLC_泛用)", group: "士林品", match: ["LPN"] },
-    { code: "LPB", short: "LPB 士林中型PLC", header: "LPB (士林中型PLC)", group: "士林品", match: ["LPB", "LPD"] },
-    { code: "LNK", short: "LNK 變頻器配件", header: "LNK (SG+NV變頻配件)", group: "士林品", match: ["LNK"] },
-    { code: "LNH", short: "LNH 士林變頻器", header: "LNH (士林變頻器)", group: "士林品", match: ["LNH"] },
-    { code: "LEB", short: "LEB 士林伺服", header: "LEB (士林伺服)", group: "士林品", match: ["LEB"] },
-    { code: "LWT", short: "LWT 士林溫控器", header: "LWT (士林溫控器)", group: "士林品", match: ["LWT"] },
-    { code: "LPC", short: "LPC 三菱小型PLC", header: "LPC (三菱小型PLC)", group: "三菱品", match: ["LPC"] },
-    { code: "LCA", short: "LCA/LCG/LCH 大PLC", header: "LCA/LCG/LCH (大型PLC)", group: "三菱品", match: ["LCA", "LCG", "LCH", "LCM"] },
-    { code: "LEA", short: "LEA 三菱伺服", header: "LEA (三菱伺服)", group: "三菱品", match: ["LEA"] },
-    { code: "LNM", short: "LNM 三菱變頻器", header: "LNM (三菱變頻器)", group: "三菱品", match: ["LNM"] },
-    { code: "LSA", short: "LSA 松下感測器", header: "LSA (松下感測器)", group: "松下與外購", match: ["LSA", "LSP"] },
-    { code: "LGF", short: "LGF 光纖/感測", header: "LGF", group: "松下與外購", match: ["LGF"] },
-    { code: "LER", short: "LER 減速機", header: "LER (減速機)", group: "松下與外購", match: ["LER"] },
-    { code: "LTF", short: "LTF 警示燈/其他", header: "LTF", group: "松下與外購", match: ["LTF", "LFB", "LSB", "LCR"] },
-    { code: "LTP", short: "LTP 線馬/開關", header: "LTP (線馬/開關)", group: "松下與外購", match: ["LTP", "LTO", "BM0"] }
+    { code: "LCE", name: "士林人機", tip: "LCE：士林人機", short: "LCE - 士林人機", header: "LCE (士林人機)", group: "士林品", match: ["LCE"] },
+    { code: "LPN", name: "小型PLC_技提", tip: "LPN：小型PLC_技提（含 LPD 士林AX5S PLC）", short: "LPN - 小型PLC_技提（含LPD）", header: "LPN (小型PLC_技提)", group: "士林品", match: ["LPN", "LPD"] },
+    { code: "LPB", name: "士林小型PLC", tip: "LPB：士林小型PLC", short: "LPB - 士林小型PLC", header: "LPB (士林小型PLC)", group: "士林品", match: ["LPB"] },
+    { code: "LNK", name: "變頻器 電阻/電抗器/線材", tip: "LNK：變頻器 電阻/電抗器/線材", short: "LNK - 變頻器 電阻/電抗器/線材", header: "LNK (變頻器配件)", group: "士林品", match: ["LNK"] },
+    { code: "LNH", name: "士林變頻器", tip: "LNH：士林變頻器", short: "LNH - 士林變頻器", header: "LNH (士林變頻器)", group: "士林品", match: ["LNH"] },
+    { code: "LEB", name: "士林伺服", tip: "LEB：士林伺服", short: "LEB - 士林伺服", header: "LEB (士林伺服)", group: "士林品", match: ["LEB"] },
+    { code: "LWT", name: "士林溫控器", tip: "LWT：士林溫控器", short: "LWT - 士林溫控器", header: "LWT (士林溫控器)", group: "士林品", match: ["LWT"] },
+    { code: "LPC", name: "三菱小型PLC", tip: "LPC：三菱小型PLC", short: "LPC - 三菱小型PLC", header: "LPC (三菱小型PLC)", group: "三菱品", match: ["LPC"] },
+    { code: "LCA", name: "三菱大型PLC", tip: "LCA：三菱大型PLC（含 LCG 三菱人機、LCH 台製品端子臺/線材、LCM 三菱運動控制器、LCR 機器人(ROBOT)）", short: "LCA - 三菱大型PLC（含LCG/LCH/LCM/LCR）", header: "LCA (三菱大型PLC)", group: "三菱品", match: ["LCA", "LCG", "LCH", "LCM", "LCR"] },
+    { code: "LEA", name: "三菱伺服", tip: "LEA：三菱伺服", short: "LEA - 三菱伺服", header: "LEA (三菱伺服)", group: "三菱品", match: ["LEA"] },
+    { code: "LNM", name: "三菱變頻器", tip: "LNM：三菱變頻器", short: "LNM - 三菱變頻器", header: "LNM (三菱變頻器)", group: "三菱品", match: ["LNM"] },
+    { code: "LSA", name: "松下感測器", tip: "LSA：松下感測器（含 LSB IDEC 台灣和泉）", short: "LSA - 松下感測器（含LSB）", header: "LSA (松下感測器)", group: "松下與外購", match: ["LSA", "LSB", "LGF"] },
+    { code: "LSP", name: "松下雷射雕刻機", tip: "LSP：松下雷射雕刻機", short: "LSP - 松下雷射雕刻機", header: "LSP (松下雷射雕刻機)", group: "松下與外購", match: ["LSP"] },
+    { code: "LER", name: "減速機", tip: "LER：減速機", short: "LER - 減速機", header: "LER (減速機)", group: "松下與外購", match: ["LER"] },
+    { code: "LFB", name: "PATLITE警示燈/蜂鳴器", tip: "LFB：PATLITE警示燈/蜂鳴器", short: "LFB - PATLITE警示燈/蜂鳴器", header: "LFB (PATLITE警示燈/蜂鳴器)", group: "松下與外購", match: ["LFB", "LTF"] },
+    { code: "LTP", name: "PBA 線性馬達", tip: "LTP：PBA 線性馬達", short: "LTP - PBA 線性馬達", header: "LTP (PBA 線性馬達)", group: "松下與外購", match: ["LTP", "LTO", "BM0"] }
   ];
 
   function mapRawProductToForecastCol(rawProdText) {
@@ -28044,10 +28075,18 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (clean.includes("伺服") && clean.includes("士林")) return "LEB";
     if (clean.includes("變頻") && clean.includes("士林")) return "LNH";
+    if (clean.includes("AX5S") || clean.includes("技提")) return "LPN";
     if (clean.includes("PLC") && clean.includes("士林")) return "LPB";
+    if (clean.includes("人機") && clean.includes("士林")) return "LCE";
+    if (clean.includes("溫控")) return "LWT";
     if (clean.includes("三菱") && clean.includes("伺服")) return "LEA";
     if (clean.includes("三菱") && clean.includes("變頻")) return "LNM";
-    if (clean.includes("松下")) return "LSA";
+    if (clean.includes("三菱") && (clean.includes("大") || clean.includes("人機") || clean.includes("運動") || clean.includes("機器人"))) return "LCA";
+    if (clean.includes("三菱") && clean.includes("PLC")) return "LPC";
+    if (clean.includes("雷射")) return "LSP";
+    if (clean.includes("松下") || clean.includes("和泉") || clean.includes("IDEC")) return "LSA";
+    if (clean.includes("減速")) return "LER";
+    if (clean.includes("警示") || clean.includes("蜂鳴") || clean.includes("PATLITE")) return "LFB";
     return "LTP";
   }
 
@@ -28423,10 +28462,72 @@ document.addEventListener("DOMContentLoaded", () => {
     const btnEasyPrevCust = document.getElementById("btnFcEasyPrevCust");
     const btnEasyNextCust = document.getElementById("btnFcEasyNextCust");
     const easyCustStepText = document.getElementById("fcEasyCustStepText");
-    const btnEasyToggleNextMonths = document.getElementById("btnFcEasyToggleNextMonths");
+    const easyNextMonthsWrap = document.getElementById("fcEasyNextMonthsWrap");
     const easyNextMonthsBody = document.getElementById("fcEasyNextMonthsBody");
 
     if (!inTargetMonth || !matrixBox) return;
+
+    const FC_SUM_COL = 2 + FORECAST_PRODUCT_COLS.length * 3;
+    const FC_LAST_EST_COL = 2 + (FORECAST_PRODUCT_COLS.length - 1) * 3;
+
+    // 獨立掛載滑鼠浮動說明層，避免被表格水平／垂直捲軸裁切，且強制純文字寫入防注入
+    let fcTooltipEl = document.getElementById("fcFloatingTooltip");
+    if (!fcTooltipEl) {
+      fcTooltipEl = document.createElement("div");
+      fcTooltipEl.id = "fcFloatingTooltip";
+      fcTooltipEl.className = "hidden";
+      fcTooltipEl.setAttribute("role", "tooltip");
+      document.body.appendChild(fcTooltipEl);
+    }
+
+    function hideFcTooltip() {
+      fcTooltipEl?.classList.add("hidden");
+    }
+
+    function showFcTooltip(targetEl, clientX = 0, clientY = 0) {
+      if (!fcTooltipEl || !targetEl) return;
+      const tipText = String(targetEl.getAttribute("data-fc-tip") || "").trim();
+      if (!tipText) {
+        hideFcTooltip();
+        return;
+      }
+      fcTooltipEl.textContent = tipText;
+      fcTooltipEl.classList.remove("hidden");
+      const rect = targetEl.getBoundingClientRect();
+      const tipRect = fcTooltipEl.getBoundingClientRect();
+      const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+      const vh = window.innerHeight || document.documentElement.clientHeight || 720;
+      let left = clientX > 0 ? clientX + 12 : rect.left;
+      let top = clientY > 0 ? clientY + 18 : rect.bottom + 6;
+      if (left + tipRect.width > vw - 12) {
+        left = Math.max(12, vw - tipRect.width - 12);
+      }
+      if (top + tipRect.height > vh - 12) {
+        top = Math.max(12, rect.top - tipRect.height - 8);
+      }
+      fcTooltipEl.style.left = `${Math.round(left)}px`;
+      fcTooltipEl.style.top = `${Math.round(top)}px`;
+    }
+
+    const panelForecastEl = document.getElementById("panelForecast");
+    if (panelForecastEl && !panelForecastEl.dataset.fcTooltipBound) {
+      panelForecastEl.dataset.fcTooltipBound = "1";
+      panelForecastEl.addEventListener("mouseover", (e) => {
+        const hit = e.target.closest("[data-fc-tip]");
+        if (hit) showFcTooltip(hit, e.clientX, e.clientY);
+      });
+      panelForecastEl.addEventListener("mousemove", (e) => {
+        const hit = e.target.closest("[data-fc-tip]");
+        if (hit) showFcTooltip(hit, e.clientX, e.clientY);
+        else hideFcTooltip();
+      });
+      panelForecastEl.addEventListener("mouseout", (e) => {
+        const fromHit = e.target.closest("[data-fc-tip]");
+        const toHit = e.relatedTarget?.closest?.("[data-fc-tip]");
+        if (fromHit && !toHit) hideFcTooltip();
+      });
+      panelForecastEl.addEventListener("scroll", () => hideFcTooltip(), true);
+    }
 
     // 預設預測次月為下個月
     const defaultNextMonth = shiftYearMonth(`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}`, 1);
@@ -28453,7 +28554,6 @@ document.addEventListener("DOMContentLoaded", () => {
     let currentViewMode = getSafeForecastViewMode();
     let lastLoadedForecastScope = "";
     let fcEasySelectedCust = "";
-    let fcEasyNextMonthsOpen = false;
     let fcIsDirty = false;
     let fcErpBaseCache = { updated_at: "", summary: {}, base_by_sales: {} };
     // 當前檢視業務之預測狀態：cust_forecasts["客戶||產品代碼"] = { m1: num|"", m2: num|"", m3: num|"", confirmed?: boolean }
@@ -28540,6 +28640,29 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!ms.m2_by_prod || typeof ms.m2_by_prod !== "object") ms.m2_by_prod = {};
       if (!ms.m3_by_prod || typeof ms.m3_by_prod !== "object") ms.m3_by_prod = {};
       return ms;
+    }
+
+    // 確保在「簡易填寫」新增或輸入過金額的客戶，都會同步佔位進主力客戶槽位，切到 Excel 總表立即顯示
+    function reconcileEasyCustomersToMatrixSlots(seedModel = null) {
+      if (getViewingScope() === "ALL") return;
+      const ms = ensureMatrixSheetDraft(seedModel);
+      if (!Array.isArray(ms.top28_names)) {
+        ms.top28_names = new Array(28).fill("");
+      }
+      const existingSet = new Set([
+        ...ms.top28_names.map(n => String(n || "").trim()),
+        ...ms.new5_rows.map(nr => String(nr?.customer_name || "").trim())
+      ].filter(Boolean));
+
+      Object.keys(fcUserDraft.cust_forecasts || {}).forEach(k => {
+        const cName = String(k.split("||")[0] || "").trim();
+        if (!cName || existingSet.has(cName)) return;
+        const emptyTopIdx = ms.top28_names.findIndex(n => !String(n || "").trim());
+        if (emptyTopIdx >= 0) {
+          ms.top28_names[emptyTopIdx] = cName;
+          existingSet.add(cName);
+        }
+      });
     }
 
     // 判斷單一產品列是否已完成確認（向下相容舊資料：只要次月有數字即視為已確認）
@@ -29548,7 +29671,8 @@ document.addEventListener("DOMContentLoaded", () => {
             rows.push({
               key,
               prodCode: p.code,
-              prodLabel: p.short,
+              prodLabel: p.code,
+              prodTip: p.tip,
               prev: cell.prev || 0,
               bkM1: cell.bkM1 || 0,
               bkM2: cell.bkM2 || 0,
@@ -29569,11 +29693,14 @@ document.addEventListener("DOMContentLoaded", () => {
     function renderEasyNextMonthsGrid(model) {
       if (!easyNextMonthsBody) return;
       const isReadonlyAll = model.scope === "ALL";
-      easyNextMonthsBody.classList.toggle("hidden", !fcEasyNextMonthsOpen || isReadonlyAll);
-      if (!fcEasyNextMonthsOpen || isReadonlyAll) return;
+      if (easyNextMonthsWrap) easyNextMonthsWrap.classList.toggle("hidden", isReadonlyAll);
+      easyNextMonthsBody.classList.toggle("hidden", isReadonlyAll);
+      if (isReadonlyAll) return;
 
       const ms = ensureMatrixSheetDraft(model);
-      const headerCells = FORECAST_PRODUCT_COLS.map(p => `<th>${escapeHtml(p.short)}</th>`).join("");
+      const headerCells = FORECAST_PRODUCT_COLS.map(p =>
+        `<th><span class="fc-prod-code-tip" data-fc-tip="${escapeHtml(p.tip)}" title="${escapeHtml(p.tip)}">${escapeHtml(p.code)}</span></th>`
+      ).join("");
       const buildRowInputs = (ymKey, label, valuesMap) => {
         const tds = FORECAST_PRODUCT_COLS.map(p => {
           const val = clampForecastAmountK(ms[ymKey]?.[p.code]);
@@ -29594,18 +29721,29 @@ document.addEventListener("DOMContentLoaded", () => {
       `;
 
       easyNextMonthsBody.querySelectorAll(".fc-easy-m23-input").forEach(inp => {
-        inp.addEventListener("change", () => {
-          pushUndoSnapshot();
+        let focusUndoSaved = false;
+        inp.addEventListener("focus", () => {
+          focusUndoSaved = false;
+          inp.select();
+        });
+        const syncM23Value = () => {
+          if (!focusUndoSaved) {
+            pushUndoSnapshot();
+            focusUndoSaved = true;
+          }
           const mKey = inp.getAttribute("data-m23-key");
           const pCode = inp.getAttribute("data-prod");
           const draftSheet = ensureMatrixSheetDraft(model);
           const clamped = clampForecastAmountK(inp.value);
           if (clamped === "") delete draftSheet[mKey][pCode];
           else draftSheet[mKey][pCode] = clamped;
+          setForecastDirty(true);
           const nextM = buildForecastComputedModel();
           latestRenderedModel = nextM;
           updateCompactSummaryBar(nextM);
-        });
+        };
+        inp.addEventListener("input", syncM23Value);
+        inp.addEventListener("change", syncM23Value);
       });
     }
 
@@ -29705,7 +29843,7 @@ document.addEventListener("DOMContentLoaded", () => {
             <tbody>
               ${curCustObj.rows.map(r => `
                 <tr data-easy-key="${escapeHtml(r.key)}">
-                  <td><strong>${escapeHtml(r.prodLabel)}</strong></td>
+                  <td><strong class="fc-prod-code-tip" data-fc-tip="${escapeHtml(r.prodTip || "")}" title="${escapeHtml(r.prodTip || "")}">${escapeHtml(r.prodLabel)}</strong></td>
                   <td class="num-col">${r.prev.toLocaleString()}</td>
                   <td class="num-col">${r.bkM1.toLocaleString()}</td>
                   <td class="num-col">
@@ -29735,6 +29873,7 @@ document.addEventListener("DOMContentLoaded", () => {
               m3: clampForecastAmountK(prevRec.m3),
               confirmed: clamped !== ""
             };
+            reconcileEasyCustomersToMatrixSlots(latestRenderedModel || model);
             setForecastDirty(true);
             const nextM = buildForecastComputedModel();
             latestRenderedModel = nextM;
@@ -29781,8 +29920,8 @@ document.addEventListener("DOMContentLoaded", () => {
     function getSelectedRangeBounds() {
       const r1 = Math.max(0, Math.min(37, sheetSel.anchorR));
       const r2 = Math.max(0, Math.min(37, sheetSel.activeR));
-      const c1 = Math.max(0, Math.min(50, sheetSel.anchorC));
-      const c2 = Math.max(0, Math.min(50, sheetSel.activeC));
+      const c1 = Math.max(0, Math.min(FC_SUM_COL, sheetSel.anchorC));
+      const c2 = Math.max(0, Math.min(FC_SUM_COL, sheetSel.activeC));
       return {
         minR: Math.min(r1, r2),
         maxR: Math.max(r1, r2),
@@ -29843,7 +29982,9 @@ document.addEventListener("DOMContentLoaded", () => {
       const isReadonlyAll = model.scope === "ALL";
       const edFlag = val => (isReadonlyAll || !val ? "0" : "1");
 
-      const headCols1 = FORECAST_PRODUCT_COLS.map(p => `<th colspan="3" class="fc-mx-th-prod">${escapeHtml(p.header)}</th>`).join("");
+      const headCols1 = FORECAST_PRODUCT_COLS.map(p =>
+        `<th colspan="3" class="fc-mx-th-prod"><span class="fc-prod-code-tip" data-fc-tip="${escapeHtml(p.tip)}" title="${escapeHtml(p.tip)}">${escapeHtml(p.code)}</span></th>`
+      ).join("");
       const headTargets = FORECAST_PRODUCT_COLS.map(p => `<th colspan="3" class="fc-mx-th-target">${(model.monthlyTargetsByProd[p.code] || 0).toLocaleString()}</th>`).join("");
       const headSub = FORECAST_PRODUCT_COLS.map(() =>
         `<th class="fc-mx-sub-est">預測</th><th class="fc-mx-sub-bk">注文殘</th><th class="fc-mx-sub-prev">實績</th>`
@@ -29866,7 +30007,7 @@ document.addEventListener("DOMContentLoaded", () => {
             <td class="fc-mx-cell fc-sticky-col1" data-r="${rIdx}" data-c="0" data-editable="0" data-kind="readonly" data-raw="${escapeHtml(String(idxLabel))}">${escapeHtml(String(idxLabel))}</td>
             <td class="fc-mx-cell fc-sticky-col2" data-r="${rIdx}" data-c="1" data-editable="${edFlag(nameKind)}" data-kind="${nameKind}" data-raw="${escapeHtml(cName)}" title="${escapeHtml(cName)}">${escapeHtml(cName)}</td>
             ${cells}
-            <td class="fc-mx-cell fc-mx-rowsum" data-r="${rIdx}" data-c="50" data-editable="0" data-kind="readonly" data-raw="${rowEst}">${rowEst > 0 ? rowEst.toLocaleString() : "0"}</td>
+            <td class="fc-mx-cell fc-mx-rowsum" data-r="${rIdx}" data-c="${FC_SUM_COL}" data-editable="0" data-kind="readonly" data-raw="${rowEst}">${rowEst > 0 ? rowEst.toLocaleString() : "0"}</td>
           </tr>
         `;
       };
@@ -29936,22 +30077,22 @@ document.addEventListener("DOMContentLoaded", () => {
             <tr class="fc-mx-sum-green">
               <td colspan="2" class="fc-mx-cell fc-sticky-col12" data-r="34" data-c="0" data-editable="0" data-kind="readonly">${model.m1Short} 合計</td>
               ${m1SumCells}
-              <td class="fc-mx-cell" data-r="34" data-c="50" data-editable="0" data-kind="readonly" data-raw="${model.grandEstM1}">${model.grandEstM1.toLocaleString()}</td>
+              <td class="fc-mx-cell" data-r="34" data-c="${FC_SUM_COL}" data-editable="0" data-kind="readonly" data-raw="${model.grandEstM1}">${model.grandEstM1.toLocaleString()}</td>
             </tr>
             <tr class="fc-mx-sum-blue">
               <td colspan="2" class="fc-mx-cell fc-sticky-col12" data-r="35" data-c="0" data-editable="0" data-kind="readonly">預估 ${model.m2Short} 業績</td>
               ${m2Cells}
-              <td class="fc-mx-cell" data-r="35" data-c="50" data-editable="0" data-kind="readonly" data-raw="${model.grandEstM2}">${model.grandEstM2.toLocaleString()}</td>
+              <td class="fc-mx-cell" data-r="35" data-c="${FC_SUM_COL}" data-editable="0" data-kind="readonly" data-raw="${model.grandEstM2}">${model.grandEstM2.toLocaleString()}</td>
             </tr>
             <tr class="fc-mx-sum-blue">
               <td colspan="2" class="fc-mx-cell fc-sticky-col12" data-r="36" data-c="0" data-editable="0" data-kind="readonly">預估 ${model.m3Short} 業績</td>
               ${m3Cells}
-              <td class="fc-mx-cell" data-r="36" data-c="50" data-editable="0" data-kind="readonly" data-raw="${model.grandEstM3}">${model.grandEstM3.toLocaleString()}</td>
+              <td class="fc-mx-cell" data-r="36" data-c="${FC_SUM_COL}" data-editable="0" data-kind="readonly" data-raw="${model.grandEstM3}">${model.grandEstM3.toLocaleString()}</td>
             </tr>
             <tr class="fc-mx-sum-yellow">
               <td colspan="2" class="fc-mx-cell fc-sticky-col12" data-r="37" data-c="0" data-editable="0" data-kind="readonly">${model.m1Short} 預計達成率</td>
               ${rateCells}
-              <td class="fc-mx-cell" data-r="37" data-c="50" data-editable="0" data-kind="readonly" data-raw="${grandRate}">${grandRate}</td>
+              <td class="fc-mx-cell" data-r="37" data-c="${FC_SUM_COL}" data-editable="0" data-kind="readonly" data-raw="${grandRate}">${grandRate}</td>
             </tr>
           </tbody>
         </table>
@@ -29981,8 +30122,8 @@ document.addEventListener("DOMContentLoaded", () => {
         return false;
       }
 
-      // 確認該欄是否為各產品線第 1 欄「預測」(c = 2, 5, 8, ..., 47)
-      if (c < 2 || c > 49 || (c - 2) % 3 !== 0) return false;
+      // 確認該欄是否為各產品線第 1 欄「預測」(c = 2, 5, 8, ..., FC_LAST_EST_COL)
+      if (c < 2 || c >= FC_SUM_COL || (c - 2) % 3 !== 0) return false;
       const pIdx = Math.floor((c - 2) / 3);
       const pCol = FORECAST_PRODUCT_COLS[pIdx];
       if (!pCol) return false;
@@ -30042,17 +30183,19 @@ document.addEventListener("DOMContentLoaded", () => {
       const { td, originalHtml } = sheetSel.editing;
       sheetSel.editing = null;
       if (td && td.isConnected) {
+        td.classList.remove("is-editing");
         td.innerHTML = originalHtml;
       }
       matrixBox?.focus({ preventScroll: true });
     }
 
-    function commitInlineEdit(moveR = 0, moveC = 0) {
+    function commitInlineEdit(moveR = 0, moveC = 0, wrapRow = false) {
       if (!sheetSel.editing) return;
       const { r, c, td, input, originalRaw, originalHtml } = sheetSel.editing;
       const nextRaw = input.value;
       sheetSel.editing = null;
       if (td && td.isConnected) {
+        td.classList.remove("is-editing");
         td.innerHTML = originalHtml;
       }
 
@@ -30071,7 +30214,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       if (moveR !== 0 || moveC !== 0) {
-        moveActiveSheetCell(moveR, moveC, false);
+        moveActiveSheetCell(moveR, moveC, false, wrapRow);
       }
       matrixBox?.focus({ preventScroll: true });
     }
@@ -30089,6 +30232,7 @@ document.addEventListener("DOMContentLoaded", () => {
       inp.className = `fc-mx-inline-input${c === 1 ? " is-text" : ""}`;
       inp.value = initialChar !== null ? initialChar : originalRaw;
 
+      td.classList.add("is-editing");
       td.innerHTML = "";
       td.appendChild(inp);
       sheetSel.editing = { r, c, td, input: inp, originalRaw, originalHtml };
@@ -30104,11 +30248,11 @@ document.addEventListener("DOMContentLoaded", () => {
         if (e.key === "Enter") {
           e.preventDefault();
           e.stopPropagation();
-          commitInlineEdit(e.shiftKey ? -1 : 1, 0);
+          commitInlineEdit(e.shiftKey ? -1 : 1, 0, false);
         } else if (e.key === "Tab") {
           e.preventDefault();
           e.stopPropagation();
-          commitInlineEdit(0, e.shiftKey ? -1 : 1);
+          commitInlineEdit(0, e.shiftKey ? -1 : 1, true);
         } else if (e.key === "Escape") {
           e.preventDefault();
           e.stopPropagation();
@@ -30118,18 +30262,92 @@ document.addEventListener("DOMContentLoaded", () => {
 
       inp.addEventListener("blur", () => {
         if (sheetSel.editing && sheetSel.editing.input === inp) {
-          commitInlineEdit(0, 0);
+          commitInlineEdit(0, 0, false);
         }
       });
     }
 
-    function moveActiveSheetCell(dR, dC, extendRange = false) {
-      let nr = sheetSel.activeR + dR;
-      let nc = sheetSel.activeC + dC;
-      if (nc > 50) { nc = 0; nr += 1; }
-      else if (nc < 0) { nc = 50; nr -= 1; }
+    // 取得指定列所有可編輯欄位索引（只含客戶名稱與各產品「預測」欄，嚴格跳過注文殘與實績）
+    function getEditableColsForRow(r) {
+      if (r >= 0 && r <= 32) {
+        const cols = [1];
+        for (let i = 0; i < FORECAST_PRODUCT_COLS.length; i++) {
+          cols.push(2 + i * 3);
+        }
+        return cols;
+      }
+      if (r === 35 || r === 36) {
+        const cols = [];
+        for (let i = 0; i < FORECAST_PRODUCT_COLS.length; i++) {
+          cols.push(2 + i * 3);
+        }
+        return cols;
+      }
+      return [];
+    }
+
+    function getNextEditableRow(startR, dir) {
+      let r = startR;
+      while (r >= 0 && r <= 37) {
+        if (getEditableColsForRow(r).length > 0) return r;
+        r += dir;
+      }
+      return -1;
+    }
+
+    function moveActiveSheetCell(dR, dC, extendRange = false, wrapRow = false) {
+      let nr = sheetSel.activeR;
+      let nc = sheetSel.activeC;
+
+      if (!extendRange && dC !== 0 && dR === 0 && getViewingScope() !== "ALL") {
+        const dir = dC > 0 ? 1 : -1;
+        const rowCols = getEditableColsForRow(nr);
+        if (rowCols.length === 0) {
+          const targetR = getNextEditableRow(nr + dir, dir);
+          if (targetR >= 0) {
+            const targetCols = getEditableColsForRow(targetR);
+            nr = targetR;
+            nc = dir > 0 ? targetCols[0] : targetCols[targetCols.length - 1];
+          }
+        } else if (dir > 0) {
+          const nextCol = rowCols.find(col => col > nc);
+          if (nextCol !== undefined) {
+            nc = nextCol;
+          } else if (wrapRow) {
+            const nextR = getNextEditableRow(nr + 1, 1);
+            if (nextR >= 0) {
+              nr = nextR;
+              nc = getEditableColsForRow(nextR)[0];
+            }
+          }
+        } else {
+          let prevCol = undefined;
+          for (let i = rowCols.length - 1; i >= 0; i--) {
+            if (rowCols[i] < nc) {
+              prevCol = rowCols[i];
+              break;
+            }
+          }
+          if (prevCol !== undefined) {
+            nc = prevCol;
+          } else if (wrapRow) {
+            const prevR = getNextEditableRow(nr - 1, -1);
+            if (prevR >= 0) {
+              nr = prevR;
+              const prevCols = getEditableColsForRow(prevR);
+              nc = prevCols[prevCols.length - 1];
+            }
+          }
+        }
+      } else {
+        nr = sheetSel.activeR + dR;
+        nc = sheetSel.activeC + dC;
+        if (nc > FC_SUM_COL) { nc = 0; nr += 1; }
+        else if (nc < 0) { nc = FC_SUM_COL; nr -= 1; }
+      }
+
       nr = Math.max(0, Math.min(37, nr));
-      nc = Math.max(0, Math.min(50, nc));
+      nc = Math.max(0, Math.min(FC_SUM_COL, nc));
       sheetSel.activeR = nr;
       sheetSel.activeC = nc;
       if (!extendRange) {
@@ -30214,7 +30432,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const cells = line.split("\t");
         cells.forEach((val, cOff) => {
           const targetC = startC + cOff;
-          if (targetC > 50) return;
+          if (targetC > FC_SUM_COL) return;
           if (applyMatrixCellMutation(targetR, targetC, val, curModel)) {
             changedCount++;
           }
@@ -30227,7 +30445,7 @@ document.addEventListener("DOMContentLoaded", () => {
         sheetSel.anchorR = startR;
         sheetSel.anchorC = startC;
         sheetSel.activeR = Math.min(37, maxHitR);
-        sheetSel.activeC = Math.min(50, maxHitC);
+        sheetSel.activeC = Math.min(FC_SUM_COL, maxHitC);
         refreshAllForecastViews();
         showAuthToast(`已貼上更新 ${changedCount} 格預測資料`);
       } else {
@@ -30379,20 +30597,20 @@ document.addEventListener("DOMContentLoaded", () => {
           }
           if (e.key === "End") {
             e.preventDefault();
-            sheetSel.activeR = 36; sheetSel.activeC = 47;
-            if (!e.shiftKey) { sheetSel.anchorR = 36; sheetSel.anchorC = 47; }
+            sheetSel.activeR = 36; sheetSel.activeC = FC_LAST_EST_COL;
+            if (!e.shiftKey) { sheetSel.anchorR = 36; sheetSel.anchorC = FC_LAST_EST_COL; }
             applySheetSelectionClasses(); ensureActiveCellVisible();
             return;
           }
           return;
         }
 
-        if (e.key === "ArrowUp") { e.preventDefault(); moveActiveSheetCell(-1, 0, e.shiftKey); return; }
-        if (e.key === "ArrowDown") { e.preventDefault(); moveActiveSheetCell(1, 0, e.shiftKey); return; }
-        if (e.key === "ArrowLeft") { e.preventDefault(); moveActiveSheetCell(0, -1, e.shiftKey); return; }
-        if (e.key === "ArrowRight") { e.preventDefault(); moveActiveSheetCell(0, 1, e.shiftKey); return; }
-        if (e.key === "Enter") { e.preventDefault(); moveActiveSheetCell(e.shiftKey ? -1 : 1, 0, false); return; }
-        if (e.key === "Tab") { e.preventDefault(); moveActiveSheetCell(0, e.shiftKey ? -1 : 1, false); return; }
+        if (e.key === "ArrowUp") { e.preventDefault(); moveActiveSheetCell(-1, 0, e.shiftKey, false); return; }
+        if (e.key === "ArrowDown") { e.preventDefault(); moveActiveSheetCell(1, 0, e.shiftKey, false); return; }
+        if (e.key === "ArrowLeft") { e.preventDefault(); moveActiveSheetCell(0, -1, e.shiftKey, false); return; }
+        if (e.key === "ArrowRight") { e.preventDefault(); moveActiveSheetCell(0, 1, e.shiftKey, false); return; }
+        if (e.key === "Enter") { e.preventDefault(); moveActiveSheetCell(e.shiftKey ? -1 : 1, 0, false, false); return; }
+        if (e.key === "Tab") { e.preventDefault(); moveActiveSheetCell(0, e.shiftKey ? -1 : 1, false, true); return; }
         if (e.key === "Home") {
           e.preventDefault();
           sheetSel.activeC = 1;
@@ -30402,8 +30620,8 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         if (e.key === "End") {
           e.preventDefault();
-          sheetSel.activeC = 50;
-          if (!e.shiftKey) sheetSel.anchorC = 50;
+          sheetSel.activeC = FC_LAST_EST_COL;
+          if (!e.shiftKey) sheetSel.anchorC = FC_LAST_EST_COL;
           applySheetSelectionClasses(); ensureActiveCellVisible();
           return;
         }
@@ -30547,6 +30765,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function setForecastViewMode(mode, shouldRender = true, persist = true) {
       cancelInlineEdit();
+      hideFcTooltip();
       const safeMode = mode === "excel" ? "excel" : "easy";
       currentViewMode = safeMode;
       if (persist) {
@@ -30558,13 +30777,31 @@ document.addEventListener("DOMContentLoaded", () => {
       easyPane?.classList.toggle("hidden", safeMode !== "easy");
       matrixPane?.classList.toggle("hidden", safeMode !== "excel");
 
+      if (safeMode === "excel") {
+        reconcileEasyCustomersToMatrixSlots(latestRenderedModel || buildForecastComputedModel());
+      }
+
       if (shouldRender) {
         refreshAllForecastViews();
+        if (safeMode === "excel" && matrixBox) {
+          matrixBox.scrollLeft = 0;
+          matrixBox.scrollTop = 0;
+          const targetRowIdx = fcEasySelectedCust && latestRenderedModel?.top28Rows
+            ? latestRenderedModel.top28Rows.findIndex(r => r.customerName === fcEasySelectedCust)
+            : -1;
+          sheetSel.activeR = targetRowIdx >= 0 ? targetRowIdx : 0;
+          sheetSel.activeC = 1;
+          sheetSel.anchorR = sheetSel.activeR;
+          sheetSel.anchorC = sheetSel.activeC;
+          applySheetSelectionClasses();
+          ensureActiveCellVisible();
+        }
       }
     }
 
     function clearForecastUIState() {
       cancelInlineEdit();
+      hideFcTooltip();
       fcErpBaseCache = { updated_at: "", summary: {}, base_by_sales: {} };
       fcUserDraft = { cust_forecasts: {}, project_items: [], matrix_sheet: null };
       fcAllSalesForecastsMap = {};
@@ -30572,11 +30809,19 @@ document.addEventListener("DOMContentLoaded", () => {
       redoStack = [];
       lastLoadedForecastScope = "";
       fcEasySelectedCust = "";
+      sheetSel.activeR = 0;
+      sheetSel.activeC = 1;
+      sheetSel.anchorR = 0;
+      sheetSel.anchorC = 1;
       setForecastDirty(false);
       if (adminCard) adminCard.classList.add("hidden");
       if (btnToggleAdmin) btnToggleAdmin.classList.add("hidden");
       if (selMgrScope) selMgrScope.classList.add("hidden");
-      if (matrixBox) matrixBox.innerHTML = "";
+      if (matrixBox) {
+        matrixBox.scrollTop = 0;
+        matrixBox.scrollLeft = 0;
+        matrixBox.innerHTML = "";
+      }
       if (easyCustListEl) easyCustListEl.innerHTML = "";
       if (easyProdTableWrap) easyProdTableWrap.innerHTML = "";
       if (easyNextMonthsBody) easyNextMonthsBody.innerHTML = "";
@@ -30629,11 +30874,11 @@ document.addEventListener("DOMContentLoaded", () => {
       const ms = ensureMatrixSheetDraft(curM);
       const inTop = ms.top28_names.includes(cName);
       if (!inTop) {
-        const emptyTopIdx = ms.top28_names.findIndex(n => !n);
+        const emptyTopIdx = ms.top28_names.findIndex(n => !String(n || "").trim());
         if (emptyTopIdx >= 0) {
           ms.top28_names[emptyTopIdx] = cName;
         } else {
-          const emptyNewIdx = ms.new5_rows.findIndex(nr => !nr.customer_name);
+          const emptyNewIdx = ms.new5_rows.findIndex(nr => !String(nr?.customer_name || "").trim());
           if (emptyNewIdx >= 0) ms.new5_rows[emptyNewIdx].customer_name = cName;
         }
       }
@@ -30642,6 +30887,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!fcUserDraft.cust_forecasts[defaultKey]) {
         fcUserDraft.cust_forecasts[defaultKey] = { m1: "", m2: "", m3: "", confirmed: false };
       }
+      reconcileEasyCustomersToMatrixSlots(curM);
       fcEasySelectedCust = cName;
       if (easyNewCustIn) easyNewCustIn.value = "";
       easyAddCustBox?.classList.add("hidden");
@@ -30737,14 +30983,6 @@ document.addEventListener("DOMContentLoaded", () => {
         fcEasySelectedCust = allCusts[idx + 1].customerName;
         renderEasyForecastWorkspace(buildForecastComputedModel());
       }
-    });
-
-    btnEasyToggleNextMonths?.addEventListener("click", () => {
-      fcEasyNextMonthsOpen = !fcEasyNextMonthsOpen;
-      if (btnEasyToggleNextMonths) {
-        btnEasyToggleNextMonths.textContent = fcEasyNextMonthsOpen ? "收合下二月 / 下三月預估" : "展開填寫下二月 / 下三月預估";
-      }
-      renderEasyNextMonthsGrid(buildForecastComputedModel());
     });
 
     async function runQueuedErpUpload(inputEl, label, handlerFn) {

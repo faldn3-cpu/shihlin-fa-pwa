@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.1.18";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-08 11:45:00";
-  const SYSTEM_APP_RELEASE_NOTES = "專案單改採全貌總覽工作台與寬版彈出編輯視窗，整合主管審核頁籤權限防護與身分切換清場";
+  const SYSTEM_APP_VERSION = "v1.1.19";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-08 12:08:00";
+  const SYSTEM_APP_RELEASE_NOTES = "業績預測改採全貌總覽預設三分頁工作台、新增登出清場保護，並清除三頁多餘副標贅字";
 
   // 通行證安全暫存輔助函式：優先使用關閉分頁即清除之 sessionStorage，並自動無痛移轉既有 localStorage 通行證
   function getStoredGoogleAccessToken() {
@@ -20539,8 +20539,39 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-08）｜士林FA專案申請單全貌總覽工作台、寬版彈出編輯視窗與主管頁籤權限防護</span>
-        <span class="help-changelog-tag">最新版本・專案單全貌升級</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-08）｜業績預測全貌總覽預設三分頁工作台、登出清場與三頁副標精簡</span>
+        <span class="help-changelog-tag">最新版本・業績預測全貌升級</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. 原本進入「業績預測」分頁時預設展開「主力客戶預測」與「案件與新客戶預測」兩張長表，進入頁面對照全公司或個人 16 產品線實績、注文殘與三個月預估總覽時必須再切換頁籤。<br>
+          2. 案件管理、專案單與業績預測標題下方殘留多餘說明副標，且分段膠囊切換器右側多出空白灰條，畫面不夠簡潔俐落。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：將 <code>#panelForecast</code> 之 <code>#fcSegViewMode</code> 擴充為三分頁切換（<code>全貌總覽</code>、<code>主力客戶填報</code>、<code>案件與新客戶</code>），預設直接顯示 16 產品線矩陣總表 <code>#fcMatrixViewPane</code>，並將原本軌道 A／軌道 B 拆分為獨立 <code>#fcCustomersViewPane</code> 與 <code>#fcDealsViewPane</code>；同步清除案件管理、專案單與業績預測三頁共 10 處多餘副標。<br>
+          2. <code>web/css/style.css</code>：精修 <code>.daily-report-header-actions .segmented-control</code> 與 <code>.fc-view-segmented</code> 寬度貼合按鈕，調整 <code>.sp-mgr-subbar</code> 右對齊。<br>
+          3. <code>web/js/app.js</code>：升級頂端 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.1.19</code>；於 <code>initSalesForecastModule</code> 新增 <code>setForecastViewMode</code> 與登出清場函式 <code>clearForecastUIState</code>，並串接至 <code>performSafeLogout</code>；核心計算 <code>buildForecastComputedModel</code>、<code>renderMatrixPreviewTable</code>、<code>buildShihlinForecastMatrixXlsxBytes</code> 與 ERP 三表排隊鎖 <code>runQueuedErpUpload</code> 維持完全不變。<br>
+          4. <code>web/sw.js</code>：同步更新離線快取版本 <code>CACHE_NAME</code> 至 <code>shihlin-fa-pwa-v1.1.19</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>登出即時清場</strong>：點擊登出執行 <code>performSafeLogout</code> 時同步呼叫 <code>clearForecastUIState</code>，立刻清空記憶體內之 <code>fcErpBaseCache</code>、<code>fcUserDraft</code>、<code>fcAllSalesForecastsMap</code>、重設三個月 KPI 數字為 0 並隱藏主管匯入鈕與面板，防止共用裝置殘留前人實績與預估。<br>
+          2. <strong>分頁切換白名單與主管區隔離</strong>：<code>setForecastViewMode</code> 僅接受 <code>matrix</code>、<code>customers</code>、<code>deals</code> 三種模式，其餘退回預設全貌，且絕不更動主管 ERP 匯入面板權限隔離。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. <code>#fcSimpleViewPane</code> 已拆分為 <code>#fcCustomersViewPane</code> 與 <code>#fcDealsViewPane</code>，但內部所有表單輸入 ID、按鈕 ID 及 <code>fcSimpleCustTableBody</code>、<code>fcDealsForecastTableBody</code> 均維持原名未變。<br>
+          2. 本機環境連外網透過開發代理時，可用 <code>git -c http.sslBackend=openssl push</code> 以環境安全憑證完成標準 TLS 驗證推送。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.1.18（2026-12-08）｜士林FA專案申請單全貌總覽工作台、寬版彈出編輯視窗與主管頁籤權限防護</span>
+        <span class="help-changelog-tag">歷史版本・專案單全貌升級</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">
@@ -22709,6 +22740,9 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (typeof window.__shihlinClearSpecialPriceUI === "function") {
       window.__shihlinClearSpecialPriceUI();
+    }
+    if (typeof window.__shihlinClearForecastUI === "function") {
+      window.__shihlinClearForecastUI();
     }
 
     const topAdminWrap = document.getElementById("topAdminImpersonateWrap");
@@ -28302,8 +28336,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const btnToggleAdmin = document.getElementById("btnToggleFcAdminPanel");
     const adminCard = document.getElementById("fcAdminImportCard");
     const segViewMode = document.getElementById("fcSegViewMode");
-    const simplePane = document.getElementById("fcSimpleViewPane");
     const matrixPane = document.getElementById("fcMatrixViewPane");
+    const customersPane = document.getElementById("fcCustomersViewPane");
+    const dealsPane = document.getElementById("fcDealsViewPane");
 
     const fileInvoice = document.getElementById("fcFileInvoice");
     const fileAnnual = document.getElementById("fcFileAnnual");
@@ -28348,7 +28383,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     const FC_MAX_AMOUNT_K = 9999999;
-    let currentViewMode = "simple";
+    let currentViewMode = "matrix";
     let currentSimpleLayout = "cards";
     let currentConfirmFilter = "ALL";
     let lastLoadedForecastScope = "";
@@ -29988,6 +30023,45 @@ document.addEventListener("DOMContentLoaded", () => {
       );
     }
 
+    function setForecastViewMode(mode, shouldRender = true) {
+      const safeMode = (mode === "customers" || mode === "deals") ? mode : "matrix";
+      currentViewMode = safeMode;
+      segViewMode?.querySelectorAll(".seg-btn").forEach(b => {
+        b.classList.toggle("active", (b.getAttribute("data-fc-view") || "") === safeMode);
+      });
+      matrixPane?.classList.toggle("hidden", safeMode !== "matrix");
+      customersPane?.classList.toggle("hidden", safeMode !== "customers");
+      dealsPane?.classList.toggle("hidden", safeMode !== "deals");
+
+      if (shouldRender) {
+        const m = buildForecastComputedModel();
+        if (safeMode === "matrix") renderMatrixPreviewTable(m);
+        else renderSimpleForecastTables(m);
+      }
+    }
+
+    function clearForecastUIState() {
+      fcErpBaseCache = { updated_at: "", summary: {}, base_by_sales: {} };
+      fcUserDraft = { cust_forecasts: {}, project_items: [] };
+      fcAllSalesForecastsMap = {};
+      lastLoadedForecastScope = "";
+      collapsedCustCardSet.clear();
+      currentConfirmFilter = "ALL";
+      confirmFilterPills?.querySelectorAll(".fc-filter-pill").forEach(p => {
+        p.classList.toggle("active", p.getAttribute("data-confirm-filter") === "ALL");
+      });
+      if (adminCard) adminCard.classList.add("hidden");
+      if (btnToggleAdmin) btnToggleAdmin.classList.add("hidden");
+      if (selMgrScope) selMgrScope.classList.add("hidden");
+      if (matrixBox) matrixBox.innerHTML = "";
+      if (cardsContainer) cardsContainer.innerHTML = "";
+      if (simpleCustBody) simpleCustBody.innerHTML = "";
+      if (dealsFcBody) dealsFcBody.innerHTML = "";
+      updateTopKpiCards(buildForecastComputedModel());
+      setForecastViewMode("matrix", false);
+    }
+
+    window.__shihlinClearForecastUI = clearForecastUIState;
     window.__shihlinRefreshForecastModule = reloadAndRenderForecastAll;
 
     // 綁定互動事件
@@ -30021,15 +30095,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     segViewMode?.querySelectorAll(".seg-btn").forEach(btn => {
       btn.addEventListener("click", () => {
-        segViewMode.querySelectorAll(".seg-btn").forEach(b => b.classList.remove("active"));
-        btn.classList.add("active");
-        currentViewMode = btn.getAttribute("data-fc-view") || "simple";
-        const isMatrix = currentViewMode === "matrix";
-        simplePane?.classList.toggle("hidden", isMatrix);
-        matrixPane?.classList.toggle("hidden", !isMatrix);
-        const m = buildForecastComputedModel();
-        if (isMatrix) renderMatrixPreviewTable(m);
-        else renderSimpleForecastTables(m);
+        setForecastViewMode(btn.getAttribute("data-fc-view") || "matrix", true);
       });
     });
 
@@ -30350,6 +30416,7 @@ document.addEventListener("DOMContentLoaded", () => {
       openForecastExportConfirmModal();
     });
 
+    setForecastViewMode("matrix", false);
     reloadAndRenderForecastAll();
   }
 

@@ -13334,3 +13334,39 @@ html[data-theme="dark"] .sp-kpi-card.is-active {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ==========================================================================
+   業績預測全貌三分頁與膠囊寬度精修 (v1.1.19)
+   ========================================================================== */
+.daily-report-header-actions .segmented-control,
+.fc-view-segmented {
+  width: auto;
+  max-width: 100%;
+  display: inline-flex;
+  flex-wrap: wrap;
+}
+
+.fc-view-segmented .seg-btn {
+  flex: 0 0 auto;
+  padding: 6px 14px;
+}
+
+.sp-mgr-subbar {
+  justify-content: flex-end;
+}
+
+@media (max-width: 767px) {
+  .fc-view-bar {
+    align-items: stretch;
+  }
+
+  .fc-view-segmented {
+    width: 100%;
+  }
+
+  .fc-view-segmented .seg-btn {
+    flex: 1 1 auto;
+    padding: 6px 8px;
+    font-size: 0.82rem;
+  }
+}

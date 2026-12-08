@@ -11030,51 +11030,77 @@ html[data-theme="dark"] .fc-dup-warn {
   border-collapse: separate;
   border-spacing: 0;
   font-size: 0.78rem;
-  font-family: monospace, "Microsoft JhengHei", sans-serif;
+  font-family: "Microsoft JhengHei", "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
 }
 
 .fc-matrix-table th,
 .fc-matrix-table td {
   border-right: 1px solid var(--border-light);
   border-bottom: 1px solid var(--border-light);
-  padding: 4px 6px;
+  padding: 3px 6px;
+  height: 26px;
   white-space: nowrap;
   text-align: right;
   background: var(--bg-panel);
   color: var(--text-primary);
+  box-sizing: border-box;
 }
 
 .fc-matrix-table thead th {
   position: sticky;
-  top: 0;
   z-index: 3;
-  background: #fef08a;
-  color: #1e293b;
   text-align: center;
   font-weight: 700;
 }
 
-html[data-theme="dark"] .fc-matrix-table thead th {
+.fc-matrix-table thead tr.fc-mx-head-prod th {
+  top: 0;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+}
+
+.fc-matrix-table thead tr.fc-mx-head-target th {
+  top: 26px;
+  background: #fef08a;
+  color: #1e293b;
+}
+
+html[data-theme="dark"] .fc-matrix-table thead tr.fc-mx-head-target th {
   background: #423d1b;
   color: #fef9c3;
+}
+
+.fc-matrix-table thead tr.fc-mx-head-sub th {
+  top: 52px;
+  background: var(--bg-panel);
+}
+
+.fc-matrix-table thead th.fc-mx-sub-est,
+.fc-matrix-table thead th.fc-mx-sub-bk {
+  color: var(--grid-num-blue, #1d4ed8);
+}
+
+.fc-matrix-table thead th.fc-mx-sub-prev {
+  color: var(--grid-num-red, #dc2626);
 }
 
 .fc-sticky-col1 {
   position: sticky;
   left: 0;
   z-index: 2;
-  min-width: 46px;
-  width: 46px;
+  min-width: 52px;
+  width: 52px;
   text-align: center !important;
   background: var(--bg-panel) !important;
 }
 
 .fc-sticky-col2 {
   position: sticky;
-  left: 46px;
+  left: 52px;
   z-index: 2;
-  min-width: 130px;
-  max-width: 150px;
+  min-width: 140px;
+  max-width: 170px;
   overflow: hidden;
   text-overflow: ellipsis;
   text-align: left !important;
@@ -11095,32 +11121,52 @@ html[data-theme="dark"] .fc-matrix-table thead th {
 .fc-matrix-table thead .fc-sticky-col1,
 .fc-matrix-table thead .fc-sticky-col2 {
   z-index: 5;
-  background: #fde047 !important;
+  background: var(--bg-panel) !important;
+  color: var(--text-primary) !important;
+}
+
+.fc-matrix-table thead tr.fc-mx-head-sub .fc-sticky-col2 {
+  top: 52px;
+  background: #fef08a !important;
   color: #1e293b !important;
 }
 
-html[data-theme="dark"] .fc-matrix-table thead .fc-sticky-col1,
-html[data-theme="dark"] .fc-matrix-table thead .fc-sticky-col2 {
-  background: #524b1f !important;
+html[data-theme="dark"] .fc-matrix-table thead tr.fc-mx-head-sub .fc-sticky-col2 {
+  background: #423d1b !important;
   color: #fef9c3 !important;
 }
 
-.fc-mx-prev {
-  background: rgba(186, 230, 253, 0.25) !important;
+/* 嚴格對齊原始 Excel：只有第 1 欄「預測」有淡藍底色，注文殘與實績均無底色 */
+.fc-mx-est {
+  background: #e0f2fe !important;
+  color: var(--text-primary);
+  font-weight: 700;
 }
 
-.fc-mx-est {
-  color: var(--grid-num-red, #b91c1c) !important;
-  font-weight: 700;
+html[data-theme="dark"] .fc-mx-est {
+  background: rgba(56, 189, 248, 0.16) !important;
+}
+
+.fc-mx-bk,
+.fc-mx-prev {
+  background: var(--bg-panel) !important;
+  color: var(--text-secondary);
 }
 
 .fc-mx-rowsum {
-  background: rgba(254, 240, 138, 0.35) !important;
+  background: var(--bg-panel) !important;
   font-weight: 700;
+  color: var(--text-primary);
 }
 
-.fc-mx-newrow td {
+.fc-mx-newrow td.fc-sticky-col1,
+.fc-mx-newrow td.fc-sticky-col2 {
   background: rgba(254, 215, 170, 0.35) !important;
+}
+
+html[data-theme="dark"] .fc-mx-newrow td.fc-sticky-col1,
+html[data-theme="dark"] .fc-mx-newrow td.fc-sticky-col2 {
+  background: rgba(194, 65, 12, 0.25) !important;
 }
 
 .fc-mx-sum-green td {
@@ -11133,13 +11179,13 @@ html[data-theme="dark"] .fc-matrix-table thead .fc-sticky-col2 {
   font-weight: 700;
 }
 
+.fc-mx-sum-blue td.fc-mx-est {
+  background: #bae6fd !important;
+}
+
 .fc-mx-sum-yellow td {
   background: rgba(254, 240, 138, 0.55) !important;
   font-weight: 700;
-}
-
-html[data-theme="dark"] .fc-mx-newrow td {
-  background: rgba(194, 65, 12, 0.28) !important;
 }
 
 html[data-theme="dark"] .fc-mx-sum-green td {
@@ -11148,6 +11194,10 @@ html[data-theme="dark"] .fc-mx-sum-green td {
 
 html[data-theme="dark"] .fc-mx-sum-blue td {
   background: rgba(3, 105, 161, 0.32) !important;
+}
+
+html[data-theme="dark"] .fc-mx-sum-blue td.fc-mx-est {
+  background: rgba(56, 189, 248, 0.28) !important;
 }
 
 html[data-theme="dark"] .fc-mx-sum-yellow td {
@@ -13368,5 +13418,453 @@ html[data-theme="dark"] .sp-kpi-card.is-active {
     flex: 1 1 auto;
     padding: 6px 8px;
     font-size: 0.82rem;
+  }
+}
+
+/* ==========================================================================
+   業績預測雙模式工作台（簡易引導填寫 ＋ Excel 快捷鍵總表）(v1.1.20)
+   ========================================================================== */
+.fc-workbench-card {
+  padding: 14px 16px;
+}
+
+.fc-compact-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.fc-topbar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.fc-topbar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fc-dirty-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 9999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+  border: 1px solid rgba(217, 119, 6, 0.35);
+}
+
+html[data-theme="dark"] .fc-dirty-tag {
+  background: rgba(251, 191, 36, 0.2);
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.fc-compact-summary-bar {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-light);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fc-summary-numbers {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.fc-summary-numbers strong {
+  color: var(--text-primary);
+  font-size: 0.96rem;
+}
+
+.fc-sum-sep {
+  color: var(--border-card);
+}
+
+.fc-summary-quick-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fc-mini-btn {
+  padding: 4px 10px;
+  min-height: 30px;
+  font-size: 0.82rem;
+}
+
+/* 簡易填寫：左選客戶、右填數字 */
+.fc-easy-card {
+  padding: 14px 16px;
+}
+
+.fc-easy-layout {
+  display: grid;
+  grid-template-columns: minmax(230px, 280px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.fc-easy-sidebar {
+  border: 1px solid var(--border-card);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fc-easy-side-top {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.fc-easy-side-top input {
+  flex: 1;
+  min-width: 0;
+}
+
+.fc-easy-inline-box {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-card);
+}
+
+.fc-easy-inline-box input,
+.fc-easy-inline-box select {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+
+.fc-easy-progress-line {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.fc-easy-cust-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 460px;
+  overflow-y: auto;
+}
+
+.fc-easy-cust-item {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font-family: inherit;
+  padding: 8px 10px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.fc-easy-cust-item:hover {
+  background: var(--bg-hover);
+}
+
+.fc-easy-cust-item.is-active {
+  border-color: var(--color-accent);
+  background: var(--color-accent-light);
+}
+
+html[data-theme="dark"] .fc-easy-cust-item.is-active {
+  background: rgba(56, 189, 248, 0.16);
+}
+
+.fc-easy-cust-name {
+  font-size: 0.86rem;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fc-easy-cust-status {
+  font-size: 0.76rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+}
+
+.fc-easy-cust-status.is-filled {
+  color: var(--color-success);
+}
+
+.fc-easy-editor {
+  border: 1px solid var(--border-card);
+  border-radius: 8px;
+  background: var(--bg-panel);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.fc-easy-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.fc-easy-cust-title {
+  margin: 0;
+  font-size: 1.04rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.fc-easy-cust-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fc-easy-prod-wrap {
+  overflow-x: auto;
+}
+
+.fc-easy-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.fc-easy-table th,
+.fc-easy-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-light);
+  font-size: 0.88rem;
+}
+
+.fc-easy-table th {
+  text-align: left;
+  color: var(--text-secondary);
+  font-weight: 700;
+  background: var(--bg-surface-secondary);
+}
+
+.fc-easy-table th.num-col,
+.fc-easy-table td.num-col {
+  text-align: right;
+}
+
+.fc-easy-input {
+  width: 120px;
+  max-width: 100%;
+  text-align: right;
+  font-weight: 700;
+  background: #e0f2fe !important;
+  color: var(--text-primary) !important;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-theme="dark"] .fc-easy-input {
+  background: rgba(56, 189, 248, 0.18) !important;
+}
+
+.fc-easy-empty {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 0.88rem;
+  color: var(--text-tertiary);
+}
+
+.fc-easy-footer-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-light);
+}
+
+.fc-easy-step-text {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.fc-easy-nextmonths-wrap {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-light);
+}
+
+.fc-easy-nextmonths-body {
+  margin-top: 10px;
+  overflow-x: auto;
+}
+
+.fc-easy-m23-grid {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.fc-easy-m23-grid th,
+.fc-easy-m23-grid td {
+  border: 1px solid var(--border-light);
+  padding: 5px 8px;
+}
+
+.fc-easy-m23-grid th {
+  background: var(--bg-surface-secondary);
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.fc-easy-m23-input {
+  width: 82px;
+  padding: 3px 6px;
+  text-align: right;
+  background: #e0f2fe !important;
+  color: var(--text-primary) !important;
+  border: 1px solid var(--border-card);
+  border-radius: 4px;
+  font-family: inherit;
+  font-weight: 700;
+}
+
+html[data-theme="dark"] .fc-easy-m23-input {
+  background: rgba(56, 189, 248, 0.18) !important;
+}
+
+/* Excel 總表編輯器與選取框 */
+.fc-matrix-card {
+  padding: 12px 14px;
+}
+
+.fc-matrix-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.fc-matrix-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fc-readonly-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  background: var(--bg-surface-secondary);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-card);
+}
+
+.fc-shortcut-hint {
+  font-size: 0.76rem;
+  color: var(--text-tertiary);
+}
+
+.fc-excel-sheet-wrap {
+  max-height: calc(100vh - 230px);
+  min-height: 440px;
+  overflow: auto;
+  outline: none;
+  user-select: none;
+}
+
+.fc-mx-cell {
+  cursor: cell;
+}
+
+.fc-mx-cell.is-in-range {
+  box-shadow: inset 0 0 0 999px rgba(0, 103, 192, 0.13);
+}
+
+html[data-theme="dark"] .fc-mx-cell.is-in-range {
+  box-shadow: inset 0 0 0 999px rgba(56, 189, 248, 0.16);
+}
+
+.fc-mx-cell.is-active-cell {
+  box-shadow: inset 0 0 0 2px var(--color-accent) !important;
+  position: relative;
+  z-index: 1;
+}
+
+.fc-mx-inline-input {
+  width: 100%;
+  min-width: 52px;
+  height: 20px;
+  padding: 0 3px;
+  border: none;
+  outline: none;
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: right;
+  box-sizing: border-box;
+}
+
+.fc-mx-inline-input.is-text {
+  text-align: left;
+  min-width: 118px;
+}
+
+@media (max-width: 860px) {
+  .fc-easy-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .fc-easy-cust-list {
+    max-height: 220px;
+  }
+
+  .fc-excel-sheet-wrap {
+    max-height: 70vh;
+    min-height: 360px;
   }
 }

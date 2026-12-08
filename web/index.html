@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261208_v1_1_19" />
+  <link rel="stylesheet" href="css/style.css?v=20261208_v1_1_20" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -2214,90 +2214,68 @@
          分頁：業績預測 (Sales Forecast Panel)
          ==================================================================== -->
       <section id="panelForecast" class="hidden">
-        <!-- 頂部控制列與三個月滾動目標溫度計 -->
-        <div class="fluent-card">
-          <div class="card-header" style="flex-wrap: wrap; gap: 10px;">
-            <div class="card-title-group">
-              <svg class="icon-svg" style="color:var(--color-accent);" viewBox="0 0 24 24">
-                <path d="M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.97-4-4L2 16.99z" />
-              </svg>
-              <div>
-                <h2 class="card-title">業績預測中心</h2>
+        <!-- 極簡雙模式業績預測工作台：簡易填寫 ｜ Excel 總表 -->
+        <div class="fluent-card fc-workbench-card">
+          <div class="fc-compact-topbar">
+            <div class="fc-topbar-left">
+              <div class="card-title-group">
+                <svg class="icon-svg" style="color:var(--color-accent);" viewBox="0 0 24 24">
+                  <path d="M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.97-4-4L2 16.99z" />
+                </svg>
+                <h2 class="card-title">業績預測</h2>
               </div>
-            </div>
 
-            <div class="fc-header-controls">
               <div class="fc-month-picker-wrap">
-                <label for="fcInputTargetMonth" class="fc-inline-label">預測次月：</label>
-                <input type="month" id="fcInputTargetMonth" class="form-control fc-month-input" />
+                <input type="month" id="fcInputTargetMonth" class="form-control fc-month-input" aria-label="預測月份" />
                 <span id="fcRocMonthTag" class="sp-roc-tag">115年12月</span>
               </div>
 
-              <span id="forecastSalesBadge" class="traffic-light-badge"
+              <span id="forecastSalesBadge" class="traffic-light-badge hidden"
                 style="font-size:0.82rem; padding:4px 10px;">檢視身份：-</span>
 
-              <select id="fcSelectManagerScope" class="form-control fc-scope-select hidden" aria-label="主管切換檢視業務或全區">
-                <!-- 主管登入時動態載入單一業務與北區全體合計 -->
+              <select id="fcSelectManagerScope" class="form-control fc-scope-select hidden" aria-label="切換檢視人員或全區">
               </select>
+            </div>
 
-              <button type="button" id="btnFcSaveForecast" class="fluent-btn">儲存預測</button>
-              <button type="button" id="btnFcExportMatrixXlsx" class="fluent-btn primary">
+            <div class="segmented-control fc-view-segmented" id="fcSegViewMode" role="tablist" aria-label="業績預測模式">
+              <button type="button" class="seg-btn active" data-fc-view="easy">簡易填寫</button>
+              <button type="button" class="seg-btn" data-fc-view="excel">Excel 總表</button>
+            </div>
+
+            <div class="fc-topbar-actions">
+              <span id="fcSaveDirtyTag" class="fc-dirty-tag hidden">尚未儲存</span>
+              <button type="button" id="btnToggleFcAdminPanel" class="fluent-btn hidden">管理三表底數</button>
+              <button type="button" id="btnFcSaveForecast" class="fluent-btn primary">儲存預測</button>
+              <button type="button" id="btnFcExportMatrixXlsx" class="fluent-btn">
                 <svg class="icon-svg" style="width:15px; height:15px;" viewBox="0 0 24 24">
                   <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
                 </svg>
-                匯出預測總表 Excel
+                匯出 Excel
               </button>
             </div>
           </div>
 
-          <!-- 三個月即時預測溫度計卡片 -->
-          <div class="fc-kpi-strip">
-            <div class="fc-kpi-box primary">
-              <div class="fc-kpi-head">
-                <span id="fcLblM1Title">次月 (115/12) 預估合計</span>
-                <span id="fcBadgeM1Rate" class="traffic-light-badge">0.0%</span>
-              </div>
-              <div class="fc-kpi-main-val"><span id="fcValM1Total">0</span> <small>千元</small></div>
-              <div class="fc-kpi-sub" id="fcSubM1Detail">前期實績：0 ｜ 在手注文殘：0 ｜ 目標：0</div>
+          <div class="fc-compact-summary-bar">
+            <div class="fc-summary-numbers">
+              <span id="fcSummaryLineM1">次月預測：<strong>0</strong> 千元</span>
+              <span id="fcBadgeM1Rate" class="traffic-light-badge">0.0%</span>
+              <span class="fc-sum-sep">｜</span>
+              <span id="fcSummaryLineM2">下二月：<strong>0</strong> 千元</span>
+              <span class="fc-sum-sep">｜</span>
+              <span id="fcSummaryLineM3">下三月：<strong>0</strong> 千元</span>
             </div>
-
-            <div class="fc-kpi-box">
-              <div class="fc-kpi-head">
-                <span id="fcLblM2Title">下二月 (116/01) 預估合計</span>
-                <span class="fc-unit-pill">滾動預測</span>
-              </div>
-              <div class="fc-kpi-main-val"><span id="fcValM2Total">0</span> <small>千元</small></div>
-              <div class="fc-kpi-sub" id="fcSubM2Detail">在手注文殘：0 ｜ 案件轉入：0</div>
+            <div class="fc-summary-quick-actions">
+              <button type="button" id="btnFcAutofillBacklog" class="fluent-btn fc-mini-btn">將注文殘填入空白預測</button>
+              <button type="button" id="btnFcPullDeals" class="fluent-btn fc-mini-btn">從案件管理帶入</button>
             </div>
-
-            <div class="fc-kpi-box">
-              <div class="fc-kpi-head">
-                <span id="fcLblM3Title">下三月 (116/02) 預估合計</span>
-                <span class="fc-unit-pill">滾動預測</span>
-              </div>
-              <div class="fc-kpi-main-val"><span id="fcValM3Total">0</span> <small>千元</small></div>
-              <div class="fc-kpi-sub" id="fcSubM3Detail">在手注文殘：0 ｜ 案件轉入：0</div>
-            </div>
-          </div>
-
-          <!-- 視角切換器與管理員底數入口 -->
-          <div class="fc-view-bar">
-            <div class="segmented-control fc-view-segmented" id="fcSegViewMode" role="tablist" aria-label="業績預測檢視分頁">
-              <button type="button" class="seg-btn active" data-fc-view="matrix">全貌總覽</button>
-              <button type="button" class="seg-btn" data-fc-view="customers">主力客戶填報</button>
-              <button type="button" class="seg-btn" data-fc-view="deals">案件與新客戶</button>
-            </div>
-            <button type="button" id="btnToggleFcAdminPanel" class="fluent-btn hidden">
-              管理三表實績與注文殘底數 ▼
-            </button>
           </div>
         </div>
 
-        <!-- 管理員／主管專屬：ERP 報表匯入面板 -->
+        <!-- 管理員／主管專屬：ERP 報表匯入折疊面板 -->
         <div id="fcAdminImportCard" class="fluent-card hidden">
           <div class="card-header" style="flex-wrap:wrap; gap:8px;">
             <div>
-              <h3 class="card-title">ERP 報表匯入（主管專用）</h3>
+              <h3 class="card-title">ERP 報表匯入</h3>
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <button type="button" id="btnFcClearBase" class="fluent-btn danger">清空底數</button>
@@ -2332,142 +2310,72 @@
           </div>
         </div>
 
-        <!-- ==================================================================
-             視角一：全貌總覽（預設顯示完整 16 產品線實績、注文殘與三個月預估總表）
-             ================================================================== -->
-        <div id="fcMatrixViewPane">
-          <div class="fluent-card">
-            <div class="card-header" style="flex-wrap:wrap; gap:10px;">
-              <div>
+        <!-- 模式一：簡易填寫（左選客戶、右填該客戶預測數字） -->
+        <div id="fcEasyViewPane">
+          <div class="fluent-card fc-easy-card">
+            <div class="fc-easy-layout">
+              <aside class="fc-easy-sidebar">
+                <div class="fc-easy-side-top">
+                  <input type="text" id="fcEasySearchCust" class="form-control" placeholder="搜尋客戶..." />
+                  <button type="button" id="btnFcEasyAddCust" class="fluent-btn primary fc-mini-btn">+ 新增客戶</button>
+                </div>
+
+                <div id="fcEasyAddCustBox" class="fc-easy-inline-box hidden">
+                  <input type="text" id="fcEasyNewCustInput" class="form-control" placeholder="輸入客戶公司名稱"
+                    list="fcCustDatalist" />
+                  <datalist id="fcCustDatalist"></datalist>
+                  <button type="button" id="btnFcEasyConfirmAddCust" class="fluent-btn primary fc-mini-btn">加入</button>
+                  <button type="button" id="btnFcEasyCancelAddCust" class="fluent-btn fc-mini-btn">取消</button>
+                </div>
+
+                <div id="fcEasyProgressLine" class="fc-easy-progress-line">已填 0 / 0 家</div>
+                <div id="fcEasyCustList" class="fc-easy-cust-list"></div>
+              </aside>
+
+              <div class="fc-easy-editor">
+                <div class="fc-easy-editor-head">
+                  <h3 id="fcEasyCustTitle" class="fc-easy-cust-title">請從左側選擇客戶</h3>
+                  <div class="fc-easy-cust-actions">
+                    <button type="button" id="btnFcEasyFillCustBacklog" class="fluent-btn fc-mini-btn">帶入注文殘</button>
+                    <button type="button" id="btnFcEasyZeroCust" class="fluent-btn fc-mini-btn">本月無單</button>
+                    <button type="button" id="btnFcEasyAddProdBtn" class="fluent-btn fc-mini-btn">+ 增加產品</button>
+                  </div>
+                </div>
+
+                <div id="fcEasyAddProdBox" class="fc-easy-inline-box hidden">
+                  <select id="fcEasyAddProdSelect" class="form-control"></select>
+                  <button type="button" id="btnFcEasyConfirmAddProd" class="fluent-btn primary fc-mini-btn">加入產品</button>
+                  <button type="button" id="btnFcEasyCancelAddProd" class="fluent-btn fc-mini-btn">取消</button>
+                </div>
+
+                <div id="fcEasyProdTableWrap" class="fc-easy-prod-wrap"></div>
+
+                <div class="fc-easy-footer-nav">
+                  <button type="button" id="btnFcEasyPrevCust" class="fluent-btn">上一家</button>
+                  <span id="fcEasyCustStepText" class="fc-easy-step-text">0 / 0</span>
+                  <button type="button" id="btnFcEasyNextCust" class="fluent-btn primary">下一家客戶</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="fc-easy-nextmonths-wrap">
+              <button type="button" id="btnFcEasyToggleNextMonths" class="fluent-btn fc-mini-btn">展開填寫下二月 / 下三月預估</button>
+              <div id="fcEasyNextMonthsBody" class="fc-easy-nextmonths-body hidden"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 模式二：Excel 總表（支援完整編輯、快捷鍵、複製貼上與按月雲端留存） -->
+        <div id="fcMatrixViewPane" class="hidden">
+          <div class="fluent-card fc-matrix-card">
+            <div class="fc-matrix-topbar">
+              <div class="fc-matrix-title-row">
                 <h3 class="card-title" id="fcMatrixHeadTitle">各營業人員實績及預估狀況總表（單位：千元）</h3>
+                <span id="fcMatrixReadonlyBadge" class="fc-readonly-tag hidden">唯讀彙整</span>
               </div>
+              <span class="fc-shortcut-hint">方向鍵移動｜Enter/Tab｜F2/雙擊編輯｜Del 清除｜拖曳框選｜Ctrl+C/X/V｜Ctrl+Z/Y｜Ctrl+D/R｜Ctrl+S 存檔</span>
             </div>
-            <div class="fc-matrix-scroll-wrap" id="fcMatrixContainer">
-              <!-- 由 JavaScript 即時組裝圖二完整矩陣表格 -->
-            </div>
-          </div>
-        </div>
-
-        <!-- ==================================================================
-             視角二：主力客戶填報
-             ================================================================== -->
-        <div id="fcCustomersViewPane" class="hidden">
-          <div class="fluent-card">
-            <div class="card-header" style="flex-wrap:wrap; gap:10px;">
-              <div>
-                <h3 class="card-title">主力客戶預測</h3>
-              </div>
-              <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                <button type="button" id="btnFcCopyPrevCusts" class="fluent-btn">帶入上月客戶清單</button>
-                <button type="button" id="btnFcAutofillBacklog" class="fluent-btn">將注文殘帶入空白預估</button>
-                <button type="button" id="btnFcAddCustProdRow" class="fluent-btn primary">+ 新增客戶產品列</button>
-              </div>
-            </div>
-
-            <!-- 逐戶確認進度與目標缺口導航列 -->
-            <div id="fcProgressAndGapsBar" class="fc-progress-gaps-bar">
-              <div class="fc-progress-row">
-                <div class="fc-progress-left">
-                  <span id="fcConfirmProgressText" class="fc-progress-text">已確認 0 / 0 家｜待確認 0 家</span>
-                  <div class="fluent-progress-bg fc-confirm-bar-bg">
-                    <div id="fcConfirmProgressFill" class="fluent-progress-bar bar-danger" style="width: 0%;"></div>
-                  </div>
-                </div>
-                <div class="fc-progress-controls">
-                  <div id="fcConfirmFilterPills" class="fc-pill-group" role="group" aria-label="篩選確認狀態">
-                    <button type="button" class="fc-filter-pill active" data-confirm-filter="ALL">全部</button>
-                    <button type="button" class="fc-filter-pill" data-confirm-filter="PENDING">只看未確認</button>
-                    <button type="button" class="fc-filter-pill" data-confirm-filter="DONE">已確認</button>
-                  </div>
-                  <div id="fcLayoutModeToggle" class="fc-pill-group" role="group" aria-label="切換填報顯示模式">
-                    <button type="button" class="fc-filter-pill active" data-fc-layout="cards">逐戶卡片</button>
-                    <button type="button" class="fc-filter-pill" data-fc-layout="table">精簡表格</button>
-                  </div>
-                </div>
-              </div>
-              <div id="fcProductGapStrip" class="fc-gap-strip"></div>
-            </div>
-
-            <!-- 篩選列與快速新增列 -->
-            <div class="fc-filter-bar">
-              <input type="text" id="fcSearchCustInput" class="form-control" placeholder="搜尋客戶名稱過濾..."
-                style="max-width:240px;" />
-              <select id="fcFilterProdSelect" class="form-control" style="max-width:220px;">
-                <option value="ALL">全部產品線 (16 類)</option>
-              </select>
-              <span id="fcActiveRowCountHint" style="font-size:0.83rem; color:var(--text-secondary);">共 0
-                筆有效客戶產品組合</span>
-            </div>
-
-            <!-- 新增既有客戶產品列摺疊區 -->
-            <div id="fcAddCustRowBox" class="fc-inline-add-box hidden">
-              <input type="text" id="fcNewRowCustName" class="form-control" placeholder="輸入或選擇客戶名稱"
-                list="fcCustDatalist" />
-              <datalist id="fcCustDatalist"></datalist>
-              <select id="fcNewRowProdCode" class="form-control"></select>
-              <button type="button" id="btnFcConfirmAddRow" class="fluent-btn primary">加入填報列表</button>
-              <button type="button" id="btnFcCancelAddRow" class="fluent-btn">取消</button>
-            </div>
-
-            <div id="fcCustomerCardsContainer" class="fc-cards-list"></div>
-
-            <div id="fcSimpleTableWrap" class="fluent-table-wrapper hidden">
-              <table class="fc-simple-table" id="fcSimpleCustTable">
-                <thead>
-                  <tr>
-                    <th style="min-width:165px;">客戶名稱</th>
-                    <th style="min-width:135px;">產品別</th>
-                    <th style="width:88px; text-align:right;">上月實績</th>
-                    <th style="width:88px; text-align:right;">今年月均</th>
-                    <th style="width:155px; text-align:right;">在手注文殘<br><small>(次月 / 下二 / 下三)</small></th>
-                    <th style="width:105px; text-align:right;" id="fcThInputM1">次月預估</th>
-                    <th style="width:105px; text-align:right;" id="fcThInputM2">下二月預估</th>
-                    <th style="width:105px; text-align:right;" id="fcThInputM3">下三月預估</th>
-                  </tr>
-                </thead>
-                <tbody id="fcSimpleCustTableBody">
-                  <!-- 由 JavaScript 動態渲染（手機端透過 CSS data-label 自動轉為直向卡片） -->
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-
-        <!-- ==================================================================
-             視角三：案件與新客戶預測
-             ================================================================== -->
-        <div id="fcDealsViewPane" class="hidden">
-          <div class="fluent-card">
-            <div class="card-header" style="flex-wrap:wrap; gap:10px;">
-              <div>
-                <h3 class="card-title">案件與新客戶預測</h3>
-              </div>
-              <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                <button type="button" id="btnFcPullDeals" class="fluent-btn">從案件管理同步</button>
-                <button type="button" id="btnFcAddProjectItem" class="fluent-btn primary">+ 新增專案預測</button>
-              </div>
-            </div>
-
-            <div class="fluent-table-wrapper">
-              <table class="fc-simple-table" id="fcDealsForecastTable">
-                <thead>
-                  <tr>
-                    <th style="width:52px; text-align:center;">納入</th>
-                    <th style="min-width:150px;">客戶名稱</th>
-                    <th style="min-width:140px;">案件 / 專案說明</th>
-                    <th style="min-width:145px;">歸屬產品別</th>
-                    <th style="width:115px;">預計開立月份</th>
-                    <th style="width:105px; text-align:right;">案件金額(千元)</th>
-                    <th style="width:95px;">把握度</th>
-                    <th style="width:100px; text-align:right;">折算預估</th>
-                    <th style="width:50px; text-align:center;">刪</th>
-                  </tr>
-                </thead>
-                <tbody id="fcDealsForecastTableBody">
-                  <!-- 由 JavaScript 動態渲染 -->
-                </tbody>
-              </table>
-            </div>
+            <div class="fc-matrix-scroll-wrap fc-excel-sheet-wrap" id="fcMatrixContainer" tabindex="0"></div>
           </div>
         </div>
       </section>
@@ -4930,13 +4838,13 @@
   <div id="authToastBanner" class="auth-toast-banner hidden"></div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261208_v1_1_19"></script>
+  <script src="js/app.js?v=20261208_v1_1_20"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261208_v1_1_19')
+        navigator.serviceWorker.register('./sw.js?v=20261208_v1_1_20')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

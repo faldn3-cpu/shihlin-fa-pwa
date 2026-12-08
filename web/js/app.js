@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.1.19";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-08 12:08:00";
-  const SYSTEM_APP_RELEASE_NOTES = "業績預測改採全貌總覽預設三分頁工作台、新增登出清場保護，並清除三頁多餘副標贅字";
+  const SYSTEM_APP_VERSION = "v1.1.20";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-08 13:50:00";
+  const SYSTEM_APP_RELEASE_NOTES = "業績預測改採極簡雙模式（簡易引導填寫與全快捷鍵 Excel 總表）、修正預測注文殘實績欄位順序與底色並強化查詢權限隔離";
 
   // 通行證安全暫存輔助函式：優先使用關閉分頁即清除之 sessionStorage，並自動無痛移轉既有 localStorage 通行證
   function getStoredGoogleAccessToken() {
@@ -2174,9 +2174,20 @@ document.addEventListener("DOMContentLoaded", () => {
         const rawSales = (params.get("sales_name") || "").trim();
         const targetMonth = (params.get("target_month") || "").trim();
         if (!store.sales_forecasts_by_sales) store.sales_forecasts_by_sales = {};
-        if (!rawSales || rawSales === "ALL") {
+        if (!rawSales) {
+          return jsonResponse({ sales_name: "", target_month: targetMonth, cust_forecasts: {}, project_items: [], matrix_sheet: null });
+        }
+        if (rawSales === "ALL") {
+          const isAdmin = canAccessAdminConsole();
+          const realSales = getRealLoggedInSalesName();
+          const isRealMgr = isSalesManager(realSales);
+          if (!isAdmin && !isRealMgr) {
+            return jsonResponse({ mode: "ALL", by_sales: {} });
+          }
+          const myRegion = getSalespersonRegion(realSales);
           const allMap = {};
           Object.keys(store.sales_forecasts_by_sales).forEach(s => {
+            if (!isAdmin && getSalespersonRegion(s) !== myRegion) return;
             const list = Array.isArray(store.sales_forecasts_by_sales[s]) ? store.sales_forecasts_by_sales[s] : [];
             const found = targetMonth ? list.find(x => x && x.target_month === targetMonth) : list[0];
             if (found) allMap[s] = found;
@@ -2186,7 +2197,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const sName = normalizeSales(rawSales);
         const list = Array.isArray(store.sales_forecasts_by_sales[sName]) ? store.sales_forecasts_by_sales[sName] : [];
         const matched = targetMonth ? list.find(x => x && x.target_month === targetMonth) : list[0];
-        return jsonResponse(matched || { sales_name: sName, target_month: targetMonth, cust_forecasts: {}, project_items: [] });
+        return jsonResponse(matched || { sales_name: sName, target_month: targetMonth, cust_forecasts: {}, project_items: [], matrix_sheet: null });
       }
 
       if (pathname === "/api/sales-forecasts" && upperMethod === "POST") {
@@ -2202,6 +2213,7 @@ document.addEventListener("DOMContentLoaded", () => {
           target_month: tMonth,
           cust_forecasts: bodyObj?.cust_forecasts || {},
           project_items: Array.isArray(bodyObj?.project_items) ? bodyObj.project_items : [],
+          matrix_sheet: bodyObj?.matrix_sheet || null,
           updated_at: new Date().toISOString()
         };
         if (idx >= 0) bucket[idx] = record;
@@ -20539,8 +20551,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-08）｜業績預測全貌總覽預設三分頁工作台、登出清場與三頁副標精簡</span>
-        <span class="help-changelog-tag">最新版本・業績預測全貌升級</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-08）｜業績預測雙模式（簡易引導與全快捷鍵 Excel 總表）及預測注文殘實績欄位配色校正</span>
+        <span class="help-changelog-tag">最新版本・業績預測雙模式升級</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. 修正原本業績預測總表與匯出 Excel 中每個產品線三子欄順序與底色誤植之問題，對齊原始公司 Excel：第 1 欄為 <code>預測</code>（藍字標題、僅此欄淡藍底供填寫）、第 2 欄為 <code>注文殘</code>（藍字標題、無底色）、第 3 欄為 <code>實績</code>（紅字標題、無底色）。<br>
+          2. 簡化原本多張大溫度計卡片與三分頁長表，改為單一精簡工作台並提供「簡易填寫（左選客戶、右填該客戶產品）」與「Excel 總表（支援方向鍵、Enter/Tab、F2、Del、拖曳框選、Ctrl+C/X/V、Ctrl+Z/Y、Ctrl+D/R、Ctrl+S 與按月雲端留存）」雙模式即時互通。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code> &amp; <code>web/css/style.css</code>：重構 <code>#panelForecast</code> 為單一精簡頂部列、摘要條與雙模式切換容器（<code>#fcEasyViewPane</code> 與 <code>#fcMatrixViewPane</code>），修正 <code>.fc-matrix-table</code> 三子欄標題色與僅 <code>.fc-mx-est</code> 使用淡藍底之規則，新增簡易填寫雙欄與 Excel 選框編輯樣式。<br>
+          2. <code>web/js/app.js</code>：升級頂端 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.1.20</code>；更新 <code>buildShihlinForecastMatrixXlsxBytes</code> 與 <code>renderMatrixPreviewTable</code> 對齊「預測｜注文殘｜實績」順序與配色；於 <code>initSalesForecastModule</code> 實作 <code>renderEasyForecastWorkspace</code>、Excel 鍵盤滑鼠互動與 Undo/Redo 引擎及 <code>matrix_sheet</code> 按月雲端留存；修補 <code>/api/sales-forecasts</code> GET 空業務與 <code>ALL</code> 權限檢查。<br>
+          3. <code>web/sw.js</code>：同步更新離線快取版本 <code>CACHE_NAME</code> 至 <code>shihlin-fa-pwa-v1.1.20</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>查詢隔離與唯讀防護</strong>：<code>/api/sales-forecasts</code> GET 空業務姓名一律回傳空白結構，查詢 <code>ALL</code> 強制核驗管理員或區域主管權限且區域主管僅見轄區資料；總表內「注文殘」與「實績」欄及彙整總覽強制唯讀防誤改。<br>
+          2. <strong>貼上淨化與切帳清場</strong>：Excel 多格貼上自動過濾純文字並夾緊金額於 <code>0 ~ 9,999,999</code> 千元且跳過唯讀欄；切換業務或登出時呼叫 <code>clearForecastUIState</code> 立即結束格內編輯並清空 Undo／Redo 堆疊。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. <code>fcUserDraft</code> 新增選用欄位 <code>matrix_sheet</code>（含 <code>top28_names</code>、<code>new5_rows</code>、<code>m2_by_prod</code>、<code>m3_by_prod</code>）並與既有 <code>cust_forecasts</code>／<code>project_items</code> 雙向相容，舊月份資料無損讀取。<br>
+          2. 總表座標網格固定為列 <code>0..37</code>（0..27 主力、28..32 New 1~5、33 其他、34 合計、35 下二月、36 下三月、37 達成率）與欄 <code>0..50</code>，擴充欄位時須同步調整座標對應與 Excel 匯出欄寬。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.1.19（2026-12-08）｜業績預測全貌總覽預設三分頁工作台、登出清場與三頁副標精簡</span>
+        <span class="help-changelog-tag">歷史版本・業績預測全貌升級</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">
@@ -28090,10 +28132,12 @@ document.addEventListener("DOMContentLoaded", () => {
     <numFmt numFmtId="164" formatCode="#,##0"/>
     <numFmt numFmtId="165" formatCode="0.0%"/>
   </numFmts>
-  <fonts count="3">
+  <fonts count="5">
     <font><sz val="9"/><name val="微軟正黑體"/></font>
     <font><b/><sz val="11"/><name val="微軟正黑體"/></font>
     <font><b/><sz val="9"/><color rgb="FFB91C1C"/><name val="微軟正黑體"/></font>
+    <font><b/><sz val="9"/><color rgb="FF1D4ED8"/><name val="微軟正黑體"/></font>
+    <font><b/><sz val="9"/><name val="微軟正黑體"/></font>
   </fonts>
   <fills count="7">
     <fill><patternFill patternType="none"/></fill>
@@ -28115,17 +28159,20 @@ document.addEventListener("DOMContentLoaded", () => {
     </border>
   </borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="10">
+  <cellXfs count="13">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>
-    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
     <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="164" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="2" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="1" fillId="5" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="1" fillId="6" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="4" fillId="5" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="4" fillId="6" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="4" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
   </cellXfs>
 </styleSheet>`;
 
@@ -28162,22 +28209,22 @@ document.addEventListener("DOMContentLoaded", () => {
     putStr(1, 0, `各營業人員實績及預估狀況｜檢視對象：${matrixModel.scopeTitle}｜預測月份：${matrixModel.m1Roc}`, 1);
     putStr(1, totalCols - 2, "單位：千元", 1);
 
-    // 列 3~5：產品表頭與月目標、子表頭 (前期 / 注文殘 / 預估)
-    mergeBox(3, 0, 5, 0, "項次", 2);
-    mergeBox(3, 1, 5, 1, "客戶名稱", 2);
-    putStr(4, 1, `${matrixModel.m1Roc} 月目標`, 2);
+    // 列 3~5：產品表頭（白底黑字）、月目標（淡黃底）、子表頭（藍字預測｜藍字注文殘｜紅字實績）
+    mergeBox(3, 0, 5, 0, "項次", 10);
+    mergeBox(3, 1, 4, 1, "客戶名稱", 10);
+    putStr(5, 1, `${matrixModel.m1Roc} 月目標`, 2);
     FORECAST_PRODUCT_COLS.forEach((pCol, pIdx) => {
       const baseC = 2 + pIdx * 3;
-      mergeBox(3, baseC, 3, baseC + 2, pCol.header, 2);
+      mergeBox(3, baseC, 3, baseC + 2, pCol.header, 10);
       mergeBox(4, baseC, 4, baseC + 2, String(matrixModel.monthlyTargetsByProd[pCol.code] || 0), 2);
-      putStr(5, baseC, "前期", 2);
-      putStr(5, baseC + 1, "注文殘", 2);
-      putStr(5, baseC + 2, "預估", 2);
+      putStr(5, baseC, "預測", 11);
+      putStr(5, baseC + 1, "注文殘", 11);
+      putStr(5, baseC + 2, "實績", 6);
     });
-    mergeBox(3, totalCols - 1, 5, totalCols - 1, "預估合計", 2);
+    mergeBox(3, totalCols - 1, 5, totalCols - 1, "預測合計", 10);
 
     let curR = 6;
-    // 前 28 大主力客戶列
+    // 前 28 大主力客戶列：僅第 1 欄預測有淡藍底色，注文殘與實績皆為無底色
     matrixModel.top28Rows.forEach((rowObj, idx) => {
       putNum(curR, 0, idx + 1, 3, false);
       putStr(curR, 1, rowObj.customerName || "", 3);
@@ -28185,16 +28232,16 @@ document.addEventListener("DOMContentLoaded", () => {
       FORECAST_PRODUCT_COLS.forEach((pCol, pIdx) => {
         const baseC = 2 + pIdx * 3;
         const cell = rowObj.byProd[pCol.code] || { prev: 0, backlogM1: 0, estM1: 0 };
-        putNum(curR, baseC, cell.prev, 4, true);
+        putNum(curR, baseC, cell.estM1, 4, true);
         putNum(curR, baseC + 1, cell.backlogM1, 5, true);
-        putNum(curR, baseC + 2, cell.estM1, 6, true);
+        putNum(curR, baseC + 2, cell.prev, 5, true);
         rowEstSum += Number(cell.estM1) || 0;
       });
-      putNum(curR, totalCols - 1, rowEstSum, 2, false);
+      putNum(curR, totalCols - 1, rowEstSum, 12, false);
       curR++;
     });
 
-    // New 1 ~ New 5 新客戶列 (橘底)
+    // New 1 ~ New 5 新客戶列（項次與客戶名橘底，預測欄維持淡藍底）
     matrixModel.new5Rows.forEach((rowObj, idx) => {
       putStr(curR, 0, `New ${idx + 1}`, 7);
       putStr(curR, 1, rowObj.customerName || "", 7);
@@ -28202,12 +28249,12 @@ document.addEventListener("DOMContentLoaded", () => {
       FORECAST_PRODUCT_COLS.forEach((pCol, pIdx) => {
         const baseC = 2 + pIdx * 3;
         const cell = rowObj.byProd[pCol.code] || { prev: 0, backlogM1: 0, estM1: 0 };
-        putNum(curR, baseC, cell.prev, 7, true);
-        putNum(curR, baseC + 1, cell.backlogM1, 7, true);
-        putNum(curR, baseC + 2, cell.estM1, 7, true);
+        putNum(curR, baseC, cell.estM1, 4, true);
+        putNum(curR, baseC + 1, cell.backlogM1, 5, true);
+        putNum(curR, baseC + 2, cell.prev, 5, true);
         rowEstSum += Number(cell.estM1) || 0;
       });
-      putNum(curR, totalCols - 1, rowEstSum, 2, false);
+      putNum(curR, totalCols - 1, rowEstSum, 12, false);
       curR++;
     });
 
@@ -28218,22 +28265,22 @@ document.addEventListener("DOMContentLoaded", () => {
     FORECAST_PRODUCT_COLS.forEach((pCol, pIdx) => {
       const baseC = 2 + pIdx * 3;
       const cell = matrixModel.otherRow.byProd[pCol.code] || { prev: 0, backlogM1: 0, estM1: 0 };
-      putNum(curR, baseC, cell.prev, 4, true);
+      putNum(curR, baseC, cell.estM1, 4, true);
       putNum(curR, baseC + 1, cell.backlogM1, 5, true);
-      putNum(curR, baseC + 2, cell.estM1, 6, true);
+      putNum(curR, baseC + 2, cell.prev, 5, true);
       otherEstSum += Number(cell.estM1) || 0;
     });
-    putNum(curR, totalCols - 1, otherEstSum, 2, false);
+    putNum(curR, totalCols - 1, otherEstSum, 12, false);
     curR++;
 
     // 當月合計列 (綠底)
-    mergeBox(curR, 0, curR, 1, `${matrixModel.m1Short} 前期/注文殘/預估 合計`, 8);
+    mergeBox(curR, 0, curR, 1, `${matrixModel.m1Short} 預測/注文殘/實績 合計`, 8);
     FORECAST_PRODUCT_COLS.forEach((pCol, pIdx) => {
       const baseC = 2 + pIdx * 3;
       const tot = matrixModel.totalsM1ByProd[pCol.code] || { prev: 0, backlogM1: 0, estM1: 0 };
-      putNum(curR, baseC, tot.prev, 8, false);
+      putNum(curR, baseC, tot.estM1, 8, false);
       putNum(curR, baseC + 1, tot.backlogM1, 8, false);
-      putNum(curR, baseC + 2, tot.estM1, 8, false);
+      putNum(curR, baseC + 2, tot.prev, 8, false);
     });
     putNum(curR, totalCols - 1, matrixModel.grandEstM1, 8, false);
     curR++;
@@ -28242,9 +28289,9 @@ document.addEventListener("DOMContentLoaded", () => {
     mergeBox(curR, 0, curR, 1, `預估 ${matrixModel.m2Short} 月業績`, 9);
     FORECAST_PRODUCT_COLS.forEach((pCol, pIdx) => {
       const baseC = 2 + pIdx * 3;
-      putNum(curR, baseC, 0, 9, true);
+      putNum(curR, baseC, matrixModel.estM2ByProd[pCol.code] || 0, 9, false);
       putNum(curR, baseC + 1, matrixModel.backlogM2ByProd[pCol.code] || 0, 9, true);
-      putNum(curR, baseC + 2, matrixModel.estM2ByProd[pCol.code] || 0, 9, false);
+      putNum(curR, baseC + 2, 0, 9, true);
     });
     putNum(curR, totalCols - 1, matrixModel.grandEstM2, 9, false);
     curR++;
@@ -28253,9 +28300,9 @@ document.addEventListener("DOMContentLoaded", () => {
     mergeBox(curR, 0, curR, 1, `預估 ${matrixModel.m3Short} 月業績`, 9);
     FORECAST_PRODUCT_COLS.forEach((pCol, pIdx) => {
       const baseC = 2 + pIdx * 3;
-      putNum(curR, baseC, 0, 9, true);
+      putNum(curR, baseC, matrixModel.estM3ByProd[pCol.code] || 0, 9, false);
       putNum(curR, baseC + 1, matrixModel.backlogM3ByProd[pCol.code] || 0, 9, true);
-      putNum(curR, baseC + 2, matrixModel.estM3ByProd[pCol.code] || 0, 9, false);
+      putNum(curR, baseC + 2, 0, 9, true);
     });
     putNum(curR, totalCols - 1, matrixModel.grandEstM3, 9, false);
     curR++;
@@ -28336,9 +28383,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const btnToggleAdmin = document.getElementById("btnToggleFcAdminPanel");
     const adminCard = document.getElementById("fcAdminImportCard");
     const segViewMode = document.getElementById("fcSegViewMode");
+    const easyPane = document.getElementById("fcEasyViewPane");
     const matrixPane = document.getElementById("fcMatrixViewPane");
-    const customersPane = document.getElementById("fcCustomersViewPane");
-    const dealsPane = document.getElementById("fcDealsViewPane");
+    const dirtyTag = document.getElementById("fcSaveDirtyTag");
+    const summaryQuickActions = document.querySelector(".fc-summary-quick-actions");
+    const matrixReadonlyBadge = document.getElementById("fcMatrixReadonlyBadge");
 
     const fileInvoice = document.getElementById("fcFileInvoice");
     const fileAnnual = document.getElementById("fcFileAnnual");
@@ -28348,59 +28397,149 @@ document.addEventListener("DOMContentLoaded", () => {
     const statBacklog = document.getElementById("fcStatBacklog");
     const summaryBanner = document.getElementById("fcImportSummaryBanner");
 
-    const simpleCustBody = document.getElementById("fcSimpleCustTableBody");
-    const dealsFcBody = document.getElementById("fcDealsForecastTableBody");
     const matrixBox = document.getElementById("fcMatrixContainer");
-    const searchCustInput = document.getElementById("fcSearchCustInput");
-    const filterProdSel = document.getElementById("fcFilterProdSelect");
-    const newRowBox = document.getElementById("fcAddCustRowBox");
-    const newRowCustIn = document.getElementById("fcNewRowCustName");
-    const newRowProdSel = document.getElementById("fcNewRowProdCode");
-    const cardsContainer = document.getElementById("fcCustomerCardsContainer");
-    const simpleTableWrap = document.getElementById("fcSimpleTableWrap");
-    const btnCopyPrevCusts = document.getElementById("btnFcCopyPrevCusts");
     const btnAutofillBacklog = document.getElementById("btnFcAutofillBacklog");
-    const confirmFilterPills = document.getElementById("fcConfirmFilterPills");
-    const layoutModeToggle = document.getElementById("fcLayoutModeToggle");
-    const gapStripEl = document.getElementById("fcProductGapStrip");
-    const progressTextEl = document.getElementById("fcConfirmProgressText");
-    const progressFillEl = document.getElementById("fcConfirmProgressFill");
     const modalExportFc = document.getElementById("modalConfirmExportForecast");
     const exportSummaryBox = document.getElementById("fcExportConfirmSummary");
 
-    if (!inTargetMonth || !simpleCustBody) return;
+    // 簡易填寫模式專用元素
+    const easySearchCustIn = document.getElementById("fcEasySearchCust");
+    const btnEasyAddCust = document.getElementById("btnFcEasyAddCust");
+    const easyAddCustBox = document.getElementById("fcEasyAddCustBox");
+    const easyNewCustIn = document.getElementById("fcEasyNewCustInput");
+    const btnEasyConfirmAddCust = document.getElementById("btnFcEasyConfirmAddCust");
+    const btnEasyCancelAddCust = document.getElementById("btnFcEasyCancelAddCust");
+    const easyProgressLine = document.getElementById("fcEasyProgressLine");
+    const easyCustListEl = document.getElementById("fcEasyCustList");
+    const easyCustTitleEl = document.getElementById("fcEasyCustTitle");
+    const btnEasyFillCustBacklog = document.getElementById("btnFcEasyFillCustBacklog");
+    const btnEasyZeroCust = document.getElementById("btnFcEasyZeroCust");
+    const btnEasyAddProdBtn = document.getElementById("btnFcEasyAddProdBtn");
+    const easyAddProdBox = document.getElementById("fcEasyAddProdBox");
+    const easyAddProdSel = document.getElementById("fcEasyAddProdSelect");
+    const btnEasyConfirmAddProd = document.getElementById("btnFcEasyConfirmAddProd");
+    const btnEasyCancelAddProd = document.getElementById("btnFcEasyCancelAddProd");
+    const easyProdTableWrap = document.getElementById("fcEasyProdTableWrap");
+    const btnEasyPrevCust = document.getElementById("btnFcEasyPrevCust");
+    const btnEasyNextCust = document.getElementById("btnFcEasyNextCust");
+    const easyCustStepText = document.getElementById("fcEasyCustStepText");
+    const btnEasyToggleNextMonths = document.getElementById("btnFcEasyToggleNextMonths");
+    const easyNextMonthsBody = document.getElementById("fcEasyNextMonthsBody");
+
+    if (!inTargetMonth || !matrixBox) return;
 
     // 預設預測次月為下個月
     const defaultNextMonth = shiftYearMonth(`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}`, 1);
     inTargetMonth.value = defaultNextMonth;
 
     const prodOptsHtml = FORECAST_PRODUCT_COLS.map(p => `<option value="${p.code}">${escapeHtml(p.short)}</option>`).join("");
-    if (filterProdSel) {
-      filterProdSel.innerHTML = `<option value="ALL">全部產品線 (16 類)</option>` + prodOptsHtml;
-    }
-    if (newRowProdSel) {
-      newRowProdSel.innerHTML = prodOptsHtml;
+    if (easyAddProdSel) {
+      easyAddProdSel.innerHTML = prodOptsHtml;
     }
 
     const FC_MAX_AMOUNT_K = 9999999;
-    let currentViewMode = "matrix";
-    let currentSimpleLayout = "cards";
-    let currentConfirmFilter = "ALL";
+    const FC_VIEW_MODE_KEY = "shihlin_forecast_view_mode";
+    const FC_MAX_UNDO_STEPS = 50;
+
+    function getSafeForecastViewMode() {
+      try {
+        const raw = String(localStorage.getItem(FC_VIEW_MODE_KEY) || "").trim();
+        return raw === "excel" ? "excel" : "easy";
+      } catch (e) {
+        return "easy";
+      }
+    }
+
+    let currentViewMode = getSafeForecastViewMode();
     let lastLoadedForecastScope = "";
-    const collapsedCustCardSet = new Set();
+    let fcEasySelectedCust = "";
+    let fcEasyNextMonthsOpen = false;
+    let fcIsDirty = false;
     let fcErpBaseCache = { updated_at: "", summary: {}, base_by_sales: {} };
     // 當前檢視業務之預測狀態：cust_forecasts["客戶||產品代碼"] = { m1: num|"", m2: num|"", m3: num|"", confirmed?: boolean }
-    let fcUserDraft = { cust_forecasts: {}, project_items: [] };
+    let fcUserDraft = { cust_forecasts: {}, project_items: [], matrix_sheet: null };
     let fcAllSalesForecastsMap = {};
+
+    // Excel 總表互動與 Undo/Redo 狀態
+    let undoStack = [];
+    let redoStack = [];
+    let lastCopiedTsv = "";
+    const sheetSel = {
+      activeR: 0,
+      activeC: 2,
+      anchorR: 0,
+      anchorC: 2,
+      isDragging: false,
+      editing: null
+    };
 
     // 將輸入金額夾緊於安全合理整數範圍（0 ~ 9,999,999 千元），空白回傳空字串
     function clampForecastAmountK(rawVal) {
       if (rawVal === "" || rawVal === undefined || rawVal === null) return "";
-      const str = String(rawVal).trim();
+      const str = String(rawVal).replace(/,/g, "").trim();
       if (str === "") return "";
-      const num = Number(str);
+      const normalized = str.replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+      const num = Number(normalized);
       if (!Number.isFinite(num)) return "";
       return Math.min(FC_MAX_AMOUNT_K, Math.max(0, Math.round(num)));
+    }
+
+    function setForecastDirty(flag) {
+      fcIsDirty = !!flag;
+      if (dirtyTag) {
+        dirtyTag.classList.toggle("hidden", !fcIsDirty);
+      }
+    }
+
+    function cloneFcUserDraftSnapshot() {
+      return JSON.parse(JSON.stringify({
+        cust_forecasts: fcUserDraft.cust_forecasts || {},
+        project_items: Array.isArray(fcUserDraft.project_items) ? fcUserDraft.project_items : [],
+        matrix_sheet: fcUserDraft.matrix_sheet || null
+      }));
+    }
+
+    function pushUndoSnapshot() {
+      undoStack.push(cloneFcUserDraftSnapshot());
+      if (undoStack.length > FC_MAX_UNDO_STEPS) undoStack.shift();
+      redoStack = [];
+      setForecastDirty(true);
+    }
+
+    // 確保當前業務有結構化的 matrix_sheet 槽位紀錄，供 Excel 與簡易模式雙向同步留存
+    function ensureMatrixSheetDraft(seedModel = null) {
+      if (!fcUserDraft.matrix_sheet || typeof fcUserDraft.matrix_sheet !== "object") {
+        fcUserDraft.matrix_sheet = {
+          top28_names: null,
+          new5_rows: new Array(5).fill(null).map(() => ({ customer_name: "", by_prod: {} })),
+          m2_by_prod: {},
+          m3_by_prod: {}
+        };
+      }
+      const ms = fcUserDraft.matrix_sheet;
+      if (!Array.isArray(ms.top28_names) && seedModel && Array.isArray(seedModel.top28Rows)) {
+        ms.top28_names = new Array(28).fill("").map((_, idx) => seedModel.top28Rows[idx]?.customerName || "");
+      }
+      if (Array.isArray(ms.top28_names) && ms.top28_names.length < 28) {
+        while (ms.top28_names.length < 28) ms.top28_names.push("");
+      }
+      if (!Array.isArray(ms.new5_rows)) {
+        ms.new5_rows = new Array(5).fill(null).map(() => ({ customer_name: "", by_prod: {} }));
+      }
+      while (ms.new5_rows.length < 5) {
+        ms.new5_rows.push({ customer_name: "", by_prod: {} });
+      }
+      for (let i = 0; i < 5; i++) {
+        if (!ms.new5_rows[i] || typeof ms.new5_rows[i] !== "object") {
+          ms.new5_rows[i] = { customer_name: "", by_prod: {} };
+        }
+        if (!ms.new5_rows[i].by_prod || typeof ms.new5_rows[i].by_prod !== "object") {
+          ms.new5_rows[i].by_prod = {};
+        }
+      }
+      if (!ms.m2_by_prod || typeof ms.m2_by_prod !== "object") ms.m2_by_prod = {};
+      if (!ms.m3_by_prod || typeof ms.m3_by_prod !== "object") ms.m3_by_prod = {};
+      return ms;
     }
 
     // 判斷單一產品列是否已完成確認（向下相容舊資料：只要次月有數字即視為已確認）
@@ -29021,27 +29160,48 @@ document.addEventListener("DOMContentLoaded", () => {
         });
       });
 
-      // 排序既有客戶：依年度交易額排序前 28 大主力客戶
+      // 排序既有客戶：依年度交易額排序前 28 大主力客戶（單一業務若已自訂 top28_names 順序則優先依自訂清單）
       const sortedExistingCusts = Array.from(mergedCustMap.values())
         .sort((a, b) => (b.annualTotal - a.annualTotal) || a.customerName.localeCompare(b.customerName, "zh-Hant"));
 
-      const top28Names = new Set(sortedExistingCusts.slice(0, 28).map(c => c.customerName));
+      const customTopNames = scope !== "ALL" && Array.isArray(fcUserDraft.matrix_sheet?.top28_names)
+        ? fcUserDraft.matrix_sheet.top28_names
+        : null;
+
+      const top28Names = new Set();
       const top28Rows = [];
-      for (let i = 0; i < 28; i++) {
-        if (sortedExistingCusts[i]) {
-          // 淺拷貝以免污染原始軌道一數值
+      if (customTopNames) {
+        for (let i = 0; i < 28; i++) {
+          const cName = String(customTopNames[i] || "").trim();
+          const cEntry = cName ? mergedCustMap.get(cName) : null;
+          if (cName) top28Names.add(cName);
           const clonedByProd = {};
-          Object.keys(sortedExistingCusts[i].byProd).forEach(k => {
-            clonedByProd[k] = { ...sortedExistingCusts[i].byProd[k] };
-          });
-          top28Rows.push({ customerName: sortedExistingCusts[i].customerName, byProd: clonedByProd });
-        } else {
-          top28Rows.push({ customerName: "", byProd: {} });
+          if (cEntry) {
+            Object.keys(cEntry.byProd).forEach(k => {
+              clonedByProd[k] = { ...cEntry.byProd[k], backlogM1: cEntry.byProd[k].bkM1 };
+            });
+          }
+          top28Rows.push({ customerName: cName, byProd: clonedByProd });
+        }
+      } else {
+        for (let i = 0; i < 28; i++) {
+          if (sortedExistingCusts[i]) {
+            const cName = sortedExistingCusts[i].customerName;
+            top28Names.add(cName);
+            const clonedByProd = {};
+            Object.keys(sortedExistingCusts[i].byProd).forEach(k => {
+              clonedByProd[k] = { ...sortedExistingCusts[i].byProd[k], backlogM1: sortedExistingCusts[i].byProd[k].bkM1 };
+            });
+            top28Rows.push({ customerName: cName, byProd: clonedByProd });
+          } else {
+            top28Rows.push({ customerName: "", byProd: {} });
+          }
         }
       }
 
       const otherRow = { customerName: "其他客戶合計", byProd: {} };
-      sortedExistingCusts.slice(28).forEach(extraCust => {
+      sortedExistingCusts.forEach(extraCust => {
+        if (top28Names.has(extraCust.customerName)) return;
         Object.keys(extraCust.byProd).forEach(pCode => {
           if (!otherRow.byProd[pCode]) otherRow.byProd[pCode] = { prev: 0, backlogM1: 0, estM1: 0 };
           otherRow.byProd[pCode].prev += extraCust.byProd[pCode].prev;
@@ -29050,15 +29210,17 @@ document.addEventListener("DOMContentLoaded", () => {
         });
       });
 
-      // 將 top28Rows 欄位名稱對齊 backlogM1
-      top28Rows.forEach(r => {
-        Object.keys(r.byProd).forEach(pCode => {
-          r.byProd[pCode].backlogM1 = r.byProd[pCode].bkM1;
-        });
-      });
-
-      // 產生單一業務軌道一可編輯清單列
+      // 產生單一業務可編輯明細列（含自訂客戶）
       if (scope !== "ALL") {
+        const listedCustNames = new Set(sortedExistingCusts.map(c => c.customerName));
+        if (customTopNames) {
+          customTopNames.forEach(cn => {
+            const clean = String(cn || "").trim();
+            if (clean && !listedCustNames.has(clean)) {
+              listedCustNames.add(clean);
+            }
+          });
+        }
         sortedExistingCusts.forEach(cObj => {
           Object.keys(cObj.byProd).forEach(pCode => {
             const d = cObj.byProd[pCode];
@@ -29092,8 +29254,41 @@ document.addEventListener("DOMContentLoaded", () => {
         });
       }
 
-      // 處理軌道二（案件金額轉入預測）：若客戶在 Top 28 則疊加進該客戶，否則歸入 New 1 ~ New 5 橘底新客戶列
+      // 處理 New 1 ~ New 5 新客戶列（合併手工填寫 matrix_sheet.new5_rows 與案件同步 project_items）
       const newCustMap = new Map();
+      const manualNewRows = new Array(5).fill(null).map(() => ({ customerName: "", byProd: {} }));
+      if (scope !== "ALL" && Array.isArray(fcUserDraft.matrix_sheet?.new5_rows)) {
+        for (let i = 0; i < 5; i++) {
+          const src = fcUserDraft.matrix_sheet.new5_rows[i] || {};
+          const cName = String(src.customer_name || "").trim();
+          manualNewRows[i].customerName = cName;
+          Object.keys(src.by_prod || {}).forEach(pCode => {
+            const v = clampForecastAmountK(src.by_prod[pCode]);
+            if (v !== "") {
+              manualNewRows[i].byProd[pCode] = { prev: 0, backlogM1: 0, estM1: v };
+            }
+          });
+        }
+      } else if (scope === "ALL") {
+        targetSalesList.forEach(sName => {
+          const uFc = fcAllSalesForecastsMap[sName];
+          const nRows = Array.isArray(uFc?.matrix_sheet?.new5_rows) ? uFc.matrix_sheet.new5_rows : [];
+          nRows.forEach(src => {
+            const cName = String(src?.customer_name || "").trim();
+            if (!cName) return;
+            if (!newCustMap.has(cName)) newCustMap.set(cName, { customerName: cName, byProd: {} });
+            const nObj = newCustMap.get(cName);
+            Object.keys(src.by_prod || {}).forEach(pCode => {
+              const v = clampForecastAmountK(src.by_prod[pCode]);
+              if (v !== "" && v > 0) {
+                if (!nObj.byProd[pCode]) nObj.byProd[pCode] = { prev: 0, backlogM1: 0, estM1: 0 };
+                nObj.byProd[pCode].estM1 += v;
+              }
+            });
+          });
+        });
+      }
+
       let dealM1Sum = 0, dealM2Sum = 0, dealM3Sum = 0;
       const projectEstM2ByProd = {};
       const projectEstM3ByProd = {};
@@ -29116,10 +29311,16 @@ document.addEventListener("DOMContentLoaded", () => {
               tRow.byProd[pCode].estM1 += weightedK;
             }
           } else {
-            if (!newCustMap.has(cName)) newCustMap.set(cName, { customerName: cName, byProd: {} });
-            const nObj = newCustMap.get(cName);
-            if (!nObj.byProd[pCode]) nObj.byProd[pCode] = { prev: 0, backlogM1: 0, estM1: 0 };
-            nObj.byProd[pCode].estM1 += weightedK;
+            const manualHit = scope !== "ALL" ? manualNewRows.find(r => r.customerName === cName) : null;
+            if (manualHit) {
+              if (!manualHit.byProd[pCode]) manualHit.byProd[pCode] = { prev: 0, backlogM1: 0, estM1: 0 };
+              manualHit.byProd[pCode].estM1 += weightedK;
+            } else {
+              if (!newCustMap.has(cName)) newCustMap.set(cName, { customerName: cName, byProd: {} });
+              const nObj = newCustMap.get(cName);
+              if (!nObj.byProd[pCode]) nObj.byProd[pCode] = { prev: 0, backlogM1: 0, estM1: 0 };
+              nObj.byProd[pCode].estM1 += weightedK;
+            }
           }
         } else if (item.est_ym === m2) {
           dealM2Sum += weightedK;
@@ -29132,12 +29333,18 @@ document.addEventListener("DOMContentLoaded", () => {
 
       const newCustArr = Array.from(newCustMap.values());
       const new5Rows = [];
+      let newCursor = 0;
       for (let i = 0; i < 5; i++) {
-        if (newCustArr[i]) new5Rows.push(newCustArr[i]);
-        else new5Rows.push({ customerName: "", byProd: {} });
+        if (scope !== "ALL" && manualNewRows[i].customerName) {
+          new5Rows.push(manualNewRows[i]);
+        } else if (newCursor < newCustArr.length) {
+          new5Rows.push(newCustArr[newCursor++]);
+        } else {
+          new5Rows.push(scope !== "ALL" ? manualNewRows[i] : { customerName: "", byProd: {} });
+        }
       }
       // 第 6 家以上新客戶安全併入其他客戶合計
-      newCustArr.slice(5).forEach(overflowNew => {
+      newCustArr.slice(newCursor).forEach(overflowNew => {
         Object.keys(overflowNew.byProd).forEach(pCode => {
           if (!otherRow.byProd[pCode]) otherRow.byProd[pCode] = { prev: 0, backlogM1: 0, estM1: 0 };
           otherRow.byProd[pCode].estM1 += overflowNew.byProd[pCode].estM1;
@@ -29165,7 +29372,7 @@ document.addEventListener("DOMContentLoaded", () => {
             pEst1 += Number(c.estM1) || 0;
           }
         });
-        // 若匯入過圖三發票實績總表且大於明細加總，以前期發票核對值補足
+        // 若匯入過發票實績總表且明細為 0，以前期發票核對值補足
         let invPrevSum = 0;
         targetSalesList.forEach(sName => {
           invPrevSum += Number(fcErpBaseCache.base_by_sales?.[sName]?.invoice_prev_by_prod?.[code]) || 0;
@@ -29180,15 +29387,51 @@ document.addEventListener("DOMContentLoaded", () => {
         grandEstM1 += pEst1;
 
         let pBk2 = 0, pBk3 = 0, pEst2 = projectEstM2ByProd[code] || 0, pEst3 = projectEstM3ByProd[code] || 0;
-        sortedExistingCusts.forEach(cObj => {
-          const cell = cObj.byProd[code];
-          if (cell) {
-            pBk2 += cell.bkM2 || 0;
-            pBk3 += cell.bkM3 || 0;
-            pEst2 += cell.estM2 || 0;
-            pEst3 += cell.estM3 || 0;
-          }
-        });
+        if (scope === "ALL") {
+          targetSalesList.forEach(sName => {
+            const sNode = fcErpBaseCache.base_by_sales?.[sName];
+            const uFc = fcAllSalesForecastsMap[sName] || { cust_forecasts: {}, matrix_sheet: null };
+            Object.values(sNode?.customers || {}).forEach(cObj => {
+              const pNode = cObj?.by_prod?.[code];
+              if (pNode) {
+                const m = computeCustProdMetricsK(pNode, m1, effectivePrevYm);
+                pBk2 += m.bkM2;
+                pBk3 += m.bkM3;
+              }
+            });
+            const m2Override = clampForecastAmountK(uFc.matrix_sheet?.m2_by_prod?.[code]);
+            const m3Override = clampForecastAmountK(uFc.matrix_sheet?.m3_by_prod?.[code]);
+            if (m2Override !== "") {
+              pEst2 += m2Override;
+            } else {
+              Object.keys(uFc.cust_forecasts || {}).forEach(k => {
+                if (k.endsWith(`||${code}`)) pEst2 += Math.max(0, Number(uFc.cust_forecasts[k]?.m2) || 0);
+              });
+            }
+            if (m3Override !== "") {
+              pEst3 += m3Override;
+            } else {
+              Object.keys(uFc.cust_forecasts || {}).forEach(k => {
+                if (k.endsWith(`||${code}`)) pEst3 += Math.max(0, Number(uFc.cust_forecasts[k]?.m3) || 0);
+              });
+            }
+          });
+        } else {
+          sortedExistingCusts.forEach(cObj => {
+            const cell = cObj.byProd[code];
+            if (cell) {
+              pBk2 += cell.bkM2 || 0;
+              pBk3 += cell.bkM3 || 0;
+              pEst2 += cell.estM2 || 0;
+              pEst3 += cell.estM3 || 0;
+            }
+          });
+          const m2Override = clampForecastAmountK(fcUserDraft.matrix_sheet?.m2_by_prod?.[code]);
+          const m3Override = clampForecastAmountK(fcUserDraft.matrix_sheet?.m3_by_prod?.[code]);
+          if (m2Override !== "") pEst2 = m2Override;
+          if (m3Override !== "") pEst3 = m3Override;
+        }
+
         backlogM2ByProd[code] = pBk2;
         backlogM3ByProd[code] = pBk3;
         estM2ByProd[code] = pEst2;
@@ -29247,18 +29490,14 @@ document.addEventListener("DOMContentLoaded", () => {
       };
     }
 
-    function updateTopKpiCards(model) {
-      if (rocMonthTag) rocMonthTag.textContent = model.m1Roc;
-      const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-      setTxt("fcLblM1Title", `次月 (${model.m1Short}) 預估合計`);
-      setTxt("fcLblM2Title", `下二月 (${model.m2Short}) 預估合計`);
-      setTxt("fcLblM3Title", `下三月 (${model.m3Short}) 預估合計`);
-      setTxt("fcThInputM1", `${model.m1Short} 預估`);
-      setTxt("fcThInputM2", `${model.m2Short} 預估`);
-      setTxt("fcThInputM3", `${model.m3Short} 預估`);
+    let latestRenderedModel = null;
 
-      setTxt("fcValM1Total", model.grandEstM1.toLocaleString("zh-TW"));
-      setTxt("fcSubM1Detail", `前期實績：${model.grandPrevM1.toLocaleString()} ｜ 在手注文殘：${model.grandBacklogM1.toLocaleString()} ｜ 月目標：${model.grandTargetM1.toLocaleString()}`);
+    function updateCompactSummaryBar(model) {
+      if (rocMonthTag) rocMonthTag.textContent = model.m1Roc;
+      const setHtml = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
+      setHtml("fcSummaryLineM1", `次月 (${escapeHtml(model.m1Short)}) 預測：<strong>${model.grandEstM1.toLocaleString("zh-TW")}</strong> 千元`);
+      setHtml("fcSummaryLineM2", `下二月 (${escapeHtml(model.m2Short)})：<strong>${model.grandEstM2.toLocaleString("zh-TW")}</strong> 千元`);
+      setHtml("fcSummaryLineM3", `下三月 (${escapeHtml(model.m3Short)})：<strong>${model.grandEstM3.toLocaleString("zh-TW")}</strong> 千元`);
 
       const rateBadge = document.getElementById("fcBadgeM1Rate");
       if (rateBadge) {
@@ -29267,511 +29506,330 @@ document.addEventListener("DOMContentLoaded", () => {
         rateBadge.className = "traffic-light-badge " + (pct >= 100 ? "success" : (pct >= 80 ? "warning" : "danger"));
       }
 
-      setTxt("fcValM2Total", model.grandEstM2.toLocaleString("zh-TW"));
-      setTxt("fcSubM2Detail", `在手注文殘：${model.grandBacklogM2.toLocaleString()} ｜ 案件轉入：${model.dealM2Sum.toLocaleString()}`);
-
-      setTxt("fcValM3Total", model.grandEstM3.toLocaleString("zh-TW"));
-      setTxt("fcSubM3Detail", `在手注文殘：${model.grandBacklogM3.toLocaleString()} ｜ 案件轉入：${model.dealM3Sum.toLocaleString()}`);
+      const isReadonlyAll = model.scope === "ALL";
+      if (summaryQuickActions) summaryQuickActions.classList.toggle("hidden", isReadonlyAll);
+      if (matrixReadonlyBadge) matrixReadonlyBadge.classList.toggle("hidden", !isReadonlyAll);
     }
 
-    function renderForecastProgressAndGaps(model) {
-      const allGroups = groupRowsByCustomer(model.activeSimpleRows);
-      const totalCusts = allGroups.length;
-      const doneCusts = allGroups.filter(g => g.isFullyConfirmed).length;
-      const pendingCusts = Math.max(0, totalCusts - doneCusts);
-
-      if (progressTextEl) {
-        progressTextEl.textContent = `已確認 ${doneCusts} / ${totalCusts} 家｜待確認 ${pendingCusts} 家`;
+    // 建立「簡易填寫」用之客戶與產品明細清冊（與 Excel 總表共用同一份資料來源）
+    function buildEasyCustomerSummaries(model) {
+      const scope = model.scope;
+      if (scope === "ALL") return [];
+      const custNamesSet = new Set();
+      const sNode = fcErpBaseCache.base_by_sales?.[scope];
+      Object.keys(sNode?.customers || {}).forEach(c => { if (c) custNamesSet.add(c); });
+      Object.keys(fcUserDraft.cust_forecasts || {}).forEach(k => {
+        const c = k.split("||")[0];
+        if (c) custNamesSet.add(c);
+      });
+      if (Array.isArray(fcUserDraft.matrix_sheet?.top28_names)) {
+        fcUserDraft.matrix_sheet.top28_names.forEach(c => {
+          const clean = String(c || "").trim();
+          if (clean) custNamesSet.add(clean);
+        });
       }
-      if (progressFillEl) {
-        const pct = totalCusts > 0 ? Math.round((doneCusts / totalCusts) * 100) : 0;
-        progressFillEl.style.width = `${pct}%`;
-        progressFillEl.className = "fluent-progress-bar " + (pct >= 100 ? "bar-success" : (pct >= 60 ? "bar-warning" : "bar-danger"));
-      }
-
-      if (!gapStripEl) return;
-      const curProdFilter = filterProdSel?.value || "ALL";
-      const chips = [];
-
-      if (model.grandTargetM1 > 0) {
-        const diff = model.grandEstM1 - model.grandTargetM1;
-        const isMet = diff >= 0;
-        const label = isMet
-          ? `總目標已超標 +${diff.toLocaleString()} 千元`
-          : `距離總目標還差 ${Math.abs(diff).toLocaleString()} 千元`;
-        chips.push(`<span class="fc-gap-chip is-static ${isMet ? "is-met" : "is-gap"}">${escapeHtml(label)}</span>`);
+      if (Array.isArray(fcUserDraft.matrix_sheet?.new5_rows)) {
+        fcUserDraft.matrix_sheet.new5_rows.forEach(nr => {
+          const clean = String(nr?.customer_name || "").trim();
+          if (clean) custNamesSet.add(clean);
+        });
       }
 
-      const priorityCodes = ["LEB", "LNH", "LPB"];
-      const prodMetaMap = Object.fromEntries(FORECAST_PRODUCT_COLS.map(p => [p.code, p.short]));
-      priorityCodes.forEach(code => {
-        const tVal = Number(model.monthlyTargetsByProd[code]) || 0;
-        const eVal = Number(model.totalsM1ByProd[code]?.estM1) || 0;
-        if (tVal <= 0 && eVal <= 0) return;
-        const isActive = curProdFilter === code;
-        let text = "";
-        let cls = "";
-        if (tVal > 0) {
-          const d = eVal - tVal;
-          cls = d >= 0 ? "is-met" : "is-gap";
-          text = d >= 0
-            ? `${prodMetaMap[code]}：超標 +${d.toLocaleString()}`
-            : `${prodMetaMap[code]}：差 ${Math.abs(d).toLocaleString()} 千元`;
-        } else {
-          text = `${prodMetaMap[code]}：預估 ${eVal.toLocaleString()} 千元`;
-        }
-        chips.push(`<button type="button" class="fc-gap-chip ${cls} ${isActive ? "is-active" : ""}" data-gap-prod="${code}">${escapeHtml(text)}</button>`);
+      const list = Array.from(custNamesSet).map(custName => {
+        const mergedEntry = model.mergedCustMap.get(custName);
+        const annualTotal = mergedEntry ? mergedEntry.annualTotal : 0;
+        const rows = [];
+        FORECAST_PRODUCT_COLS.forEach(p => {
+          const key = `${custName}||${p.code}`;
+          const cell = mergedEntry?.byProd?.[p.code] || { prev: 0, avg: 0, bkM1: 0, bkM2: 0, bkM3: 0, estM1: 0 };
+          const rawUser = fcUserDraft.cust_forecasts?.[key];
+          const hasUserKey = Object.prototype.hasOwnProperty.call(fcUserDraft.cust_forecasts || {}, key);
+          if (cell.prev > 0 || cell.bkM1 > 0 || cell.bkM2 > 0 || cell.bkM3 > 0 || hasUserKey) {
+            rows.push({
+              key,
+              prodCode: p.code,
+              prodLabel: p.short,
+              prev: cell.prev || 0,
+              bkM1: cell.bkM1 || 0,
+              bkM2: cell.bkM2 || 0,
+              bkM3: cell.bkM3 || 0,
+              m1Val: rawUser && rawUser.m1 !== "" && rawUser.m1 !== undefined ? rawUser.m1 : ""
+            });
+          }
+        });
+        const totalEstM1 = rows.reduce((acc, r) => acc + (r.m1Val !== "" ? Number(r.m1Val) || 0 : 0), 0);
+        const isFilled = rows.some(r => r.m1Val !== "" && r.m1Val !== undefined);
+        return { customerName: custName, annualTotal, rows, totalEstM1, isFilled };
       });
 
-      gapStripEl.innerHTML = chips.join("");
-      gapStripEl.querySelectorAll("button[data-gap-prod]").forEach(btn => {
-        btn.addEventListener("click", () => {
-          const code = btn.getAttribute("data-gap-prod");
-          if (!filterProdSel) return;
-          filterProdSel.value = filterProdSel.value === code ? "ALL" : code;
-          renderSimpleForecastTables(buildForecastComputedModel());
+      list.sort((a, b) => (b.annualTotal - a.annualTotal) || a.customerName.localeCompare(b.customerName, "zh-Hant"));
+      return list;
+    }
+
+    function renderEasyNextMonthsGrid(model) {
+      if (!easyNextMonthsBody) return;
+      const isReadonlyAll = model.scope === "ALL";
+      easyNextMonthsBody.classList.toggle("hidden", !fcEasyNextMonthsOpen || isReadonlyAll);
+      if (!fcEasyNextMonthsOpen || isReadonlyAll) return;
+
+      const ms = ensureMatrixSheetDraft(model);
+      const headerCells = FORECAST_PRODUCT_COLS.map(p => `<th>${escapeHtml(p.short)}</th>`).join("");
+      const buildRowInputs = (ymKey, label, valuesMap) => {
+        const tds = FORECAST_PRODUCT_COLS.map(p => {
+          const val = clampForecastAmountK(ms[ymKey]?.[p.code]);
+          const displayVal = val !== "" ? val : (valuesMap[p.code] || "");
+          return `<td><input type="number" min="0" max="${FC_MAX_AMOUNT_K}" step="1" class="fc-easy-m23-input" data-m23-key="${ymKey}" data-prod="${p.code}" value="${escapeHtml(String(displayVal))}" placeholder="0" /></td>`;
+        }).join("");
+        return `<tr><th style="text-align:left; white-space:nowrap;">${escapeHtml(label)}</th>${tds}</tr>`;
+      };
+
+      easyNextMonthsBody.innerHTML = `
+        <table class="fc-easy-m23-grid">
+          <thead><tr><th>月份 (千元)</th>${headerCells}</tr></thead>
+          <tbody>
+            ${buildRowInputs("m2_by_prod", `預估 ${model.m2Short}`, model.estM2ByProd)}
+            ${buildRowInputs("m3_by_prod", `預估 ${model.m3Short}`, model.estM3ByProd)}
+          </tbody>
+        </table>
+      `;
+
+      easyNextMonthsBody.querySelectorAll(".fc-easy-m23-input").forEach(inp => {
+        inp.addEventListener("change", () => {
+          pushUndoSnapshot();
+          const mKey = inp.getAttribute("data-m23-key");
+          const pCode = inp.getAttribute("data-prod");
+          const draftSheet = ensureMatrixSheetDraft(model);
+          const clamped = clampForecastAmountK(inp.value);
+          if (clamped === "") delete draftSheet[mKey][pCode];
+          else draftSheet[mKey][pCode] = clamped;
+          const nextM = buildForecastComputedModel();
+          latestRenderedModel = nextM;
+          updateCompactSummaryBar(nextM);
         });
       });
     }
 
-    // 就地更新單張卡片表頭小計與確認狀態，避免輸入框打字時整頁重繪導致失焦
-    function refreshSingleCardHeaderUI(cardEl, custName) {
-      if (!cardEl) return;
-      const model = buildForecastComputedModel();
-      const grp = groupRowsByCustomer(model.activeSimpleRows).find(g => g.customerName === custName);
-      if (!grp) return;
-      cardEl.classList.toggle("is-confirmed", grp.isFullyConfirmed);
-      const pillEl = cardEl.querySelector(".fc-cust-status-pill");
-      if (pillEl) {
-        const pendingCnt = grp.totalCount - grp.confirmedCount;
-        pillEl.className = `fc-cust-status-pill ${grp.isFullyConfirmed ? "is-done" : "is-pending"}`;
-        pillEl.textContent = grp.isFullyConfirmed ? "已確認" : `待確認 ${pendingCnt} 項`;
-      }
-      const subEl = cardEl.querySelector(".fc-cust-card-subtotal");
-      if (subEl) {
-        subEl.textContent = `次月預估：${grp.totalEstM1.toLocaleString()} 千元`;
-      }
-      renderForecastProgressAndGaps(model);
-    }
-
-    function renderForecastCustomerCards(model) {
-      if (!cardsContainer) return;
+    function renderEasyForecastWorkspace(model) {
+      if (!easyCustListEl || !easyProdTableWrap) return;
       const isReadonlyAll = model.scope === "ALL";
-      const kw = String(searchCustInput?.value || "").trim().toLowerCase();
-      const prodFilter = filterProdSel?.value || "ALL";
-
-      const filteredRows = model.activeSimpleRows.filter(r => {
-        if (prodFilter !== "ALL" && r.prodCode !== prodFilter) return false;
-        if (kw && !r.customerName.toLowerCase().includes(kw)) return false;
-        return true;
-      });
-
-      const allGroups = groupRowsByCustomer(filteredRows);
-      const visibleGroups = allGroups.filter(grp => {
-        if (currentConfirmFilter === "PENDING") return !grp.isFullyConfirmed;
-        if (currentConfirmFilter === "DONE") return grp.isFullyConfirmed;
-        return true;
-      });
-
-      const countHint = document.getElementById("fcActiveRowCountHint");
-      if (countHint) {
-        countHint.textContent = isReadonlyAll
-          ? `彙整顯示 ${visibleGroups.length} 家客戶、共 ${filteredRows.length} 筆組合（編輯請於右上方切換單一業務）`
-          : `顯示 ${visibleGroups.length} 家客戶、共 ${filteredRows.length} 筆有效產品組合`;
-      }
-
-      if (visibleGroups.length === 0) {
-        const emptyMsg = currentConfirmFilter === "PENDING" && allGroups.length > 0
-          ? "太好了，目前篩選條件下的客戶皆已確認完成。"
-          : "目前無符合條件的客戶項目，可點擊「帶入上月客戶清單」或「+ 新增客戶產品列」開始填報。";
-        cardsContainer.innerHTML = `<div class="fc-cards-empty">${emptyMsg}</div>`;
+      if (isReadonlyAll) {
+        if (easyProgressLine) easyProgressLine.textContent = "目前為全體彙整檢視";
+        easyCustListEl.innerHTML = `<div class="fc-easy-empty">全體彙整模式僅供查閱，請切至「Excel 總表」或選取單一業務填寫。</div>`;
+        if (easyCustTitleEl) easyCustTitleEl.textContent = "全體彙整檢視";
+        easyProdTableWrap.innerHTML = `<div class="fc-easy-empty">全體彙整總表請點擊上方「Excel 總表」查看完整 16 產品線明細。</div>`;
+        if (easyCustStepText) easyCustStepText.textContent = "0 / 0";
+        if (btnEasyAddCust) btnEasyAddCust.disabled = true;
+        if (btnEasyFillCustBacklog) btnEasyFillCustBacklog.disabled = true;
+        if (btnEasyZeroCust) btnEasyZeroCust.disabled = true;
+        if (btnEasyAddProdBtn) btnEasyAddProdBtn.disabled = true;
+        if (btnEasyPrevCust) btnEasyPrevCust.disabled = true;
+        if (btnEasyNextCust) btnEasyNextCust.disabled = true;
+        renderEasyNextMonthsGrid(model);
         return;
       }
 
-      const prodMap = Object.fromEntries(FORECAST_PRODUCT_COLS.map(p => [p.code, p.short]));
-      const roAttr = isReadonlyAll ? "readonly disabled" : "";
+      if (btnEasyAddCust) btnEasyAddCust.disabled = false;
+      if (btnEasyFillCustBacklog) btnEasyFillCustBacklog.disabled = false;
+      if (btnEasyZeroCust) btnEasyZeroCust.disabled = false;
+      if (btnEasyAddProdBtn) btnEasyAddProdBtn.disabled = false;
 
-      cardsContainer.innerHTML = visibleGroups.map(grp => {
-        const isCollapsed = collapsedCustCardSet.has(grp.customerName);
-        const pendingCnt = grp.totalCount - grp.confirmedCount;
-        const statusPillHtml = grp.isFullyConfirmed
-          ? `<span class="fc-cust-status-pill is-done">已確認</span>`
-          : `<span class="fc-cust-status-pill is-pending">待確認 ${pendingCnt} 項</span>`;
+      const allCusts = buildEasyCustomerSummaries(model);
+      const filledCnt = allCusts.filter(c => c.isFilled).length;
+      if (easyProgressLine) {
+        easyProgressLine.textContent = `已填 ${filledCnt} / ${allCusts.length} 家`;
+      }
 
-        const rowsHtml = grp.rows.map(r => {
-          const m1Val = r.rawUser.m1 !== "" && r.rawUser.m1 !== undefined ? r.rawUser.m1 : "";
-          const m2Val = r.rawUser.m2 !== "" && r.rawUser.m2 !== undefined ? r.rawUser.m2 : "";
-          const m3Val = r.rawUser.m3 !== "" && r.rawUser.m3 !== undefined ? r.rawUser.m3 : "";
-          const isZeroOrder = isForecastRowConfirmed(r.rawUser) && Number(m1Val) === 0 && m1Val !== "";
-          const hasAnyBacklog = r.bkM1 > 0 || r.bkM2 > 0 || r.bkM3 > 0;
+      const kw = String(easySearchCustIn?.value || "").trim().toLowerCase();
+      const visibleCusts = kw
+        ? allCusts.filter(c => c.customerName.toLowerCase().includes(kw))
+        : allCusts;
 
-          const quickActionBtns = isReadonlyAll ? "" : `
-            <div class="fc-prod-quick-actions">
-              ${hasAnyBacklog ? `<button type="button" class="fc-quick-chip-btn fc-btn-use-backlog">帶入注文殘</button>` : ""}
-              <button type="button" class="fc-quick-chip-btn fc-btn-add50">+50</button>
-              <button type="button" class="fc-quick-chip-btn fc-btn-add100">+100</button>
-              <button type="button" class="fc-quick-chip-btn fc-btn-zero-order ${isZeroOrder ? "is-active" : ""}">本月無單</button>
-            </div>
-          `;
+      if (!fcEasySelectedCust || !allCusts.some(c => c.customerName === fcEasySelectedCust)) {
+        fcEasySelectedCust = visibleCusts[0]?.customerName || allCusts[0]?.customerName || "";
+      }
 
-          const prevMoMatch = String(model.effectivePrevYm || "").match(/-(\d{2})$/);
-          const prevLabel = prevMoMatch ? `前期實績 (${parseInt(prevMoMatch[1], 10)}月)` : "上月實績";
-
+      if (visibleCusts.length === 0) {
+        easyCustListEl.innerHTML = `<div class="fc-easy-empty">尚無客戶資料，請點上方「+ 新增客戶」建立。</div>`;
+      } else {
+        easyCustListEl.innerHTML = visibleCusts.map(c => {
+          const activeCls = c.customerName === fcEasySelectedCust ? "is-active" : "";
+          const statusCls = c.isFilled ? "is-filled" : "";
+          const statusText = c.isFilled ? `${c.totalEstM1.toLocaleString()} 千元` : "未填";
           return `
-            <div class="fc-cust-prod-row" data-fc-key="${escapeHtml(r.key)}" data-bk1="${r.bkM1}" data-bk2="${r.bkM2}" data-bk3="${r.bkM3}">
-              <div class="fc-prod-top-line">
-                <span class="status-pill">${escapeHtml(prodMap[r.prodCode] || r.prodCode)}</span>
-                <div class="fc-prod-ref-line">
-                  <span>${escapeHtml(prevLabel)}：${r.prev.toLocaleString()}</span>
-                  <span>今年月均：${r.avg.toLocaleString()}</span>
-                  <span class="fc-prod-ref-backlog">在手注文殘：${r.bkM1.toLocaleString()} / ${r.bkM2.toLocaleString()} / ${r.bkM3.toLocaleString()}</span>
-                </div>
-              </div>
-              <div class="fc-prod-input-grid">
-                <div class="fc-prod-input-cell">
-                  <label>${escapeHtml(model.m1Short)} 預估 (千元)</label>
-                  <input type="number" class="form-control sp-cell-input fc-card-in-m1" value="${escapeHtml(String(m1Val))}" min="0" max="${FC_MAX_AMOUNT_K}" step="1" placeholder="${r.bkM1 > 0 ? r.bkM1 : "請填預估"}" ${roAttr} />
-                </div>
-                <div class="fc-prod-input-cell">
-                  <label>${escapeHtml(model.m2Short)} 預估 (千元)</label>
-                  <input type="number" class="form-control sp-cell-input fc-card-in-m2" value="${escapeHtml(String(m2Val))}" min="0" max="${FC_MAX_AMOUNT_K}" step="1" placeholder="${r.bkM2 > 0 ? r.bkM2 : "0"}" ${roAttr} />
-                </div>
-                <div class="fc-prod-input-cell">
-                  <label>${escapeHtml(model.m3Short)} 預估 (千元)</label>
-                  <input type="number" class="form-control sp-cell-input fc-card-in-m3" value="${escapeHtml(String(m3Val))}" min="0" max="${FC_MAX_AMOUNT_K}" step="1" placeholder="${r.bkM3 > 0 ? r.bkM3 : "0"}" ${roAttr} />
-                </div>
-              </div>
-              ${quickActionBtns}
-            </div>
+            <button type="button" class="fc-easy-cust-item ${activeCls}" data-easy-cust="${escapeHtml(c.customerName)}">
+              <span class="fc-easy-cust-name" title="${escapeHtml(c.customerName)}">${escapeHtml(c.customerName)}</span>
+              <span class="fc-easy-cust-status ${statusCls}">${escapeHtml(statusText)}</span>
+            </button>
           `;
         }).join("");
 
-        return `
-          <div class="fc-cust-card ${grp.isFullyConfirmed ? "is-confirmed" : ""} ${isCollapsed ? "is-collapsed" : ""}" data-cust-card="${escapeHtml(grp.customerName)}">
-            <div class="fc-cust-card-head">
-              <div class="fc-cust-card-title-wrap">
-                <h4 class="fc-cust-card-title">${escapeHtml(grp.customerName)}</h4>
-                ${statusPillHtml}
-              </div>
-              <div class="fc-cust-card-meta">
-                <span class="fc-cust-card-subtotal">次月預估：${grp.totalEstM1.toLocaleString()} 千元</span>
-                <span class="fc-cust-card-toggle">${isCollapsed ? "展開" : "收合"}</span>
-              </div>
-            </div>
-            <div class="fc-cust-card-body">${rowsHtml}</div>
-          </div>
+        easyCustListEl.querySelectorAll(".fc-easy-cust-item[data-easy-cust]").forEach(btn => {
+          btn.addEventListener("click", () => {
+            fcEasySelectedCust = btn.getAttribute("data-easy-cust") || "";
+            if (easyAddProdBox) easyAddProdBox.classList.add("hidden");
+            renderEasyForecastWorkspace(buildForecastComputedModel());
+          });
+        });
+      }
+
+      const curIdx = allCusts.findIndex(c => c.customerName === fcEasySelectedCust);
+      const curCustObj = curIdx >= 0 ? allCusts[curIdx] : null;
+      if (easyCustStepText) {
+        easyCustStepText.textContent = allCusts.length > 0 && curIdx >= 0 ? `${curIdx + 1} / ${allCusts.length}` : "0 / 0";
+      }
+      if (btnEasyPrevCust) btnEasyPrevCust.disabled = curIdx <= 0;
+      if (btnEasyNextCust) btnEasyNextCust.disabled = curIdx < 0 || curIdx >= allCusts.length - 1;
+
+      if (!curCustObj) {
+        if (easyCustTitleEl) easyCustTitleEl.textContent = "請先新增或選擇客戶";
+        easyProdTableWrap.innerHTML = `<div class="fc-easy-empty">可點左側「+ 新增客戶」，或請主管先匯入實績／注文殘報表。</div>`;
+        renderEasyNextMonthsGrid(model);
+        return;
+      }
+
+      if (easyCustTitleEl) easyCustTitleEl.textContent = curCustObj.customerName;
+
+      if (curCustObj.rows.length === 0) {
+        easyProdTableWrap.innerHTML = `<div class="fc-easy-empty">這家客戶還沒有產品項目，請點上方「+ 增加產品」加入要預測的產品線。</div>`;
+      } else {
+        easyProdTableWrap.innerHTML = `
+          <table class="fc-easy-table">
+            <thead>
+              <tr>
+                <th>產品</th>
+                <th class="num-col">上月實績</th>
+                <th class="num-col">在手注文殘</th>
+                <th class="num-col">${escapeHtml(model.m1Short)} 預測（千元）</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${curCustObj.rows.map(r => `
+                <tr data-easy-key="${escapeHtml(r.key)}">
+                  <td><strong>${escapeHtml(r.prodLabel)}</strong></td>
+                  <td class="num-col">${r.prev.toLocaleString()}</td>
+                  <td class="num-col">${r.bkM1.toLocaleString()}</td>
+                  <td class="num-col">
+                    <input type="number" min="0" max="${FC_MAX_AMOUNT_K}" step="1"
+                      class="form-control fc-easy-input"
+                      data-easy-key="${escapeHtml(r.key)}"
+                      value="${escapeHtml(String(r.m1Val))}"
+                      placeholder="${r.bkM1 > 0 ? r.bkM1 : "0"}" />
+                  </td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
         `;
-      }).join("");
 
-      cardsContainer.querySelectorAll(".fc-cust-card").forEach(cardEl => {
-        const custName = cardEl.getAttribute("data-cust-card") || "";
-        const headEl = cardEl.querySelector(".fc-cust-card-head");
-        headEl?.addEventListener("click", () => {
-          if (collapsedCustCardSet.has(custName)) collapsedCustCardSet.delete(custName);
-          else collapsedCustCardSet.add(custName);
-          const nowCollapsed = collapsedCustCardSet.has(custName);
-          cardEl.classList.toggle("is-collapsed", nowCollapsed);
-          const toggleTxt = cardEl.querySelector(".fc-cust-card-toggle");
-          if (toggleTxt) toggleTxt.textContent = nowCollapsed ? "展開" : "收合";
-        });
-
-        if (isReadonlyAll) return;
-
-        cardEl.querySelectorAll(".fc-cust-prod-row").forEach(rowEl => {
-          const rowKey = rowEl.getAttribute("data-fc-key") || "";
-          const bk1 = Number(rowEl.getAttribute("data-bk1")) || 0;
-          const bk2 = Number(rowEl.getAttribute("data-bk2")) || 0;
-          const bk3 = Number(rowEl.getAttribute("data-bk3")) || 0;
-          const in1 = rowEl.querySelector(".fc-card-in-m1");
-          const in2 = rowEl.querySelector(".fc-card-in-m2");
-          const in3 = rowEl.querySelector(".fc-card-in-m3");
-
-          const syncRowValuesFromInputs = () => {
+        const easyInputs = Array.from(easyProdTableWrap.querySelectorAll(".fc-easy-input"));
+        easyInputs.forEach((inp, idx) => {
+          inp.addEventListener("focus", () => inp.select());
+          inp.addEventListener("input", () => {
             if (!fcUserDraft.cust_forecasts) fcUserDraft.cust_forecasts = {};
-            const m1 = clampForecastAmountK(in1?.value);
-            const m2 = clampForecastAmountK(in2?.value);
-            const m3 = clampForecastAmountK(in3?.value);
-            fcUserDraft.cust_forecasts[rowKey] = {
-              m1,
-              m2,
-              m3,
-              confirmed: m1 !== ""
+            const key = inp.getAttribute("data-easy-key");
+            const prevRec = fcUserDraft.cust_forecasts[key] || { m1: "", m2: "", m3: "" };
+            const clamped = clampForecastAmountK(inp.value);
+            fcUserDraft.cust_forecasts[key] = {
+              m1: clamped,
+              m2: clampForecastAmountK(prevRec.m2),
+              m3: clampForecastAmountK(prevRec.m3),
+              confirmed: clamped !== ""
             };
-            const zeroBtn = rowEl.querySelector(".fc-btn-zero-order");
-            if (zeroBtn) zeroBtn.classList.toggle("is-active", m1 === 0);
-            const nextModel = buildForecastComputedModel();
-            updateTopKpiCards(nextModel);
-            refreshSingleCardHeaderUI(cardEl, custName);
-          };
+            setForecastDirty(true);
+            const nextM = buildForecastComputedModel();
+            latestRenderedModel = nextM;
+            updateCompactSummaryBar(nextM);
 
-          [in1, in2, in3].forEach(inp => inp?.addEventListener("input", syncRowValuesFromInputs));
-
-          rowEl.querySelector(".fc-btn-use-backlog")?.addEventListener("click", () => {
-            if (!fcUserDraft.cust_forecasts) fcUserDraft.cust_forecasts = {};
-            const prev = fcUserDraft.cust_forecasts[rowKey] || { m1: "", m2: "", m3: "" };
-            fcUserDraft.cust_forecasts[rowKey] = {
-              m1: bk1,
-              m2: bk2 > 0 ? bk2 : clampForecastAmountK(prev.m2),
-              m3: bk3 > 0 ? bk3 : clampForecastAmountK(prev.m3),
-              confirmed: true
-            };
-            const nextModel = buildForecastComputedModel();
-            updateTopKpiCards(nextModel);
-            renderSimpleForecastTables(nextModel);
-          });
-
-          const applyStepDelta = delta => {
-            if (!fcUserDraft.cust_forecasts) fcUserDraft.cust_forecasts = {};
-            const prev = fcUserDraft.cust_forecasts[rowKey] || { m1: "", m2: "", m3: "" };
-            const baseVal = prev.m1 !== "" && prev.m1 !== undefined ? Number(prev.m1) || 0 : bk1;
-            const nextM1 = clampForecastAmountK(baseVal + delta);
-            fcUserDraft.cust_forecasts[rowKey] = {
-              m1: nextM1,
-              m2: clampForecastAmountK(prev.m2),
-              m3: clampForecastAmountK(prev.m3),
-              confirmed: true
-            };
-            const nextModel = buildForecastComputedModel();
-            updateTopKpiCards(nextModel);
-            renderSimpleForecastTables(nextModel);
-          };
-
-          rowEl.querySelector(".fc-btn-add50")?.addEventListener("click", () => applyStepDelta(50));
-          rowEl.querySelector(".fc-btn-add100")?.addEventListener("click", () => applyStepDelta(100));
-
-          rowEl.querySelector(".fc-btn-zero-order")?.addEventListener("click", () => {
-            if (!fcUserDraft.cust_forecasts) fcUserDraft.cust_forecasts = {};
-            fcUserDraft.cust_forecasts[rowKey] = {
-              m1: 0,
-              m2: 0,
-              m3: 0,
-              confirmed: true
-            };
-            const nextModel = buildForecastComputedModel();
-            const updatedGrp = groupRowsByCustomer(nextModel.activeSimpleRows).find(g => g.customerName === custName);
-            if (updatedGrp && updatedGrp.isFullyConfirmed) {
-              collapsedCustCardSet.add(custName);
+            // 就地更新左側列表金額與已填計數，不重繪輸入區避免失焦
+            const refreshedAll = buildEasyCustomerSummaries(nextM);
+            if (easyProgressLine) {
+              easyProgressLine.textContent = `已填 ${refreshedAll.filter(x => x.isFilled).length} / ${refreshedAll.length} 家`;
             }
-            updateTopKpiCards(nextModel);
-            renderSimpleForecastTables(nextModel);
+            const refreshedCust = refreshedAll.find(x => x.customerName === curCustObj.customerName);
+            const sideBtn = Array.from(easyCustListEl.querySelectorAll(".fc-easy-cust-item"))
+              .find(b => b.getAttribute("data-easy-cust") === curCustObj.customerName);
+            const stEl = sideBtn?.querySelector(".fc-easy-cust-status");
+            if (stEl && refreshedCust) {
+              stEl.classList.toggle("is-filled", refreshedCust.isFilled);
+              stEl.textContent = refreshedCust.isFilled ? `${refreshedCust.totalEstM1.toLocaleString()} 千元` : "未填";
+            }
+          });
+          inp.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              if (idx + 1 < easyInputs.length) {
+                easyInputs[idx + 1].focus();
+              } else if (curIdx + 1 < allCusts.length) {
+                fcEasySelectedCust = allCusts[curIdx + 1].customerName;
+                renderEasyForecastWorkspace(buildForecastComputedModel());
+                setTimeout(() => {
+                  const firstIn = easyProdTableWrap.querySelector(".fc-easy-input");
+                  firstIn?.focus();
+                }, 20);
+              }
+            }
           });
         });
+      }
+
+      renderEasyNextMonthsGrid(model);
+    }
+
+    // =========================================================================
+    // Excel 總表渲染（嚴格對齊：預測[淡藍底] ｜ 注文殘[無底色] ｜ 實績[無底色]）
+    // =========================================================================
+    function getSelectedRangeBounds() {
+      const r1 = Math.max(0, Math.min(37, sheetSel.anchorR));
+      const r2 = Math.max(0, Math.min(37, sheetSel.activeR));
+      const c1 = Math.max(0, Math.min(50, sheetSel.anchorC));
+      const c2 = Math.max(0, Math.min(50, sheetSel.activeC));
+      return {
+        minR: Math.min(r1, r2),
+        maxR: Math.max(r1, r2),
+        minC: Math.min(c1, c2),
+        maxC: Math.max(c1, c2)
+      };
+    }
+
+    function applySheetSelectionClasses() {
+      if (!matrixBox) return;
+      const { minR, maxR, minC, maxC } = getSelectedRangeBounds();
+      matrixBox.querySelectorAll(".fc-mx-cell[data-r][data-c]").forEach(td => {
+        const r = parseInt(td.getAttribute("data-r"), 10);
+        const c = parseInt(td.getAttribute("data-c"), 10);
+        const isActive = r === sheetSel.activeR && c === sheetSel.activeC;
+        const inRange = r >= minR && r <= maxR && c >= minC && c <= maxC;
+        td.classList.toggle("is-active-cell", isActive);
+        td.classList.toggle("is-in-range", inRange);
       });
     }
 
-    function renderSimpleForecastTables(model) {
-      const isReadonlyAll = model.scope === "ALL";
-      if (btnCopyPrevCusts) btnCopyPrevCusts.disabled = isReadonlyAll;
-      if (btnAutofillBacklog) btnAutofillBacklog.disabled = isReadonlyAll;
-
-      renderForecastProgressAndGaps(model);
-
-      const useCards = currentSimpleLayout === "cards";
-      if (cardsContainer) cardsContainer.classList.toggle("hidden", !useCards);
-      if (simpleTableWrap) simpleTableWrap.classList.toggle("hidden", useCards);
-
-      if (useCards) {
-        renderForecastCustomerCards(model);
-      } else {
-        const kw = String(searchCustInput?.value || "").trim().toLowerCase();
-        const prodFilter = filterProdSel?.value || "ALL";
-
-        const filteredRows = model.activeSimpleRows.filter(r => {
-          if (prodFilter !== "ALL" && r.prodCode !== prodFilter) return false;
-          if (kw && !r.customerName.toLowerCase().includes(kw)) return false;
-          if (currentConfirmFilter === "PENDING" && isForecastRowConfirmed(r.rawUser)) return false;
-          if (currentConfirmFilter === "DONE" && !isForecastRowConfirmed(r.rawUser)) return false;
-          return true;
-        });
-
-        const countHint = document.getElementById("fcActiveRowCountHint");
-        if (countHint) {
-          countHint.textContent = isReadonlyAll
-            ? `全體彙整共 ${filteredRows.length} 筆有效客戶產品組合（欲編輯數值請於右上方切換單一業務）`
-            : `共 ${filteredRows.length} 筆有效客戶產品組合`;
-        }
-
-        if (filteredRows.length === 0) {
-          simpleCustBody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:20px; color:var(--text-tertiary);">目前無符合條件的客戶實績或注文殘項目，可點擊「帶入上月客戶清單」或「+ 新增客戶產品列」開始填報。</td></tr>`;
-        } else {
-          const prodMap = Object.fromEntries(FORECAST_PRODUCT_COLS.map(p => [p.code, p.short]));
-          simpleCustBody.innerHTML = filteredRows.map(r => {
-            const roAttr = isReadonlyAll ? "readonly disabled" : "";
-            const m1Val = r.rawUser.m1 !== "" && r.rawUser.m1 !== undefined ? r.rawUser.m1 : "";
-            const m2Val = r.rawUser.m2 !== "" && r.rawUser.m2 !== undefined ? r.rawUser.m2 : "";
-            const m3Val = r.rawUser.m3 !== "" && r.rawUser.m3 !== undefined ? r.rawUser.m3 : "";
-            return `
-              <tr data-fc-key="${escapeHtml(r.key)}">
-                <td data-label="客戶名稱"><strong>${escapeHtml(r.customerName)}</strong></td>
-                <td data-label="產品別"><span class="status-pill">${escapeHtml(prodMap[r.prodCode] || r.prodCode)}</span></td>
-                <td data-label="上月實績" style="text-align:right; font-family:monospace;">${r.prev.toLocaleString()}</td>
-                <td data-label="今年月均" style="text-align:right; font-family:monospace;">${r.avg.toLocaleString()}</td>
-                <td data-label="在手注文殘" style="text-align:right; font-family:monospace; color:var(--color-accent); font-weight:600;">
-                  ${r.bkM1.toLocaleString()} / ${r.bkM2.toLocaleString()} / ${r.bkM3.toLocaleString()}
-                </td>
-                <td data-label="${model.m1Short} 預估">
-                  <input type="number" class="form-control sp-cell-input fc-in-m1" value="${escapeHtml(String(m1Val))}" min="0" max="${FC_MAX_AMOUNT_K}" step="1" placeholder="${r.bkM1 > 0 ? r.bkM1 : '0'}" ${roAttr} style="text-align:right;" />
-                </td>
-                <td data-label="${model.m2Short} 預估">
-                  <input type="number" class="form-control sp-cell-input fc-in-m2" value="${escapeHtml(String(m2Val))}" min="0" max="${FC_MAX_AMOUNT_K}" step="1" placeholder="${r.bkM2 > 0 ? r.bkM2 : '0'}" ${roAttr} style="text-align:right;" />
-                </td>
-                <td data-label="${model.m3Short} 預估">
-                  <input type="number" class="form-control sp-cell-input fc-in-m3" value="${escapeHtml(String(m3Val))}" min="0" max="${FC_MAX_AMOUNT_K}" step="1" placeholder="${r.bkM3 > 0 ? r.bkM3 : '0'}" ${roAttr} style="text-align:right;" />
-                </td>
-              </tr>
-            `;
-          }).join("");
-
-          if (!isReadonlyAll) {
-            simpleCustBody.querySelectorAll("tr[data-fc-key]").forEach(tr => {
-              const rowKey = tr.getAttribute("data-fc-key");
-              const onCellInput = () => {
-                if (!fcUserDraft.cust_forecasts) fcUserDraft.cust_forecasts = {};
-                const m1 = clampForecastAmountK(tr.querySelector(".fc-in-m1")?.value);
-                const m2 = clampForecastAmountK(tr.querySelector(".fc-in-m2")?.value);
-                const m3 = clampForecastAmountK(tr.querySelector(".fc-in-m3")?.value);
-                fcUserDraft.cust_forecasts[rowKey] = {
-                  m1,
-                  m2,
-                  m3,
-                  confirmed: m1 !== ""
-                };
-                const refreshed = buildForecastComputedModel();
-                updateTopKpiCards(refreshed);
-                renderForecastProgressAndGaps(refreshed);
-              };
-              tr.querySelectorAll("input").forEach(inp => inp.addEventListener("input", onCellInput));
-            });
-          }
-        }
+    function ensureActiveCellVisible() {
+      if (!matrixBox) return;
+      const td = matrixBox.querySelector(`.fc-mx-cell[data-r="${sheetSel.activeR}"][data-c="${sheetSel.activeC}"]`);
+      if (!td) return;
+      const stickyLeft = 192;
+      const stickyTop = 78;
+      const cRect = matrixBox.getBoundingClientRect();
+      const tRect = td.getBoundingClientRect();
+      if (tRect.left < cRect.left + stickyLeft) {
+        matrixBox.scrollLeft -= (cRect.left + stickyLeft - tRect.left + 8);
+      } else if (tRect.right > cRect.right) {
+        matrixBox.scrollLeft += (tRect.right - cRect.right + 12);
       }
-
-      // 渲染軌道二：案件金額轉入預測列
-      if (!dealsFcBody) return;
-      const projList = model.scope === "ALL"
-        ? Object.values(fcAllSalesForecastsMap).flatMap(u => u?.project_items || [])
-        : (fcUserDraft.project_items || []);
-
-      if (projList.length === 0) {
-        dealsFcBody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:16px; color:var(--text-tertiary);">尚無案件預測項目，可點擊「從案件管理同步」自動帶入進行中案件，或點擊「+ 新增專案預測」。</td></tr>`;
-      } else {
-        const monthChoices = [
-          { ym: model.m1, label: `次月 (${model.m1Short})` },
-          { ym: model.m2, label: `下二月 (${model.m2Short})` },
-          { ym: model.m3, label: `下三月 (${model.m3Short})` }
-        ];
-        const top28Set = new Set(model.top28Rows.map(x => x.customerName).filter(Boolean));
-
-        dealsFcBody.innerHTML = projList.map((item, idx) => {
-          const isIncluded = item.included !== false;
-          const cName = String(item.customer_name || "").trim();
-          const pCode = item.prod_code || "LPB";
-          const estYm = monthChoices.some(m => m.ym === item.est_ym) ? item.est_ym : model.m1;
-          const amtK = Math.max(0, Number(item.amount_k) || 0);
-          const prob = [100, 80, 50, 30].includes(Number(item.prob_pct)) ? Number(item.prob_pct) : 100;
-          const weighted = isIncluded ? Math.round(amtK * (prob / 100)) : 0;
-
-          // 檢查該客戶同產品是否已有注文殘（防重複計算提醒）
-          const existCust = model.mergedCustMap.get(cName);
-          const existProd = existCust?.byProd?.[pCode];
-          const dupBacklog = estYm === model.m1 ? (existProd?.bkM1 || 0) : (estYm === model.m2 ? (existProd?.bkM2 || 0) : (existProd?.bkM3 || 0));
-          const isNewTag = cName && !top28Set.has(cName)
-            ? `<span class="fc-tag-new">[New 新客]</span>`
-            : `<span class="fc-tag-exist">[既有客戶]</span>`;
-          const dupWarnHtml = dupBacklog > 0
-            ? `<div class="fc-dup-warn">[提醒：同產品已有注文殘 ${dupBacklog.toLocaleString()} 千元，請確認勿重複加計]</div>`
-            : "";
-          const ro = isReadonlyAll ? "disabled" : "";
-
-          return `
-            <tr data-proj-idx="${idx}">
-              <td data-label="納入" style="text-align:center;">
-                <input type="checkbox" class="row-select-chk fc-proj-chk" ${isIncluded ? "checked" : ""} ${ro} />
-              </td>
-              <td data-label="客戶名稱">
-                <input type="text" class="form-control sp-cell-input fc-proj-cust" value="${escapeHtml(cName)}" placeholder="客戶名稱" ${ro} />
-                <div style="margin-top:3px;">${isNewTag}</div>
-              </td>
-              <td data-label="案件說明">
-                <input type="text" class="form-control sp-cell-input fc-proj-name" value="${escapeHtml(item.project_name || "")}" placeholder="專案 / 新機名稱" ${ro} />
-                ${dupWarnHtml}
-              </td>
-              <td data-label="歸屬產品別">
-                <select class="form-control sp-cell-input fc-proj-prod" ${ro}>
-                  ${FORECAST_PRODUCT_COLS.map(p => `<option value="${p.code}" ${p.code === pCode ? "selected" : ""}>${escapeHtml(p.short)}</option>`).join("")}
-                </select>
-              </td>
-              <td data-label="預計開立月份">
-                <select class="form-control sp-cell-input fc-proj-ym" ${ro}>
-                  ${monthChoices.map(mc => `<option value="${mc.ym}" ${mc.ym === estYm ? "selected" : ""}>${mc.label}</option>`).join("")}
-                </select>
-              </td>
-              <td data-label="案件金額(千元)">
-                <input type="number" class="form-control sp-cell-input fc-proj-amt" value="${amtK}" min="0" step="1" style="text-align:right;" ${ro} />
-              </td>
-              <td data-label="把握度">
-                <select class="form-control sp-cell-input fc-proj-prob" ${ro}>
-                  <option value="100" ${prob === 100 ? "selected" : ""}>100%</option>
-                  <option value="80" ${prob === 80 ? "selected" : ""}>80%</option>
-                  <option value="50" ${prob === 50 ? "selected" : ""}>50%</option>
-                  <option value="30" ${prob === 30 ? "selected" : ""}>30%</option>
-                </select>
-              </td>
-              <td data-label="折算預估" style="text-align:right; font-family:monospace; font-weight:700; color:var(--color-accent);">
-                <span class="fc-proj-weighted">${weighted.toLocaleString()}</span>
-              </td>
-              <td data-label="刪除" style="text-align:center;">
-                ${isReadonlyAll ? "-" : `<button type="button" class="fluent-btn fc-proj-del" style="padding:2px 6px; min-height:28px; font-size:12px;">✕</button>`}
-              </td>
-            </tr>
-          `;
-        }).join("");
-
-        if (!isReadonlyAll) {
-          dealsFcBody.querySelectorAll("tr[data-proj-idx]").forEach(tr => {
-            const idx = parseInt(tr.getAttribute("data-proj-idx") || "0", 10);
-            const syncProjRow = (rerenderAll = false) => {
-              const target = fcUserDraft.project_items[idx];
-              if (!target) return;
-              target.included = !!tr.querySelector(".fc-proj-chk")?.checked;
-              target.customer_name = tr.querySelector(".fc-proj-cust")?.value.trim() || "";
-              target.project_name = tr.querySelector(".fc-proj-name")?.value.trim() || "";
-              target.prod_code = tr.querySelector(".fc-proj-prod")?.value || "LPB";
-              target.est_ym = tr.querySelector(".fc-proj-ym")?.value || model.m1;
-              target.amount_k = Math.max(0, Math.round(parseFloat(tr.querySelector(".fc-proj-amt")?.value) || 0));
-              target.prob_pct = parseInt(tr.querySelector(".fc-proj-prob")?.value || "100", 10);
-              const wSpan = tr.querySelector(".fc-proj-weighted");
-              if (wSpan) {
-                const wVal = target.included ? Math.round(target.amount_k * (target.prob_pct / 100)) : 0;
-                wSpan.textContent = wVal.toLocaleString();
-              }
-              const nextModel = buildForecastComputedModel();
-              updateTopKpiCards(nextModel);
-              if (rerenderAll) renderSimpleForecastTables(nextModel);
-            };
-
-            tr.querySelectorAll("input, select").forEach(el => {
-              const isChangeRerender = el.classList.contains("fc-proj-prod") || el.classList.contains("fc-proj-ym") || el.classList.contains("fc-proj-chk");
-              el.addEventListener(el.tagName === "SELECT" || el.type === "checkbox" ? "change" : "input", () => syncProjRow(isChangeRerender));
-              if (el.classList.contains("fc-proj-cust")) {
-                el.addEventListener("blur", () => syncProjRow(true));
-              }
-            });
-
-            tr.querySelector(".fc-proj-del")?.addEventListener("click", () => {
-              fcUserDraft.project_items.splice(idx, 1);
-              const nextModel = buildForecastComputedModel();
-              updateTopKpiCards(nextModel);
-              renderSimpleForecastTables(nextModel);
-            });
-          });
-        }
+      if (tRect.top < cRect.top + stickyTop) {
+        matrixBox.scrollTop -= (cRect.top + stickyTop - tRect.top + 8);
+      } else if (tRect.bottom > cRect.bottom) {
+        matrixBox.scrollTop += (tRect.bottom - cRect.bottom + 8);
       }
     }
 
-    // 渲染視角二：圖二完整 16 產品線 × (前期 / 注文殘 / 預估) 矩陣預覽表
     function renderMatrixPreviewTable(model) {
       if (!matrixBox) return;
+      latestRenderedModel = model;
+      const prevScrollTop = matrixBox.scrollTop;
+      const prevScrollLeft = matrixBox.scrollLeft;
+
       const titleEl = document.getElementById("fcMatrixHeadTitle");
       if (titleEl) {
         titleEl.textContent = `各營業人員實績及預估狀況總表｜檢視對象：${model.scopeTitle}｜預測月份：${model.m1Roc}（單位：千元）`;
@@ -29782,49 +29840,73 @@ document.addEventListener("DOMContentLoaded", () => {
         return v === 0 ? "" : v.toLocaleString("zh-TW");
       };
 
+      const isReadonlyAll = model.scope === "ALL";
+      const edFlag = val => (isReadonlyAll || !val ? "0" : "1");
+
       const headCols1 = FORECAST_PRODUCT_COLS.map(p => `<th colspan="3" class="fc-mx-th-prod">${escapeHtml(p.header)}</th>`).join("");
       const headTargets = FORECAST_PRODUCT_COLS.map(p => `<th colspan="3" class="fc-mx-th-target">${(model.monthlyTargetsByProd[p.code] || 0).toLocaleString()}</th>`).join("");
-      const headSub = FORECAST_PRODUCT_COLS.map(() => `<th class="fc-mx-sub-prev">前期</th><th class="fc-mx-sub-bk">注文殘</th><th class="fc-mx-sub-est">預估</th>`).join("");
+      const headSub = FORECAST_PRODUCT_COLS.map(() =>
+        `<th class="fc-mx-sub-est">預測</th><th class="fc-mx-sub-bk">注文殘</th><th class="fc-mx-sub-prev">實績</th>`
+      ).join("");
 
-      const renderCustRowHtml = (idxLabel, rObj, extraRowCls = "") => {
+      const renderCustRowHtml = (rIdx, idxLabel, rObj, nameKind, estKind, extraRowCls = "") => {
         let rowEst = 0;
-        const cells = FORECAST_PRODUCT_COLS.map(p => {
+        const cells = FORECAST_PRODUCT_COLS.map((p, pIdx) => {
+          const baseC = 2 + pIdx * 3;
           const c = rObj.byProd[p.code] || { prev: 0, backlogM1: 0, estM1: 0 };
           rowEst += Number(c.estM1) || 0;
-          return `<td class="fc-mx-prev">${fmtCell(c.prev)}</td><td class="fc-mx-bk">${fmtCell(c.backlogM1)}</td><td class="fc-mx-est">${fmtCell(c.estM1)}</td>`;
+          const rawEstText = c.estM1 ? String(Math.round(Number(c.estM1))) : "";
+          return `<td class="fc-mx-cell fc-mx-est" data-r="${rIdx}" data-c="${baseC}" data-editable="${edFlag(estKind)}" data-kind="${estKind}" data-prod="${p.code}" data-raw="${escapeHtml(rawEstText)}">${fmtCell(c.estM1)}</td>` +
+            `<td class="fc-mx-cell fc-mx-bk" data-r="${rIdx}" data-c="${baseC + 1}" data-editable="0" data-kind="readonly" data-raw="${c.backlogM1 ? Math.round(c.backlogM1) : ""}">${fmtCell(c.backlogM1)}</td>` +
+            `<td class="fc-mx-cell fc-mx-prev" data-r="${rIdx}" data-c="${baseC + 2}" data-editable="0" data-kind="readonly" data-raw="${c.prev ? Math.round(c.prev) : ""}">${fmtCell(c.prev)}</td>`;
         }).join("");
+        const cName = rObj.customerName || "";
         return `
           <tr class="${extraRowCls}">
-            <td class="fc-sticky-col1">${escapeHtml(String(idxLabel))}</td>
-            <td class="fc-sticky-col2">${escapeHtml(rObj.customerName || "")}</td>
+            <td class="fc-mx-cell fc-sticky-col1" data-r="${rIdx}" data-c="0" data-editable="0" data-kind="readonly" data-raw="${escapeHtml(String(idxLabel))}">${escapeHtml(String(idxLabel))}</td>
+            <td class="fc-mx-cell fc-sticky-col2" data-r="${rIdx}" data-c="1" data-editable="${edFlag(nameKind)}" data-kind="${nameKind}" data-raw="${escapeHtml(cName)}" title="${escapeHtml(cName)}">${escapeHtml(cName)}</td>
             ${cells}
-            <td class="fc-mx-rowsum">${rowEst > 0 ? rowEst.toLocaleString() : "0"}</td>
+            <td class="fc-mx-cell fc-mx-rowsum" data-r="${rIdx}" data-c="50" data-editable="0" data-kind="readonly" data-raw="${rowEst}">${rowEst > 0 ? rowEst.toLocaleString() : "0"}</td>
           </tr>
         `;
       };
 
-      const top28Html = model.top28Rows.map((r, i) => renderCustRowHtml(i + 1, r, "")).join("");
-      const new5Html = model.new5Rows.map((r, i) => renderCustRowHtml(`New ${i + 1}`, r, "fc-mx-newrow")).join("");
-      const otherHtml = renderCustRowHtml("", model.otherRow, "");
+      const top28Html = model.top28Rows.map((r, i) => renderCustRowHtml(i, i + 1, r, "top_name", "top_est", "")).join("");
+      const new5Html = model.new5Rows.map((r, i) => renderCustRowHtml(28 + i, `New ${i + 1}`, r, "new_name", "new_est", "fc-mx-newrow")).join("");
+      const otherHtml = renderCustRowHtml(33, "", model.otherRow, "", "", "");
 
-      const m1SumCells = FORECAST_PRODUCT_COLS.map(p => {
+      const m1SumCells = FORECAST_PRODUCT_COLS.map((p, pIdx) => {
+        const baseC = 2 + pIdx * 3;
         const t = model.totalsM1ByProd[p.code] || { prev: 0, backlogM1: 0, estM1: 0 };
-        return `<td>${t.prev.toLocaleString()}</td><td>${t.backlogM1.toLocaleString()}</td><td>${t.estM1.toLocaleString()}</td>`;
+        return `<td class="fc-mx-cell" data-r="34" data-c="${baseC}" data-editable="0" data-kind="readonly" data-raw="${t.estM1}">${t.estM1.toLocaleString()}</td>` +
+          `<td class="fc-mx-cell" data-r="34" data-c="${baseC + 1}" data-editable="0" data-kind="readonly" data-raw="${t.backlogM1}">${t.backlogM1.toLocaleString()}</td>` +
+          `<td class="fc-mx-cell" data-r="34" data-c="${baseC + 2}" data-editable="0" data-kind="readonly" data-raw="${t.prev}">${t.prev.toLocaleString()}</td>`;
       }).join("");
 
-      const m2Cells = FORECAST_PRODUCT_COLS.map(p =>
-        `<td></td><td>${fmtCell(model.backlogM2ByProd[p.code])}</td><td>${(model.estM2ByProd[p.code] || 0).toLocaleString()}</td>`
-      ).join("");
+      const m2Cells = FORECAST_PRODUCT_COLS.map((p, pIdx) => {
+        const baseC = 2 + pIdx * 3;
+        const v2 = Math.round(Number(model.estM2ByProd[p.code]) || 0);
+        const bk2 = Math.round(Number(model.backlogM2ByProd[p.code]) || 0);
+        return `<td class="fc-mx-cell fc-mx-est" data-r="35" data-c="${baseC}" data-editable="${edFlag("m2_est")}" data-kind="m2_est" data-prod="${p.code}" data-raw="${v2 || ""}">${v2.toLocaleString()}</td>` +
+          `<td class="fc-mx-cell" data-r="35" data-c="${baseC + 1}" data-editable="0" data-kind="readonly" data-raw="${bk2 || ""}">${fmtCell(bk2)}</td>` +
+          `<td class="fc-mx-cell" data-r="35" data-c="${baseC + 2}" data-editable="0" data-kind="readonly" data-raw=""></td>`;
+      }).join("");
 
-      const m3Cells = FORECAST_PRODUCT_COLS.map(p =>
-        `<td></td><td>${fmtCell(model.backlogM3ByProd[p.code])}</td><td>${(model.estM3ByProd[p.code] || 0).toLocaleString()}</td>`
-      ).join("");
+      const m3Cells = FORECAST_PRODUCT_COLS.map((p, pIdx) => {
+        const baseC = 2 + pIdx * 3;
+        const v3 = Math.round(Number(model.estM3ByProd[p.code]) || 0);
+        const bk3 = Math.round(Number(model.backlogM3ByProd[p.code]) || 0);
+        return `<td class="fc-mx-cell fc-mx-est" data-r="36" data-c="${baseC}" data-editable="${edFlag("m3_est")}" data-kind="m3_est" data-prod="${p.code}" data-raw="${v3 || ""}">${v3.toLocaleString()}</td>` +
+          `<td class="fc-mx-cell" data-r="36" data-c="${baseC + 1}" data-editable="0" data-kind="readonly" data-raw="${bk3 || ""}">${fmtCell(bk3)}</td>` +
+          `<td class="fc-mx-cell" data-r="36" data-c="${baseC + 2}" data-editable="0" data-kind="readonly" data-raw=""></td>`;
+      }).join("");
 
-      const rateCells = FORECAST_PRODUCT_COLS.map(p => {
+      const rateCells = FORECAST_PRODUCT_COLS.map((p, pIdx) => {
+        const baseC = 2 + pIdx * 3;
         const tVal = Number(model.monthlyTargetsByProd[p.code]) || 0;
         const eVal = Number(model.totalsM1ByProd[p.code]?.estM1) || 0;
         const pct = tVal > 0 ? `${((eVal / tVal) * 100).toFixed(1)}%` : "0.0%";
-        return `<td colspan="3" style="text-align:center;">${pct}</td>`;
+        return `<td colspan="3" class="fc-mx-cell" data-r="37" data-c="${baseC}" data-editable="0" data-kind="readonly" data-raw="${pct}" style="text-align:center;">${pct}</td>`;
       }).join("");
       const grandRate = model.grandTargetM1 > 0
         ? `${((model.grandEstM1 / model.grandTargetM1) * 100).toFixed(1)}%`
@@ -29833,16 +29915,16 @@ document.addEventListener("DOMContentLoaded", () => {
       matrixBox.innerHTML = `
         <table class="fc-matrix-table">
           <thead>
-            <tr>
+            <tr class="fc-mx-head-prod">
               <th rowspan="3" class="fc-sticky-col1">項次</th>
               <th rowspan="2" class="fc-sticky-col2">客戶名稱</th>
               ${headCols1}
-              <th rowspan="3" style="min-width:78px;">預估合計</th>
+              <th rowspan="3" style="min-width:78px;">預測合計</th>
             </tr>
-            <tr>
+            <tr class="fc-mx-head-target">
               ${headTargets}
             </tr>
-            <tr>
+            <tr class="fc-mx-head-sub">
               <th class="fc-sticky-col2">${model.m1Short} 月目標</th>
               ${headSub}
             </tr>
@@ -29852,45 +29934,549 @@ document.addEventListener("DOMContentLoaded", () => {
             ${new5Html}
             ${otherHtml}
             <tr class="fc-mx-sum-green">
-              <td colspan="2" class="fc-sticky-col12">${model.m1Short} 合計</td>
+              <td colspan="2" class="fc-mx-cell fc-sticky-col12" data-r="34" data-c="0" data-editable="0" data-kind="readonly">${model.m1Short} 合計</td>
               ${m1SumCells}
-              <td>${model.grandEstM1.toLocaleString()}</td>
+              <td class="fc-mx-cell" data-r="34" data-c="50" data-editable="0" data-kind="readonly" data-raw="${model.grandEstM1}">${model.grandEstM1.toLocaleString()}</td>
             </tr>
             <tr class="fc-mx-sum-blue">
-              <td colspan="2" class="fc-sticky-col12">預估 ${model.m2Short} 業績</td>
+              <td colspan="2" class="fc-mx-cell fc-sticky-col12" data-r="35" data-c="0" data-editable="0" data-kind="readonly">預估 ${model.m2Short} 業績</td>
               ${m2Cells}
-              <td>${model.grandEstM2.toLocaleString()}</td>
+              <td class="fc-mx-cell" data-r="35" data-c="50" data-editable="0" data-kind="readonly" data-raw="${model.grandEstM2}">${model.grandEstM2.toLocaleString()}</td>
             </tr>
             <tr class="fc-mx-sum-blue">
-              <td colspan="2" class="fc-sticky-col12">預估 ${model.m3Short} 業績</td>
+              <td colspan="2" class="fc-mx-cell fc-sticky-col12" data-r="36" data-c="0" data-editable="0" data-kind="readonly">預估 ${model.m3Short} 業績</td>
               ${m3Cells}
-              <td>${model.grandEstM3.toLocaleString()}</td>
+              <td class="fc-mx-cell" data-r="36" data-c="50" data-editable="0" data-kind="readonly" data-raw="${model.grandEstM3}">${model.grandEstM3.toLocaleString()}</td>
             </tr>
             <tr class="fc-mx-sum-yellow">
-              <td colspan="2" class="fc-sticky-col12">${model.m1Short} 預計達成率</td>
+              <td colspan="2" class="fc-mx-cell fc-sticky-col12" data-r="37" data-c="0" data-editable="0" data-kind="readonly">${model.m1Short} 預計達成率</td>
               ${rateCells}
-              <td>${grandRate}</td>
+              <td class="fc-mx-cell" data-r="37" data-c="50" data-editable="0" data-kind="readonly" data-raw="${grandRate}">${grandRate}</td>
             </tr>
           </tbody>
         </table>
       `;
+
+      matrixBox.scrollTop = prevScrollTop;
+      matrixBox.scrollLeft = prevScrollLeft;
+      applySheetSelectionClasses();
+    }
+
+    // 寫入單一 Excel 儲存格變動至 fcUserDraft（支援復原／貼上／快捷填滿）
+    function applyMatrixCellMutation(r, c, rawValue, modelRef) {
+      if (getViewingScope() === "ALL") return false;
+      const ms = ensureMatrixSheetDraft(modelRef);
+
+      // 客戶名稱欄 (c === 1)
+      if (c === 1) {
+        const cleanName = String(rawValue || "").trim().slice(0, 80);
+        if (r >= 0 && r < 28) {
+          ms.top28_names[r] = cleanName;
+          return true;
+        }
+        if (r >= 28 && r <= 32) {
+          ms.new5_rows[r - 28].customer_name = cleanName;
+          return true;
+        }
+        return false;
+      }
+
+      // 確認該欄是否為各產品線第 1 欄「預測」(c = 2, 5, 8, ..., 47)
+      if (c < 2 || c > 49 || (c - 2) % 3 !== 0) return false;
+      const pIdx = Math.floor((c - 2) / 3);
+      const pCol = FORECAST_PRODUCT_COLS[pIdx];
+      if (!pCol) return false;
+
+      const parsedNum = clampForecastAmountK(rawValue);
+
+      if (r >= 0 && r < 28) {
+        const custName = String(ms.top28_names[r] || "").trim();
+        if (!custName) return false;
+        if (!fcUserDraft.cust_forecasts) fcUserDraft.cust_forecasts = {};
+        const key = `${custName}||${pCol.code}`;
+        const prevRec = fcUserDraft.cust_forecasts[key] || { m1: "", m2: "", m3: "" };
+        fcUserDraft.cust_forecasts[key] = {
+          m1: parsedNum,
+          m2: clampForecastAmountK(prevRec.m2),
+          m3: clampForecastAmountK(prevRec.m3),
+          confirmed: parsedNum !== ""
+        };
+        return true;
+      }
+
+      if (r >= 28 && r <= 32) {
+        const nr = ms.new5_rows[r - 28];
+        if (!nr.customer_name) {
+          nr.customer_name = `新客戶 ${r - 27}`;
+        }
+        if (parsedNum === "") delete nr.by_prod[pCol.code];
+        else nr.by_prod[pCol.code] = parsedNum;
+        return true;
+      }
+
+      if (r === 35) {
+        if (parsedNum === "") delete ms.m2_by_prod[pCol.code];
+        else ms.m2_by_prod[pCol.code] = parsedNum;
+        return true;
+      }
+
+      if (r === 36) {
+        if (parsedNum === "") delete ms.m3_by_prod[pCol.code];
+        else ms.m3_by_prod[pCol.code] = parsedNum;
+        return true;
+      }
+
+      return false;
+    }
+
+    function refreshAllForecastViews() {
+      const m = buildForecastComputedModel();
+      updateCompactSummaryBar(m);
+      if (currentViewMode === "excel") renderMatrixPreviewTable(m);
+      else renderEasyForecastWorkspace(m);
+      return m;
+    }
+
+    function cancelInlineEdit() {
+      if (!sheetSel.editing) return;
+      const { td, originalHtml } = sheetSel.editing;
+      sheetSel.editing = null;
+      if (td && td.isConnected) {
+        td.innerHTML = originalHtml;
+      }
+      matrixBox?.focus({ preventScroll: true });
+    }
+
+    function commitInlineEdit(moveR = 0, moveC = 0) {
+      if (!sheetSel.editing) return;
+      const { r, c, td, input, originalRaw, originalHtml } = sheetSel.editing;
+      const nextRaw = input.value;
+      sheetSel.editing = null;
+      if (td && td.isConnected) {
+        td.innerHTML = originalHtml;
+      }
+
+      const normOld = c === 1 ? String(originalRaw || "").trim() : String(clampForecastAmountK(originalRaw));
+      const normNew = c === 1 ? String(nextRaw || "").trim() : String(clampForecastAmountK(nextRaw));
+      if (normOld !== normNew) {
+        const curModel = latestRenderedModel || buildForecastComputedModel();
+        if (c >= 2 && r >= 0 && r < 28 && !String(ensureMatrixSheetDraft(curModel).top28_names[r] || "").trim()) {
+          showAuthToast("請先在該列「客戶名稱」欄填入客戶名稱");
+        } else {
+          pushUndoSnapshot();
+          if (applyMatrixCellMutation(r, c, nextRaw, curModel)) {
+            refreshAllForecastViews();
+          }
+        }
+      }
+
+      if (moveR !== 0 || moveC !== 0) {
+        moveActiveSheetCell(moveR, moveC, false);
+      }
+      matrixBox?.focus({ preventScroll: true });
+    }
+
+    function startInlineEdit(td, initialChar = null) {
+      if (!td || sheetSel.editing) return;
+      if (td.getAttribute("data-editable") !== "1" || getViewingScope() === "ALL") return;
+      const r = parseInt(td.getAttribute("data-r"), 10);
+      const c = parseInt(td.getAttribute("data-c"), 10);
+      const originalRaw = td.getAttribute("data-raw") || "";
+      const originalHtml = td.innerHTML;
+
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.className = `fc-mx-inline-input${c === 1 ? " is-text" : ""}`;
+      inp.value = initialChar !== null ? initialChar : originalRaw;
+
+      td.innerHTML = "";
+      td.appendChild(inp);
+      sheetSel.editing = { r, c, td, input: inp, originalRaw, originalHtml };
+
+      inp.focus();
+      if (initialChar !== null) {
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      } else {
+        inp.select();
+      }
+
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          e.stopPropagation();
+          commitInlineEdit(e.shiftKey ? -1 : 1, 0);
+        } else if (e.key === "Tab") {
+          e.preventDefault();
+          e.stopPropagation();
+          commitInlineEdit(0, e.shiftKey ? -1 : 1);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          cancelInlineEdit();
+        }
+      });
+
+      inp.addEventListener("blur", () => {
+        if (sheetSel.editing && sheetSel.editing.input === inp) {
+          commitInlineEdit(0, 0);
+        }
+      });
+    }
+
+    function moveActiveSheetCell(dR, dC, extendRange = false) {
+      let nr = sheetSel.activeR + dR;
+      let nc = sheetSel.activeC + dC;
+      if (nc > 50) { nc = 0; nr += 1; }
+      else if (nc < 0) { nc = 50; nr -= 1; }
+      nr = Math.max(0, Math.min(37, nr));
+      nc = Math.max(0, Math.min(50, nc));
+      sheetSel.activeR = nr;
+      sheetSel.activeC = nc;
+      if (!extendRange) {
+        sheetSel.anchorR = nr;
+        sheetSel.anchorC = nc;
+      }
+      applySheetSelectionClasses();
+      ensureActiveCellVisible();
+    }
+
+    function buildSelectedRangeTsv() {
+      const { minR, maxR, minC, maxC } = getSelectedRangeBounds();
+      const lines = [];
+      for (let r = minR; r <= maxR; r++) {
+        const cols = [];
+        for (let c = minC; c <= maxC; c++) {
+          const td = matrixBox.querySelector(`.fc-mx-cell[data-r="${r}"][data-c="${c}"]`);
+          cols.push(td ? (td.getAttribute("data-raw") || "") : "");
+        }
+        lines.push(cols.join("\t"));
+      }
+      return lines.join("\n");
+    }
+
+    function copySelectedRange(isCut = false) {
+      if (sheetSel.editing) return;
+      const tsv = buildSelectedRangeTsv();
+      lastCopiedTsv = tsv;
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        navigator.clipboard.writeText(tsv).catch(() => {});
+      }
+      if (isCut && getViewingScope() !== "ALL") {
+        clearSelectedRangeCells();
+        showAuthToast("已剪下選取儲存格");
+      } else {
+        showAuthToast("已複製選取儲存格");
+      }
+    }
+
+    function clearSelectedRangeCells() {
+      if (getViewingScope() === "ALL") return;
+      const { minR, maxR, minC, maxC } = getSelectedRangeBounds();
+      const curModel = latestRenderedModel || buildForecastComputedModel();
+      let changed = false;
+      pushUndoSnapshot();
+      for (let r = minR; r <= maxR; r++) {
+        for (let c = minC; c <= maxC; c++) {
+          if (applyMatrixCellMutation(r, c, "", curModel)) changed = true;
+        }
+      }
+      if (changed) {
+        refreshAllForecastViews();
+      } else {
+        undoStack.pop();
+        if (undoStack.length === 0) setForecastDirty(false);
+      }
+    }
+
+    function pasteTsvAtActiveCell(rawText) {
+      if (getViewingScope() === "ALL") {
+        showAuthToast("全體彙整總覽為唯讀模式，請切換單一業務再貼上");
+        return;
+      }
+      const cleaned = String(rawText || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+      const rawLines = cleaned.split("\n");
+      while (rawLines.length > 1 && rawLines[rawLines.length - 1] === "") {
+        rawLines.pop();
+      }
+      if (rawLines.length === 0) return;
+
+      const curModel = latestRenderedModel || buildForecastComputedModel();
+      pushUndoSnapshot();
+      let changedCount = 0;
+      const startR = sheetSel.activeR;
+      const startC = sheetSel.activeC;
+      let maxHitR = startR;
+      let maxHitC = startC;
+
+      rawLines.forEach((line, rOff) => {
+        const targetR = startR + rOff;
+        if (targetR > 37) return;
+        const cells = line.split("\t");
+        cells.forEach((val, cOff) => {
+          const targetC = startC + cOff;
+          if (targetC > 50) return;
+          if (applyMatrixCellMutation(targetR, targetC, val, curModel)) {
+            changedCount++;
+          }
+          if (targetR > maxHitR) maxHitR = targetR;
+          if (targetC > maxHitC) maxHitC = targetC;
+        });
+      });
+
+      if (changedCount > 0) {
+        sheetSel.anchorR = startR;
+        sheetSel.anchorC = startC;
+        sheetSel.activeR = Math.min(37, maxHitR);
+        sheetSel.activeC = Math.min(50, maxHitC);
+        refreshAllForecastViews();
+        showAuthToast(`已貼上更新 ${changedCount} 格預測資料`);
+      } else {
+        undoStack.pop();
+        showAuthToast("貼上範圍為唯讀欄位（注文殘／實績）或未含有效資料");
+      }
+    }
+
+    function fillSelectedCells(direction) {
+      if (getViewingScope() === "ALL") return;
+      const { minR, maxR, minC, maxC } = getSelectedRangeBounds();
+      const curModel = latestRenderedModel || buildForecastComputedModel();
+      let changed = 0;
+      pushUndoSnapshot();
+
+      if (direction === "down") {
+        const srcRow = minR === maxR && minR > 0 ? minR - 1 : minR;
+        const startDst = minR === maxR && minR > 0 ? minR : minR + 1;
+        for (let c = minC; c <= maxC; c++) {
+          const srcTd = matrixBox.querySelector(`.fc-mx-cell[data-r="${srcRow}"][data-c="${c}"]`);
+          const srcVal = srcTd ? (srcTd.getAttribute("data-raw") || "") : "";
+          for (let r = startDst; r <= maxR; r++) {
+            if (applyMatrixCellMutation(r, c, srcVal, curModel)) changed++;
+          }
+        }
+      } else if (direction === "right") {
+        if (minC === maxC) {
+          if (minC >= 5 && (minC - 2) % 3 === 0) {
+            const srcC = minC - 3;
+            for (let r = minR; r <= maxR; r++) {
+              const srcTd = matrixBox.querySelector(`.fc-mx-cell[data-r="${r}"][data-c="${srcC}"]`);
+              const srcVal = srcTd ? (srcTd.getAttribute("data-raw") || "") : "";
+              if (applyMatrixCellMutation(r, minC, srcVal, curModel)) changed++;
+            }
+          }
+        } else {
+          for (let r = minR; r <= maxR; r++) {
+            const srcTd = matrixBox.querySelector(`.fc-mx-cell[data-r="${r}"][data-c="${minC}"]`);
+            const srcVal = srcTd ? (srcTd.getAttribute("data-raw") || "") : "";
+            for (let c = minC + 1; c <= maxC; c++) {
+              if (applyMatrixCellMutation(r, c, srcVal, curModel)) changed++;
+            }
+          }
+        }
+      }
+
+      if (changed > 0) {
+        refreshAllForecastViews();
+        showAuthToast(direction === "down" ? "已向下填滿" : "已向右填滿");
+      } else {
+        undoStack.pop();
+      }
+    }
+
+    function applyExcelUndo() {
+      if (undoStack.length === 0) {
+        showAuthToast("目前沒有可復原的操作");
+        return;
+      }
+      redoStack.push(cloneFcUserDraftSnapshot());
+      const prev = undoStack.pop();
+      fcUserDraft = prev;
+      setForecastDirty(true);
+      refreshAllForecastViews();
+    }
+
+    function applyExcelRedo() {
+      if (redoStack.length === 0) {
+        showAuthToast("目前沒有可重做的操作");
+        return;
+      }
+      undoStack.push(cloneFcUserDraftSnapshot());
+      const next = redoStack.pop();
+      fcUserDraft = next;
+      setForecastDirty(true);
+      refreshAllForecastViews();
+    }
+
+    // 綁定 Excel 總表鍵盤與滑鼠事件（僅初始化綁定一次）
+    if (!matrixBox.dataset.excelBound) {
+      matrixBox.dataset.excelBound = "1";
+
+      matrixBox.addEventListener("mousedown", (e) => {
+        const td = e.target.closest(".fc-mx-cell[data-r][data-c]");
+        if (!td) return;
+        if (sheetSel.editing && sheetSel.editing.td === td) return;
+        if (sheetSel.editing) commitInlineEdit(0, 0);
+
+        const r = parseInt(td.getAttribute("data-r"), 10);
+        const c = parseInt(td.getAttribute("data-c"), 10);
+        sheetSel.activeR = r;
+        sheetSel.activeC = c;
+        if (!e.shiftKey) {
+          sheetSel.anchorR = r;
+          sheetSel.anchorC = c;
+          sheetSel.isDragging = true;
+        }
+        applySheetSelectionClasses();
+        matrixBox.focus({ preventScroll: true });
+      });
+
+      matrixBox.addEventListener("mouseover", (e) => {
+        if (!sheetSel.isDragging) return;
+        const td = e.target.closest(".fc-mx-cell[data-r][data-c]");
+        if (!td) return;
+        sheetSel.activeR = parseInt(td.getAttribute("data-r"), 10);
+        sheetSel.activeC = parseInt(td.getAttribute("data-c"), 10);
+        applySheetSelectionClasses();
+      });
+
+      document.addEventListener("mouseup", () => {
+        sheetSel.isDragging = false;
+      });
+
+      matrixBox.addEventListener("dblclick", (e) => {
+        const td = e.target.closest(".fc-mx-cell[data-r][data-c]");
+        if (!td) return;
+        startInlineEdit(td, null);
+      });
+
+      matrixBox.addEventListener("paste", (e) => {
+        if (sheetSel.editing) return;
+        if (currentViewMode !== "excel" || document.getElementById("panelForecast")?.classList.contains("hidden")) return;
+        e.preventDefault();
+        const text = e.clipboardData ? e.clipboardData.getData("text/plain") : lastCopiedTsv;
+        if (text) pasteTsvAtActiveCell(text);
+      });
+
+      matrixBox.addEventListener("keydown", (e) => {
+        if (sheetSel.editing) return;
+        if (currentViewMode !== "excel" || document.getElementById("panelForecast")?.classList.contains("hidden")) return;
+
+        const ctrl = e.ctrlKey || e.metaKey;
+        if (ctrl) {
+          const k = e.key.toLowerCase();
+          if (k === "c") { e.preventDefault(); copySelectedRange(false); return; }
+          if (k === "x") { e.preventDefault(); copySelectedRange(true); return; }
+          if (k === "z" && !e.shiftKey) { e.preventDefault(); applyExcelUndo(); return; }
+          if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); applyExcelRedo(); return; }
+          if (k === "d") { e.preventDefault(); fillSelectedCells("down"); return; }
+          if (k === "r") { e.preventDefault(); fillSelectedCells("right"); return; }
+          if (k === "s") { e.preventDefault(); saveForecastToServer(false); return; }
+          if (e.key === "Home") {
+            e.preventDefault();
+            sheetSel.activeR = 0; sheetSel.activeC = 1;
+            if (!e.shiftKey) { sheetSel.anchorR = 0; sheetSel.anchorC = 1; }
+            applySheetSelectionClasses(); ensureActiveCellVisible();
+            return;
+          }
+          if (e.key === "End") {
+            e.preventDefault();
+            sheetSel.activeR = 36; sheetSel.activeC = 47;
+            if (!e.shiftKey) { sheetSel.anchorR = 36; sheetSel.anchorC = 47; }
+            applySheetSelectionClasses(); ensureActiveCellVisible();
+            return;
+          }
+          return;
+        }
+
+        if (e.key === "ArrowUp") { e.preventDefault(); moveActiveSheetCell(-1, 0, e.shiftKey); return; }
+        if (e.key === "ArrowDown") { e.preventDefault(); moveActiveSheetCell(1, 0, e.shiftKey); return; }
+        if (e.key === "ArrowLeft") { e.preventDefault(); moveActiveSheetCell(0, -1, e.shiftKey); return; }
+        if (e.key === "ArrowRight") { e.preventDefault(); moveActiveSheetCell(0, 1, e.shiftKey); return; }
+        if (e.key === "Enter") { e.preventDefault(); moveActiveSheetCell(e.shiftKey ? -1 : 1, 0, false); return; }
+        if (e.key === "Tab") { e.preventDefault(); moveActiveSheetCell(0, e.shiftKey ? -1 : 1, false); return; }
+        if (e.key === "Home") {
+          e.preventDefault();
+          sheetSel.activeC = 1;
+          if (!e.shiftKey) sheetSel.anchorC = 1;
+          applySheetSelectionClasses(); ensureActiveCellVisible();
+          return;
+        }
+        if (e.key === "End") {
+          e.preventDefault();
+          sheetSel.activeC = 50;
+          if (!e.shiftKey) sheetSel.anchorC = 50;
+          applySheetSelectionClasses(); ensureActiveCellVisible();
+          return;
+        }
+        if (e.key === "Delete" || e.key === "Backspace") {
+          e.preventDefault();
+          clearSelectedRangeCells();
+          return;
+        }
+        if (e.key === "F2") {
+          e.preventDefault();
+          const td = matrixBox.querySelector(`.fc-mx-cell[data-r="${sheetSel.activeR}"][data-c="${sheetSel.activeC}"]`);
+          startInlineEdit(td, null);
+          return;
+        }
+
+        if (e.key.length === 1 && !e.altKey) {
+          const td = matrixBox.querySelector(`.fc-mx-cell[data-r="${sheetSel.activeR}"][data-c="${sheetSel.activeC}"]`);
+          if (td && td.getAttribute("data-editable") === "1" && getViewingScope() !== "ALL") {
+            e.preventDefault();
+            startInlineEdit(td, e.key);
+          }
+        }
+      });
+    }
+
+    async function saveForecastToServer(silent = false) {
+      if (sheetSel.editing) commitInlineEdit(0, 0);
+      const scope = getViewingScope();
+      if (scope === "ALL") {
+        if (!silent) showAuthToast(`目前為${getActiveUserRegionScope()}全體彙整模式，欲儲存個人預測請先選取特定業務`);
+        return false;
+      }
+      const m1 = inTargetMonth.value || defaultNextMonth;
+      const curModel = buildForecastComputedModel();
+      const ms = ensureMatrixSheetDraft(curModel);
+      try {
+        const r = await fetch("/api/sales-forecasts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sales_name: scope,
+            target_month: m1,
+            cust_forecasts: fcUserDraft.cust_forecasts || {},
+            project_items: fcUserDraft.project_items || [],
+            matrix_sheet: ms
+          })
+        });
+        const res = await r.json();
+        if (!r.ok) throw new Error(res.detail || "儲存失敗");
+        setForecastDirty(false);
+        if (!silent) showAuthToast(res.message || "已儲存業績預測");
+        return true;
+      } catch (err) {
+        if (!silent) showAuthToast(`儲存失敗：${err.message}`);
+        return false;
+      }
     }
 
     async function reloadAndRenderForecastAll() {
+      cancelInlineEdit();
       refreshManagerVisibilityAndScopeOptions();
       const scope = getViewingScope();
       const m1 = inTargetMonth.value || defaultNextMonth;
 
-      // 資安隔離：切換身分或重新載入前先清空記憶體內前一業務的草稿，避免跨業務資料殘留
-      fcUserDraft = { cust_forecasts: {}, project_items: [] };
+      // 資安隔離：切換身分或重新載入前先清空記憶體內前一業務的草稿與復原堆疊，避免跨業務資料殘留
+      fcUserDraft = { cust_forecasts: {}, project_items: [], matrix_sheet: null };
       fcAllSalesForecastsMap = {};
+      undoStack = [];
+      redoStack = [];
+      setForecastDirty(false);
       if (scope !== lastLoadedForecastScope) {
         fcErpBaseCache = { updated_at: "", summary: {}, base_by_sales: {} };
-        collapsedCustCardSet.clear();
-        currentConfirmFilter = "ALL";
-        confirmFilterPills?.querySelectorAll(".fc-filter-pill").forEach(p => {
-          p.classList.toggle("active", p.getAttribute("data-confirm-filter") === "ALL");
-        });
+        fcEasySelectedCust = "";
         lastLoadedForecastScope = scope;
       }
 
@@ -29919,7 +30505,8 @@ document.addEventListener("DOMContentLoaded", () => {
           } else {
             fcUserDraft = {
               cust_forecasts: fcData?.cust_forecasts || {},
-              project_items: Array.isArray(fcData?.project_items) ? fcData.project_items : []
+              project_items: Array.isArray(fcData?.project_items) ? fcData.project_items : [],
+              matrix_sheet: fcData?.matrix_sheet || null
             };
           }
         }
@@ -29938,12 +30525,11 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       }
 
-      const model = buildForecastComputedModel();
-      updateTopKpiCards(model);
-      renderSimpleForecastTables(model);
-      if (currentViewMode === "matrix") {
-        renderMatrixPreviewTable(model);
+      if (scope === "ALL" && currentViewMode !== "excel") {
+        setForecastViewMode("excel", false, false);
       }
+
+      refreshAllForecastViews();
 
       if (btnToggleAdmin && !btnToggleAdmin.classList.contains("hidden")) {
         if (scope === "ALL") {
@@ -29959,135 +30545,51 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
 
-    // 只帶入當前業務上月「客戶名稱 + 產品別」清單，三個月預估一律留空，絕不複製上月實績或預估金額
-    async function importPrevMonthCustomerListOnly() {
-      const scope = getViewingScope();
-      if (scope === "ALL") {
-        showAuthToast("請先切換為單一業務身分再帶入上月客戶清單");
-        return;
-      }
-      const m1 = inTargetMonth.value || defaultNextMonth;
-      const prevYm = shiftYearMonth(m1, -1);
-      const candidateKeys = new Set();
-
-      try {
-        const rPrev = await fetch(`/api/sales-forecasts?sales_name=${encodeURIComponent(scope)}&target_month=${encodeURIComponent(prevYm)}`);
-        if (rPrev.ok) {
-          const prevData = await rPrev.json();
-          Object.keys(prevData?.cust_forecasts || {}).forEach(k => {
-            const parts = k.split("||");
-            if (parts[0] && parts[1]) candidateKeys.add(`${parts[0]}||${parts[1]}`);
-          });
-        }
-      } catch (e) {}
-
-      if (candidateKeys.size === 0) {
-        const sNode = fcErpBaseCache.base_by_sales?.[scope];
-        const effectivePrevYm = resolveEffectivePrevYmForSalesNodes(sNode ? [sNode] : [], m1);
-        const custMap = sNode?.customers || {};
-        Object.keys(custMap).forEach(cName => {
-          const byProd = custMap[cName]?.by_prod || {};
-          Object.keys(byProd).forEach(pCode => {
-            const pNode = byProd[pCode];
-            const hasBacklog = Object.values(pNode?.backlog_ym_twd || {}).some(v => (Number(v) || 0) > 0);
-            const hasPrevOrAnnual =
-              (Number(pNode?.by_ym_twd?.[prevYm]) || 0) > 0 ||
-              (Number(pNode?.by_ym_twd?.[effectivePrevYm]) || 0) > 0 ||
-              (Number(pNode?.annual_twd) || 0) > 0;
-            if (hasPrevOrAnnual || hasBacklog) candidateKeys.add(`${cName}||${pCode}`);
-          });
-        });
-      }
-
-      if (candidateKeys.size === 0) {
-        showAuthToast(`查無「${scope}」上月客戶與產品名單`);
-        return;
-      }
-
-      if (!fcUserDraft.cust_forecasts) fcUserDraft.cust_forecasts = {};
-      let addedCount = 0;
-      candidateKeys.forEach(key => {
-        if (!Object.prototype.hasOwnProperty.call(fcUserDraft.cust_forecasts, key)) {
-          fcUserDraft.cust_forecasts[key] = { m1: "", m2: "", m3: "", confirmed: false };
-          addedCount++;
-        }
-      });
-
-      const nextModel = buildForecastComputedModel();
-      updateTopKpiCards(nextModel);
-      renderSimpleForecastTables(nextModel);
-      showAuthToast(
-        addedCount > 0
-          ? `已帶入 ${addedCount} 筆上月客戶名單（金額維持空白，請逐戶判斷填入）`
-          : "上月客戶清單皆已在本月列表中"
-      );
-    }
-
-    function setForecastViewMode(mode, shouldRender = true) {
-      const safeMode = (mode === "customers" || mode === "deals") ? mode : "matrix";
+    function setForecastViewMode(mode, shouldRender = true, persist = true) {
+      cancelInlineEdit();
+      const safeMode = mode === "excel" ? "excel" : "easy";
       currentViewMode = safeMode;
+      if (persist) {
+        try { localStorage.setItem(FC_VIEW_MODE_KEY, safeMode); } catch (e) {}
+      }
       segViewMode?.querySelectorAll(".seg-btn").forEach(b => {
         b.classList.toggle("active", (b.getAttribute("data-fc-view") || "") === safeMode);
       });
-      matrixPane?.classList.toggle("hidden", safeMode !== "matrix");
-      customersPane?.classList.toggle("hidden", safeMode !== "customers");
-      dealsPane?.classList.toggle("hidden", safeMode !== "deals");
+      easyPane?.classList.toggle("hidden", safeMode !== "easy");
+      matrixPane?.classList.toggle("hidden", safeMode !== "excel");
 
       if (shouldRender) {
-        const m = buildForecastComputedModel();
-        if (safeMode === "matrix") renderMatrixPreviewTable(m);
-        else renderSimpleForecastTables(m);
+        refreshAllForecastViews();
       }
     }
 
     function clearForecastUIState() {
+      cancelInlineEdit();
       fcErpBaseCache = { updated_at: "", summary: {}, base_by_sales: {} };
-      fcUserDraft = { cust_forecasts: {}, project_items: [] };
+      fcUserDraft = { cust_forecasts: {}, project_items: [], matrix_sheet: null };
       fcAllSalesForecastsMap = {};
+      undoStack = [];
+      redoStack = [];
       lastLoadedForecastScope = "";
-      collapsedCustCardSet.clear();
-      currentConfirmFilter = "ALL";
-      confirmFilterPills?.querySelectorAll(".fc-filter-pill").forEach(p => {
-        p.classList.toggle("active", p.getAttribute("data-confirm-filter") === "ALL");
-      });
+      fcEasySelectedCust = "";
+      setForecastDirty(false);
       if (adminCard) adminCard.classList.add("hidden");
       if (btnToggleAdmin) btnToggleAdmin.classList.add("hidden");
       if (selMgrScope) selMgrScope.classList.add("hidden");
       if (matrixBox) matrixBox.innerHTML = "";
-      if (cardsContainer) cardsContainer.innerHTML = "";
-      if (simpleCustBody) simpleCustBody.innerHTML = "";
-      if (dealsFcBody) dealsFcBody.innerHTML = "";
-      updateTopKpiCards(buildForecastComputedModel());
-      setForecastViewMode("matrix", false);
+      if (easyCustListEl) easyCustListEl.innerHTML = "";
+      if (easyProdTableWrap) easyProdTableWrap.innerHTML = "";
+      if (easyNextMonthsBody) easyNextMonthsBody.innerHTML = "";
+      updateCompactSummaryBar(buildForecastComputedModel());
+      setForecastViewMode(getSafeForecastViewMode(), false, false);
     }
 
     window.__shihlinClearForecastUI = clearForecastUIState;
     window.__shihlinRefreshForecastModule = reloadAndRenderForecastAll;
 
-    // 綁定互動事件
+    // 綁定頂部工具列與雙模式事件
     inTargetMonth.addEventListener("change", () => reloadAndRenderForecastAll());
     selMgrScope?.addEventListener("change", () => reloadAndRenderForecastAll());
-    searchCustInput?.addEventListener("input", () => renderSimpleForecastTables(buildForecastComputedModel()));
-    filterProdSel?.addEventListener("change", () => renderSimpleForecastTables(buildForecastComputedModel()));
-    btnCopyPrevCusts?.addEventListener("click", () => importPrevMonthCustomerListOnly());
-
-    confirmFilterPills?.querySelectorAll(".fc-filter-pill").forEach(btn => {
-      btn.addEventListener("click", () => {
-        confirmFilterPills.querySelectorAll(".fc-filter-pill").forEach(b => b.classList.remove("active"));
-        btn.classList.add("active");
-        currentConfirmFilter = btn.getAttribute("data-confirm-filter") || "ALL";
-        renderSimpleForecastTables(buildForecastComputedModel());
-      });
-    });
-
-    layoutModeToggle?.querySelectorAll(".fc-filter-pill").forEach(btn => {
-      btn.addEventListener("click", () => {
-        layoutModeToggle.querySelectorAll(".fc-filter-pill").forEach(b => b.classList.remove("active"));
-        btn.classList.add("active");
-        currentSimpleLayout = btn.getAttribute("data-fc-layout") || "cards";
-        renderSimpleForecastTables(buildForecastComputedModel());
-      });
-    });
 
     btnToggleAdmin?.addEventListener("click", () => {
       if (adminCard) adminCard.classList.toggle("hidden");
@@ -30095,8 +30597,154 @@ document.addEventListener("DOMContentLoaded", () => {
 
     segViewMode?.querySelectorAll(".seg-btn").forEach(btn => {
       btn.addEventListener("click", () => {
-        setForecastViewMode(btn.getAttribute("data-fc-view") || "matrix", true);
+        setForecastViewMode(btn.getAttribute("data-fc-view") || "easy", true, true);
       });
+    });
+
+    // 簡易填寫互動綁定
+    easySearchCustIn?.addEventListener("input", () => {
+      renderEasyForecastWorkspace(buildForecastComputedModel());
+    });
+
+    btnEasyAddCust?.addEventListener("click", () => {
+      if (getViewingScope() === "ALL") return;
+      easyAddCustBox?.classList.remove("hidden");
+      easyNewCustIn?.focus();
+    });
+
+    btnEasyCancelAddCust?.addEventListener("click", () => {
+      easyAddCustBox?.classList.add("hidden");
+      if (easyNewCustIn) easyNewCustIn.value = "";
+    });
+
+    btnEasyConfirmAddCust?.addEventListener("click", () => {
+      const cName = String(easyNewCustIn?.value || "").trim().slice(0, 80);
+      if (!cName) {
+        showAuthToast("請輸入客戶公司名稱");
+        easyNewCustIn?.focus();
+        return;
+      }
+      pushUndoSnapshot();
+      const curM = buildForecastComputedModel();
+      const ms = ensureMatrixSheetDraft(curM);
+      const inTop = ms.top28_names.includes(cName);
+      if (!inTop) {
+        const emptyTopIdx = ms.top28_names.findIndex(n => !n);
+        if (emptyTopIdx >= 0) {
+          ms.top28_names[emptyTopIdx] = cName;
+        } else {
+          const emptyNewIdx = ms.new5_rows.findIndex(nr => !nr.customer_name);
+          if (emptyNewIdx >= 0) ms.new5_rows[emptyNewIdx].customer_name = cName;
+        }
+      }
+      if (!fcUserDraft.cust_forecasts) fcUserDraft.cust_forecasts = {};
+      const defaultKey = `${cName}||LEB`;
+      if (!fcUserDraft.cust_forecasts[defaultKey]) {
+        fcUserDraft.cust_forecasts[defaultKey] = { m1: "", m2: "", m3: "", confirmed: false };
+      }
+      fcEasySelectedCust = cName;
+      if (easyNewCustIn) easyNewCustIn.value = "";
+      easyAddCustBox?.classList.add("hidden");
+      refreshAllForecastViews();
+      showAuthToast(`已加入客戶「${cName}」`);
+    });
+
+    btnEasyAddProdBtn?.addEventListener("click", () => {
+      if (!fcEasySelectedCust || getViewingScope() === "ALL") return;
+      easyAddProdBox?.classList.remove("hidden");
+      easyAddProdSel?.focus();
+    });
+
+    btnEasyCancelAddProd?.addEventListener("click", () => {
+      easyAddProdBox?.classList.add("hidden");
+    });
+
+    btnEasyConfirmAddProd?.addEventListener("click", () => {
+      if (!fcEasySelectedCust || getViewingScope() === "ALL") return;
+      const pCode = easyAddProdSel?.value || "LEB";
+      const key = `${fcEasySelectedCust}||${pCode}`;
+      if (!fcUserDraft.cust_forecasts) fcUserDraft.cust_forecasts = {};
+      if (!fcUserDraft.cust_forecasts[key]) {
+        pushUndoSnapshot();
+        fcUserDraft.cust_forecasts[key] = { m1: "", m2: "", m3: "", confirmed: false };
+      }
+      easyAddProdBox?.classList.add("hidden");
+      refreshAllForecastViews();
+    });
+
+    btnEasyFillCustBacklog?.addEventListener("click", () => {
+      if (!fcEasySelectedCust || getViewingScope() === "ALL") return;
+      const curM = buildForecastComputedModel();
+      const custSummary = buildEasyCustomerSummaries(curM).find(c => c.customerName === fcEasySelectedCust);
+      if (!custSummary) return;
+      pushUndoSnapshot();
+      if (!fcUserDraft.cust_forecasts) fcUserDraft.cust_forecasts = {};
+      let cnt = 0;
+      custSummary.rows.forEach(r => {
+        if (r.bkM1 > 0) {
+          const prevRec = fcUserDraft.cust_forecasts[r.key] || { m1: "", m2: "", m3: "" };
+          fcUserDraft.cust_forecasts[r.key] = {
+            m1: r.bkM1,
+            m2: clampForecastAmountK(prevRec.m2),
+            m3: clampForecastAmountK(prevRec.m3),
+            confirmed: true
+          };
+          cnt++;
+        }
+      });
+      if (cnt > 0) {
+        refreshAllForecastViews();
+        showAuthToast(`已將注文殘填入 ${cnt} 項產品預測`);
+      } else {
+        undoStack.pop();
+        showAuthToast("此客戶目前沒有在手注文殘");
+      }
+    });
+
+    btnEasyZeroCust?.addEventListener("click", () => {
+      if (!fcEasySelectedCust || getViewingScope() === "ALL") return;
+      const curM = buildForecastComputedModel();
+      const custSummary = buildEasyCustomerSummaries(curM).find(c => c.customerName === fcEasySelectedCust);
+      if (!custSummary || custSummary.rows.length === 0) return;
+      pushUndoSnapshot();
+      if (!fcUserDraft.cust_forecasts) fcUserDraft.cust_forecasts = {};
+      custSummary.rows.forEach(r => {
+        const prevRec = fcUserDraft.cust_forecasts[r.key] || { m1: "", m2: "", m3: "" };
+        fcUserDraft.cust_forecasts[r.key] = {
+          m1: 0,
+          m2: clampForecastAmountK(prevRec.m2),
+          m3: clampForecastAmountK(prevRec.m3),
+          confirmed: true
+        };
+      });
+      refreshAllForecastViews();
+      showAuthToast(`已將「${fcEasySelectedCust}」設為本月無單 (0)`);
+    });
+
+    btnEasyPrevCust?.addEventListener("click", () => {
+      const allCusts = buildEasyCustomerSummaries(buildForecastComputedModel());
+      const idx = allCusts.findIndex(c => c.customerName === fcEasySelectedCust);
+      if (idx > 0) {
+        fcEasySelectedCust = allCusts[idx - 1].customerName;
+        renderEasyForecastWorkspace(buildForecastComputedModel());
+      }
+    });
+
+    btnEasyNextCust?.addEventListener("click", () => {
+      const allCusts = buildEasyCustomerSummaries(buildForecastComputedModel());
+      const idx = allCusts.findIndex(c => c.customerName === fcEasySelectedCust);
+      if (idx >= 0 && idx + 1 < allCusts.length) {
+        fcEasySelectedCust = allCusts[idx + 1].customerName;
+        renderEasyForecastWorkspace(buildForecastComputedModel());
+      }
+    });
+
+    btnEasyToggleNextMonths?.addEventListener("click", () => {
+      fcEasyNextMonthsOpen = !fcEasyNextMonthsOpen;
+      if (btnEasyToggleNextMonths) {
+        btnEasyToggleNextMonths.textContent = fcEasyNextMonthsOpen ? "收合下二月 / 下三月預估" : "展開填寫下二月 / 下三月預估";
+      }
+      renderEasyNextMonthsGrid(buildForecastComputedModel());
     });
 
     async function runQueuedErpUpload(inputEl, label, handlerFn) {
@@ -30130,11 +30778,6 @@ document.addEventListener("DOMContentLoaded", () => {
     fileInvoice?.addEventListener("change", () => runQueuedErpUpload(fileInvoice, "發票實績", handleUploadInvoiceSheet));
     fileAnnual?.addEventListener("change", () => runQueuedErpUpload(fileAnnual, "整年度銷售實績", handleUploadAnnualSalesSheet));
     fileBacklog?.addEventListener("change", () => runQueuedErpUpload(fileBacklog, "客戶注文殘", handleUploadBacklogSheet));
-
-    document.getElementById("btnFcLoadDemoBase")?.addEventListener("click", async () => {
-      await loadDemoForecastBase();
-      showAuthToast("已載入範例測試底數");
-    });
 
     const modalClearBase = document.getElementById("modalConfirmClearForecastBase");
     const closeClearModal = () => modalClearBase?.classList.add("hidden");
@@ -30188,14 +30831,15 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     });
 
-    // 將在手注文殘一鍵帶入「尚未填寫」的空白預估欄（不覆蓋業務已手動微調的數字）
-    document.getElementById("btnFcAutofillBacklog")?.addEventListener("click", () => {
+    // 將在手注文殘一鍵帶入「尚未填寫」的空白預測格（不覆蓋已填寫的數字）
+    btnAutofillBacklog?.addEventListener("click", () => {
       const scope = getViewingScope();
       if (scope === "ALL") {
         showAuthToast("請先切換為單一業務身分再執行帶入");
         return;
       }
       const m = buildForecastComputedModel();
+      pushUndoSnapshot();
       if (!fcUserDraft.cust_forecasts) fcUserDraft.cust_forecasts = {};
       let filledCount = 0;
       m.activeSimpleRows.forEach(r => {
@@ -30213,48 +30857,16 @@ document.addEventListener("DOMContentLoaded", () => {
           filledCount++;
         }
       });
-      const nextModel = buildForecastComputedModel();
-      updateTopKpiCards(nextModel);
-      renderSimpleForecastTables(nextModel);
-      showAuthToast(filledCount > 0 ? `已將注文殘自動帶入 ${filledCount} 筆空白預估列` : "目前無可帶入的新增注文殘空白格");
-    });
-
-    document.getElementById("btnFcAddCustProdRow")?.addEventListener("click", () => {
-      if (getViewingScope() === "ALL") {
-        showAuthToast("請先切換為單一業務身分再新增預測列");
-        return;
+      if (filledCount > 0) {
+        refreshAllForecastViews();
+        showAuthToast(`已將注文殘自動帶入 ${filledCount} 筆空白預測列`);
+      } else {
+        undoStack.pop();
+        showAuthToast("目前無可帶入的新增注文殘空白格");
       }
-      newRowBox?.classList.remove("hidden");
-      newRowCustIn?.focus();
     });
 
-    document.getElementById("btnFcCancelAddRow")?.addEventListener("click", () => {
-      newRowBox?.classList.add("hidden");
-    });
-
-    document.getElementById("btnFcConfirmAddRow")?.addEventListener("click", () => {
-      const cName = String(newRowCustIn?.value || "").trim();
-      const pCode = newRowProdSel?.value || "LEB";
-      if (!cName) {
-        showAuthToast("請輸入客戶名稱");
-        newRowCustIn?.focus();
-        return;
-      }
-      if (!fcUserDraft.cust_forecasts) fcUserDraft.cust_forecasts = {};
-      const key = `${cName}||${pCode}`;
-      if (!fcUserDraft.cust_forecasts[key]) {
-        fcUserDraft.cust_forecasts[key] = { m1: "", m2: "", m3: "", confirmed: false };
-      }
-      collapsedCustCardSet.delete(cName);
-      if (newRowCustIn) newRowCustIn.value = "";
-      newRowBox?.classList.add("hidden");
-      const nextModel = buildForecastComputedModel();
-      updateTopKpiCards(nextModel);
-      renderSimpleForecastTables(nextModel);
-      showAuthToast(`已加入「${cName} - ${pCode}」填報列`);
-    });
-
-    // 從案件管理同步進行中案件至軌道二
+    // 從案件管理同步進行中案件至業績預測
     document.getElementById("btnFcPullDeals")?.addEventListener("click", async () => {
       const scope = getViewingScope();
       if (scope === "ALL") {
@@ -30265,9 +30877,10 @@ document.addEventListener("DOMContentLoaded", () => {
         const r = await fetch(`/api/deals?sales_name=${encodeURIComponent(scope)}`);
         const dList = r.ok ? await r.json() : [];
         if (!Array.isArray(dList) || dList.length === 0) {
-          showAuthToast("您目前在案件管理尚無進行中案件，可直接點擊「+ 新增專案預測」");
+          showAuthToast("您目前在案件管理尚無進行中案件");
           return;
         }
+        pushUndoSnapshot();
         if (!Array.isArray(fcUserDraft.project_items)) fcUserDraft.project_items = [];
         const m1 = inTargetMonth.value || defaultNextMonth;
         let added = 0;
@@ -30288,78 +30901,26 @@ document.addEventListener("DOMContentLoaded", () => {
           });
           added++;
         });
-        const nextModel = buildForecastComputedModel();
-        updateTopKpiCards(nextModel);
-        renderSimpleForecastTables(nextModel);
-        showAuthToast(added > 0 ? `已從案件管理帶入 ${added} 筆專案` : "所有進行中案件皆已在下方列表中");
+        if (added > 0) {
+          refreshAllForecastViews();
+          showAuthToast(`已從案件管理帶入 ${added} 筆專案`);
+        } else {
+          undoStack.pop();
+          showAuthToast("所有進行中案件皆已帶入");
+        }
       } catch (err) {
         showAuthToast(`同步案件失敗：${err.message}`);
       }
     });
 
-    document.getElementById("btnFcAddProjectItem")?.addEventListener("click", () => {
-      if (getViewingScope() === "ALL") {
-        showAuthToast("請先切換為單一業務身分再新增專案預測");
-        return;
-      }
-      if (!Array.isArray(fcUserDraft.project_items)) fcUserDraft.project_items = [];
-      fcUserDraft.project_items.push({
-        deal_id: null,
-        included: true,
-        customer_name: "",
-        project_name: "",
-        prod_code: "LEB",
-        est_ym: inTargetMonth.value || defaultNextMonth,
-        amount_k: 0,
-        prob_pct: 80
-      });
-      const nextModel = buildForecastComputedModel();
-      renderSimpleForecastTables(nextModel);
-    });
-
     document.getElementById("btnFcSaveForecast")?.addEventListener("click", async () => {
-      const scope = getViewingScope();
-      if (scope === "ALL") {
-        showAuthToast(`目前為${getActiveUserRegionScope()}全體總覽模式，欲儲存個人預測請先選取特定業務`);
-        return;
-      }
-      const m1 = inTargetMonth.value || defaultNextMonth;
-      try {
-        const r = await fetch("/api/sales-forecasts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            sales_name: scope,
-            target_month: m1,
-            cust_forecasts: fcUserDraft.cust_forecasts || {},
-            project_items: fcUserDraft.project_items || []
-          })
-        });
-        const res = await r.json();
-        if (!r.ok) throw new Error(res.detail || "儲存失敗");
-        showAuthToast(res.message || "已儲存業績預測");
-      } catch (err) {
-        showAuthToast(`儲存失敗：${err.message}`);
-      }
+      await saveForecastToServer(false);
     });
 
     async function executeForecastMatrixExcelDownload() {
       const scope = getViewingScope();
-      const m1 = inTargetMonth.value || defaultNextMonth;
-      // 若為單一業務模式，匯出前自動保存最新填報狀態
       if (scope !== "ALL") {
-        try {
-          await fetch("/api/sales-forecasts", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              sales_name: scope,
-              target_month: m1,
-              cust_forecasts: fcUserDraft.cust_forecasts || {},
-              project_items: fcUserDraft.project_items || []
-            })
-          });
-        } catch (e) {}
+        await saveForecastToServer(true);
       }
       const model = buildForecastComputedModel();
       const xlsxBytes = buildShihlinForecastMatrixXlsxBytes(model);
@@ -30382,20 +30943,20 @@ document.addEventListener("DOMContentLoaded", () => {
         executeForecastMatrixExcelDownload();
         return;
       }
-      const allGroups = groupRowsByCustomer(model.activeSimpleRows);
-      const doneCnt = allGroups.filter(g => g.isFullyConfirmed).length;
-      const pendingCnt = Math.max(0, allGroups.length - doneCnt);
+      const custSummaries = buildEasyCustomerSummaries(model);
+      const doneCnt = custSummaries.filter(g => g.isFilled).length;
+      const pendingCnt = Math.max(0, custSummaries.length - doneCnt);
       const warnHtml = (model.scope !== "ALL" && pendingCnt > 0)
-        ? `<div class="fc-export-warn-box">[提醒] 您尚有 ${pendingCnt} 家客戶尚未確認或未填寫預估，匯出時將以 0 計算；建議先逐戶確認或點擊「本月無單」。</div>`
+        ? `<div class="fc-export-warn-box">[提醒] 您尚有 ${pendingCnt} 家客戶尚未填寫預估，匯出時未填欄位將以空白或 0 呈現。</div>`
         : "";
 
       exportSummaryBox.innerHTML = `
-        <div>準備匯出與原本完全相同格式之 51 欄 Excel 預測總表，請核對本次填報摘要：</div>
+        <div>準備匯出 51 欄 Excel 預測總表，請核對本次填報摘要：</div>
         <div class="fc-export-kv-grid">
           <div>檢視對象：<strong>${escapeHtml(model.scopeTitle)}</strong></div>
           <div>預測月份：<strong>${escapeHtml(model.m1Roc)}</strong></div>
-          <div>主力客戶確認：<strong>${doneCnt} / ${allGroups.length} 家</strong></div>
-          <div>${escapeHtml(model.m1Short)} 預估合計：<strong>${model.grandEstM1.toLocaleString("zh-TW")} 千元</strong></div>
+          <div>已填客戶數：<strong>${doneCnt} / ${custSummaries.length} 家</strong></div>
+          <div>${escapeHtml(model.m1Short)} 預測合計：<strong>${model.grandEstM1.toLocaleString("zh-TW")} 千元</strong></div>
           <div>${escapeHtml(model.m2Short)} 預估合計：<strong>${model.grandEstM2.toLocaleString("zh-TW")} 千元</strong></div>
           <div>${escapeHtml(model.m3Short)} 預估合計：<strong>${model.grandEstM3.toLocaleString("zh-TW")} 千元</strong></div>
         </div>
@@ -30416,7 +30977,7 @@ document.addEventListener("DOMContentLoaded", () => {
       openForecastExportConfirmModal();
     });
 
-    setForecastViewMode("matrix", false);
+    setForecastViewMode(getSafeForecastViewMode(), false, false);
     reloadAndRenderForecastAll();
   }
 

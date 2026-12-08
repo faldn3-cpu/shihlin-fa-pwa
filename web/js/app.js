@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.1.17";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-08 11:25:00";
-  const SYSTEM_APP_RELEASE_NOTES = "拜訪日報改採微軟行事曆主畫面與彈出填寫視窗，並強化空業務身分查詢隔離防護";
+  const SYSTEM_APP_VERSION = "v1.1.18";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-08 11:45:00";
+  const SYSTEM_APP_RELEASE_NOTES = "專案單改採全貌總覽工作台與寬版彈出編輯視窗，整合主管審核頁籤權限防護與身分切換清場";
 
   // 通行證安全暫存輔助函式：優先使用關閉分頁即清除之 sessionStorage，並自動無痛移轉既有 localStorage 通行證
   function getStoredGoogleAccessToken() {
@@ -3940,10 +3940,14 @@ document.addEventListener("DOMContentLoaded", () => {
       panelReview.style.display = isMgr ? "block" : "none";
     }
 
-    // 4. 控制專案申請主管彙整與審核管理看板顯示
-    const cardMgrSp = document.getElementById("cardManagerSpecialAppsReview");
-    if (cardMgrSp) {
-      cardMgrSp.classList.toggle("hidden", !(isAdmin || (isRealMgr && isMgr)));
+    // 4. 控制專案申請主管彙整與審核管理看板顯示（由統一權限同步函式控管，一般業務強制隱藏）
+    if (typeof window.__shihlinSyncSpecialOverviewScope === "function") {
+      window.__shihlinSyncSpecialOverviewScope();
+    } else {
+      const cardMgrSp = document.getElementById("cardManagerSpecialAppsReview");
+      const scopeToggle = document.getElementById("spOverviewScopeToggle");
+      if (cardMgrSp) cardMgrSp.classList.add("hidden");
+      if (scopeToggle) scopeToggle.classList.add("hidden");
     }
   }
 
@@ -20535,8 +20539,39 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-08）｜客戶拜訪日報微軟行事曆主畫面、彈出填寫視窗與空身分隔離強化</span>
-        <span class="help-changelog-tag">最新版本・拜訪行事曆升級</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-08）｜士林FA專案申請單全貌總覽工作台、寬版彈出編輯視窗與主管頁籤權限防護</span>
+        <span class="help-changelog-tag">最新版本・專案單全貌升級</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. 原本進入「專案單」分頁時，頁面最上方即攤開包含表頭、客戶業主情資與 10 列品項明細的長表單，必須往下捲動才能查看本人的申請進度與歷史紀錄。<br>
+          2. 主管審核彙整看板原先為獨立疊加卡片，整頁資訊過長，無法一進頁面就清爽掌握「個人申請全貌」與「轄區審核彙整」。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：重構 <code>#panelSpecials</code> 為單一「士林FA專案申請單」全貌總覽工作台（含狀態統計摘要 <code>#spPersonalKpiStrip</code>、狀態膠囊篩選 <code>#spPersonalFilterPills</code>、關鍵字搜尋 <code>#inputSpPersonalSearch</code> 與個人總覽表 <code>#spHistoryTableBody</code>）；將原完整填寫表單（所有欄位 ID 與品項明細表）移入寬版微軟彈出編輯視窗 <code>#modalSpecialPriceEditor</code>，並將主管看板 <code>#cardManagerSpecialAppsReview</code> 整合至頂部授權頁籤切換。<br>
+          2. <code>web/css/style.css</code>：新增 <code>.sp-personal-kpi-grid</code>、<code>.sp-kpi-card</code>、<code>.sp-personal-filter-bar</code>、<code>.sp-filter-pill</code> 與 <code>.sp-editor-modal-dialog</code> 樣式，支援深淺雙模、6 色票及手機 390px 防破版。<br>
+          3. <code>web/js/app.js</code>：升級頂端 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.1.18</code>；於 <code>initSpecialPriceApplicationModule</code> 實作 <code>renderPersonalSpecialAppsOverview</code>、<code>openSpecialPriceEditorModal</code>、<code>closeSpecialPriceEditorModal</code>、<code>syncSpecialOverviewScope</code>、<code>setSpecialOverviewScope</code> 與 <code>clearSpecialPriceUIState</code>；連動案件轉專案單 <code>__shihlinLoadDealIntoSpecialForm</code>、<code>updateManagerUIVisibility</code> 與登出清場 <code>performSafeLogout</code>。<br>
+          4. <code>web/sw.js</code>：同步更新離線快取版本 <code>CACHE_NAME</code> 至 <code>shihlin-fa-pwa-v1.1.18</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>主管頁籤嚴格權限防護</strong>：<code>syncSpecialOverviewScope</code> 與 <code>setSpecialOverviewScope</code> 雙重查驗真實管理員／區域主管身分；非授權業務強制隱藏切換鈕與審核區，並鎖死於個人全貌視角且清空 <code>mgrAllAppsCache</code>。<br>
+          2. <strong>空身分阻斷與切換／登出清場</strong>：無有效業務姓名時不發出查詢直接清空畫面；切換模擬業務或登出瞬間立即關閉 <code>#modalSpecialPriceEditor</code> 並重置表單與快取，嚴防前一位業務之希望價格與決裁底價外洩。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. <code>#modalSpecialPriceEditor</code> 維持標準層級（<code>z-index: 9999</code>），使送出前確認視窗（<code>z-index: 100005</code>）、A4 預覽視窗 <code>#modalPreviewSpecialApp</code>（<code>z-index: 99999</code>）與刪除／審核對話框自然浮於編輯視窗上方不被遮擋。<br>
+          2. 直接從總覽表點擊「預覽」時會同步更新 <code>activePreviewSpDocData</code>，確保於 A4 預覽視窗內按下載 Excel 能正確匯出該筆專案單。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.1.17（2026-12-08）｜客戶拜訪日報微軟行事曆主畫面、彈出填寫視窗與空身分隔離強化</span>
+        <span class="help-changelog-tag">歷史版本・拜訪行事曆升級</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">
@@ -22244,6 +22279,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (typeof clearDailyReportsUIState === "function") {
       clearDailyReportsUIState();
     }
+    if (typeof window.__shihlinClearSpecialPriceUI === "function") {
+      window.__shihlinClearSpecialPriceUI();
+    }
 
     const selectActiveSales = document.getElementById("selectActiveSales");
     if (selectActiveSales && selectActiveSales.value !== targetSales) {
@@ -22668,6 +22706,9 @@ document.addEventListener("DOMContentLoaded", () => {
     renderHomeQuickDealsPreview();
     if (typeof clearDailyReportsUIState === "function") {
       clearDailyReportsUIState();
+    }
+    if (typeof window.__shihlinClearSpecialPriceUI === "function") {
+      window.__shihlinClearSpecialPriceUI();
     }
 
     const topAdminWrap = document.getElementById("topAdminImpersonateWrap");
@@ -26220,6 +26261,16 @@ document.addEventListener("DOMContentLoaded", () => {
     const rocEndHint = document.getElementById("spRocEndHint");
     const lblSummary = document.getElementById("spSubtotalSummaryText");
 
+    const modalSpEditor = document.getElementById("modalSpecialPriceEditor");
+    const modalSpEditorTitle = document.getElementById("modalSpecialPriceEditorTitle");
+    const spPersonalOverviewPane = document.getElementById("spPersonalOverviewPane");
+    const spOverviewScopeToggle = document.getElementById("spOverviewScopeToggle");
+    const btnSpScopePersonal = document.getElementById("btnSpScopePersonal");
+    const btnSpScopeManager = document.getElementById("btnSpScopeManager");
+    const spPersonalKpiStrip = document.getElementById("spPersonalKpiStrip");
+    const spPersonalFilterPills = document.getElementById("spPersonalFilterPills");
+    const inSpPersonalSearch = document.getElementById("inputSpPersonalSearch");
+
     const cardMgrBoard = document.getElementById("cardManagerSpecialAppsReview");
     const mgrKpiStrip = document.getElementById("mgrSpKpiStrip");
     const mgrTableBody = document.getElementById("mgrSpTableBody");
@@ -26234,7 +26285,228 @@ document.addEventListener("DOMContentLoaded", () => {
     let mgrAllAppsCache = [];
     let pendingDeleteSpId = null;
     let activeReviewingSpRecord = null;
+    let activePreviewSpDocData = null;
     let lastSpAutoMatchKey = "";
+    let spCurrentOverviewScope = "personal";
+    let spPersonalStatusFilter = "ALL";
+
+    function canViewManagerSpecialBoard() {
+      const isAdmin = canAccessAdminConsole();
+      const realSales = getRealLoggedInSalesName();
+      const activeSales = (localStorage.getItem("shihlin_pwa_active_sales") || realSales || "").trim();
+      return isAdmin || (isSalesManager(realSales) && isSalesManager(activeSales));
+    }
+
+    function syncSpecialOverviewScope() {
+      const isPriv = canViewManagerSpecialBoard();
+      if (!isPriv) {
+        spCurrentOverviewScope = "personal";
+        mgrAllAppsCache = [];
+      }
+      if (spOverviewScopeToggle) {
+        spOverviewScopeToggle.classList.toggle("hidden", !isPriv);
+      }
+      if (btnSpScopePersonal) {
+        btnSpScopePersonal.classList.toggle("active", spCurrentOverviewScope === "personal");
+      }
+      if (btnSpScopeManager) {
+        btnSpScopeManager.classList.toggle("active", isPriv && spCurrentOverviewScope === "manager");
+      }
+      if (spPersonalOverviewPane) {
+        spPersonalOverviewPane.classList.toggle("hidden", isPriv && spCurrentOverviewScope === "manager");
+      }
+      if (cardMgrBoard) {
+        cardMgrBoard.classList.toggle("hidden", !(isPriv && spCurrentOverviewScope === "manager"));
+      }
+    }
+
+    window.__shihlinSyncSpecialOverviewScope = syncSpecialOverviewScope;
+
+    function setSpecialOverviewScope(targetScope) {
+      if (targetScope === "manager" && !canViewManagerSpecialBoard()) {
+        spCurrentOverviewScope = "personal";
+        syncSpecialOverviewScope();
+        return;
+      }
+      spCurrentOverviewScope = targetScope === "manager" ? "manager" : "personal";
+      syncSpecialOverviewScope();
+      if (spCurrentOverviewScope === "manager") {
+        loadManagerSpecialAppsBoard(false);
+      }
+    }
+
+    function openSpecialPriceEditorModal(titleText = "新增士林FA專案申請單") {
+      if (modalSpEditorTitle) {
+        modalSpEditorTitle.textContent = titleText || "新增士林FA專案申請單";
+      }
+      if (modalSpEditor) {
+        modalSpEditor.classList.remove("hidden");
+        const bodyEl = modalSpEditor.querySelector(".sp-editor-modal-body");
+        if (bodyEl) bodyEl.scrollTop = 0;
+      }
+    }
+
+    function closeSpecialPriceEditorModal() {
+      if (modalSpEditor) {
+        modalSpEditor.classList.add("hidden");
+      }
+    }
+
+    function renderPersonalSpecialAppsOverview() {
+      const allList = Array.isArray(spHistoryCache) ? spHistoryCache : [];
+      const statusDefs = [
+        { key: "ALL", label: "全部申請單" },
+        { key: "草稿", label: "草稿" },
+        { key: "審核中", label: "審核中" },
+        { key: "已通過", label: "已通過" },
+        { key: "已退回", label: "已退回" }
+      ];
+
+      if (spPersonalKpiStrip) {
+        spPersonalKpiStrip.innerHTML = statusDefs.map(def => {
+          const subset = def.key === "ALL"
+            ? allList
+            : allList.filter(x => normalizeSpReviewStatus(x.review_status) === def.key);
+          const sumYuan = subset.reduce((acc, x) => acc + (Number(x.target_subtotal) || 0), 0);
+          const isActive = spPersonalStatusFilter === def.key;
+          return `
+            <button type="button" class="sp-kpi-card${isActive ? " is-active" : ""}" data-sp-kpi-status="${escapeHtml(def.key)}">
+              <span class="sp-kpi-label">${escapeHtml(def.label)}</span>
+              <span class="sp-kpi-count">${subset.length} 件</span>
+              <span class="sp-kpi-amount">$${Number(sumYuan).toLocaleString("zh-TW")}</span>
+            </button>
+          `;
+        }).join("");
+
+        spPersonalKpiStrip.querySelectorAll(".sp-kpi-card[data-sp-kpi-status]").forEach(btn => {
+          btn.addEventListener("click", () => {
+            const picked = btn.getAttribute("data-sp-kpi-status") || "ALL";
+            spPersonalStatusFilter = picked;
+            renderPersonalSpecialAppsOverview();
+          });
+        });
+      }
+
+      if (spPersonalFilterPills) {
+        spPersonalFilterPills.querySelectorAll(".sp-filter-pill[data-sp-status]").forEach(btn => {
+          const stKey = btn.getAttribute("data-sp-status") || "ALL";
+          btn.classList.toggle("active", stKey === spPersonalStatusFilter);
+        });
+      }
+
+      if (!historyBody) return;
+
+      const kw = String(inSpPersonalSearch?.value || "").trim().toLowerCase();
+      const filtered = allList.filter(rec => {
+        if (!rec) return false;
+        const st = normalizeSpReviewStatus(rec.review_status);
+        if (spPersonalStatusFilter !== "ALL" && st !== spPersonalStatusFilter) return false;
+        if (kw) {
+          const pName = extractProjectNameFromSpecialRec(rec) || "";
+          const text = [
+            rec.doc_no,
+            pName,
+            rec.dealer_or_direct,
+            rec.end_user_comp,
+            rec.apply_reason
+          ].join(" ").toLowerCase();
+          if (!text.includes(kw)) return false;
+        }
+        return true;
+      });
+
+      if (filtered.length === 0) {
+        const emptyText = allList.length === 0
+          ? "尚無已儲存的專案申請單紀錄，請點擊右上方「新增專案申請單」建立。"
+          : "目前篩選條件下無符合的專案申請單紀錄。";
+        historyBody.innerHTML = `<tr><td colspan="8" style="text-align:center; color:var(--text-tertiary); padding:20px;">${emptyText}</td></tr>`;
+        return;
+      }
+
+      const isPriv = canAccessAdminConsole() || isSalesManager(getRealLoggedInSalesName());
+      historyBody.innerHTML = filtered.map(rec => {
+        const st = normalizeSpReviewStatus(rec.review_status);
+        const pName = extractProjectNameFromSpecialRec(rec) || "-";
+        const cmtHtml = rec.reviewer_comment
+          ? `<div style="font-size:0.75rem; color:var(--text-secondary); margin-top:2px;">${escapeHtml(rec.reviewer_name || "")}：${escapeHtml(rec.reviewer_comment)}</div>`
+          : "";
+        const delBtnHtml = (st === "已通過" && !isPriv)
+          ? `<span style="font-size:11px; color:var(--text-tertiary); margin-left:4px;">已核准鎖定</span>`
+          : `<button type="button" class="fluent-btn danger btn-sp-del" data-sp-id="${Number(rec.id)}" style="height:28px; min-height:28px; padding:0 8px; font-size:11px;">刪除</button>`;
+        return `
+          <tr>
+            <td style="font-family:monospace;">${escapeHtml(rec.apply_date || "-")}</td>
+            <td style="font-family:monospace;">${escapeHtml(rec.doc_no || "待核發")}</td>
+            <td>${escapeHtml(pName)}</td>
+            <td><strong>${escapeHtml(rec.dealer_or_direct || "-")}</strong></td>
+            <td>${escapeHtml(rec.end_user_comp || "-")}</td>
+            <td style="font-family:monospace;">
+              <div>${Array.isArray(rec.items) ? rec.items.length : 0} 項</div>
+              <div style="font-weight:700; color:var(--color-accent);">$${Number(rec.target_subtotal || 0).toLocaleString("zh-TW")}</div>
+            </td>
+            <td>${renderSpStatusBadgeHtml(st)}${cmtHtml}</td>
+            <td style="text-align:center; white-space:nowrap;">
+              <button type="button" class="fluent-btn btn-sp-load" data-sp-id="${Number(rec.id)}" style="height:28px; min-height:28px; padding:0 8px; font-size:11px;">編輯</button>
+              <button type="button" class="fluent-btn btn-sp-preview" data-sp-id="${Number(rec.id)}" style="height:28px; min-height:28px; padding:0 8px; font-size:11px;">預覽</button>
+              <button type="button" class="fluent-btn primary btn-sp-dl-xlsx" data-sp-id="${Number(rec.id)}" style="height:28px; min-height:28px; padding:0 8px; font-size:11px;">Excel</button>
+              ${delBtnHtml}
+            </td>
+          </tr>
+        `;
+      }).join("");
+
+      historyBody.querySelectorAll(".btn-sp-load").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const rec = spHistoryCache.find(x => Number(x.id) === parseInt(btn.getAttribute("data-sp-id") || "0", 10));
+          if (rec) {
+            fillSpecialFormFromRecord(rec);
+            openSpecialPriceEditorModal("編輯士林FA專案申請單");
+            showAuthToast(`已載入「${rec.dealer_or_direct}」專案申請單`);
+          }
+        });
+      });
+
+      historyBody.querySelectorAll(".btn-sp-preview").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const rec = spHistoryCache.find(x => Number(x.id) === parseInt(btn.getAttribute("data-sp-id") || "0", 10));
+          if (rec) renderSpecialAppA4Preview(rec);
+        });
+      });
+
+      historyBody.querySelectorAll(".btn-sp-dl-xlsx").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const rec = spHistoryCache.find(x => Number(x.id) === parseInt(btn.getAttribute("data-sp-id") || "0", 10));
+          if (rec) downloadSpecialAppXlsxFile(rec);
+        });
+      });
+
+      historyBody.querySelectorAll(".btn-sp-del").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const rec = spHistoryCache.find(x => Number(x.id) === parseInt(btn.getAttribute("data-sp-id") || "0", 10));
+          if (!rec) return;
+          pendingDeleteSpId = Number(rec.id);
+          const lbl = document.getElementById("lblDelSpConfirmText");
+          if (lbl) lbl.textContent = `確定要刪除「${rec.dealer_or_direct || "未命名"}」的專案申請單紀錄嗎？`;
+          const m = document.getElementById("modalConfirmDeleteSpecialApp");
+          if (m) m.classList.remove("hidden");
+        });
+      });
+    }
+
+    function clearSpecialPriceUIState() {
+      spHistoryCache = [];
+      mgrAllAppsCache = [];
+      activePreviewSpDocData = null;
+      spPersonalStatusFilter = "ALL";
+      spCurrentOverviewScope = "personal";
+      if (inSpPersonalSearch) inSpPersonalSearch.value = "";
+      closeSpecialPriceEditorModal();
+      resetSpecialFormBlank();
+      renderPersonalSpecialAppsOverview();
+      syncSpecialOverviewScope();
+    }
+
+    window.__shihlinClearSpecialPriceUI = clearSpecialPriceUIState;
 
     function updateFormStatusNotice(rec) {
       if (!statusNoticeBanner) return;
@@ -26603,8 +26875,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function renderManagerSpecialAppsBoard() {
       if (!cardMgrBoard || !mgrTableBody) return;
-      const isPriv = canAccessAdminConsole() || (isSalesManager(getRealLoggedInSalesName()) && isSalesManager(localStorage.getItem("shihlin_pwa_active_sales") || ""));
-      cardMgrBoard.classList.toggle("hidden", !isPriv);
+      const isPriv = canViewManagerSpecialBoard();
+      syncSpecialOverviewScope();
       if (!isPriv) return;
 
       const total = mgrAllAppsCache.length;
@@ -26706,14 +26978,12 @@ document.addEventListener("DOMContentLoaded", () => {
     async function loadManagerSpecialAppsBoard(forceCloudPull = false) {
       const isAdmin = canAccessAdminConsole();
       const realSales = getRealLoggedInSalesName();
-      const activeSales = localStorage.getItem("shihlin_pwa_active_sales") || realSales;
-      const isPriv = isAdmin || (isSalesManager(realSales) && isSalesManager(activeSales));
-      if (!isPriv) {
+      if (!canViewManagerSpecialBoard()) {
         mgrAllAppsCache = [];
-        if (cardMgrBoard) cardMgrBoard.classList.add("hidden");
+        syncSpecialOverviewScope();
         return;
       }
-      if (cardMgrBoard) cardMgrBoard.classList.remove("hidden");
+      syncSpecialOverviewScope();
 
       try {
         const cfg = typeof getGatewayConfig === "function" ? getGatewayConfig() : { mode: "local" };
@@ -26888,7 +27158,11 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     async function loadSpDropdownOptionsAndHistory() {
-      const curSales = localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "";
+      const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+      if (!curSales) {
+        clearSpecialPriceUIState();
+        return;
+      }
       if (inApplicant) inApplicant.value = curSales;
 
       // 1. 客戶快速選單
@@ -26931,78 +27205,18 @@ document.addEventListener("DOMContentLoaded", () => {
         } catch (e) {}
       }
 
-      // 4. 本人歷史專案申請單列表
-      if (historyBody) {
+      // 4. 本人歷史專案申請單列表與摘要全貌
+      if (historyBody || spPersonalKpiStrip) {
         try {
           const rHist = await fetch(`/api/special-price-apps?sales_name=${encodeURIComponent(curSales)}`);
           const hList = rHist.ok ? await rHist.json() : [];
           spHistoryCache = Array.isArray(hList) ? hList : [];
           const extraProjNames = spHistoryCache.map(x => extractProjectNameFromSpecialRec(x)).filter(Boolean);
           refreshProjectNameSuggestionLists(extraProjNames);
-
-          if (spHistoryCache.length === 0) {
-            historyBody.innerHTML = `<tr><td colspan="8" style="text-align:center; color:var(--text-tertiary); padding:18px;">尚無已儲存的專案申請單紀錄</td></tr>`;
-          } else {
-            const isPriv = canAccessAdminConsole() || isSalesManager(getRealLoggedInSalesName());
-            historyBody.innerHTML = spHistoryCache.map(rec => {
-              const st = normalizeSpReviewStatus(rec.review_status);
-              const pName = extractProjectNameFromSpecialRec(rec) || "-";
-              const cmtHtml = rec.reviewer_comment ? `<div style="font-size:0.75rem; color:var(--text-secondary); margin-top:2px;">${escapeHtml(rec.reviewer_name || "")}：${escapeHtml(rec.reviewer_comment)}</div>` : "";
-              const delBtnHtml = (st === "已通過" && !isPriv)
-                ? `<span style="font-size:11px; color:var(--text-tertiary); margin-left:4px;">已核准鎖定</span>`
-                : `<button type="button" class="fluent-btn danger btn-sp-del" data-sp-id="${Number(rec.id)}" style="height:28px; min-height:28px; padding:0 8px; font-size:11px;">刪除</button>`;
-              return `
-              <tr>
-                <td style="font-family:monospace;">${escapeHtml(rec.apply_date || "-")}</td>
-                <td style="font-family:monospace;">${escapeHtml(rec.doc_no || "待核發")}</td>
-                <td>${escapeHtml(pName)}</td>
-                <td><strong>${escapeHtml(rec.dealer_or_direct || "-")}</strong></td>
-                <td>${escapeHtml(rec.end_user_comp || "-")}</td>
-                <td style="font-family:monospace;">
-                  <div>${Array.isArray(rec.items) ? rec.items.length : 0} 項</div>
-                  <div style="font-weight:700; color:var(--color-accent);">$${Number(rec.target_subtotal || 0).toLocaleString("zh-TW")}</div>
-                </td>
-                <td>${renderSpStatusBadgeHtml(st)}${cmtHtml}</td>
-                <td style="text-align:center; white-space:nowrap;">
-                  <button type="button" class="fluent-btn btn-sp-load" data-sp-id="${Number(rec.id)}" style="height:28px; min-height:28px; padding:0 8px; font-size:11px;">載入編輯</button>
-                  <button type="button" class="fluent-btn primary btn-sp-dl-xlsx" data-sp-id="${Number(rec.id)}" style="height:28px; min-height:28px; padding:0 8px; font-size:11px;">Excel</button>
-                  ${delBtnHtml}
-                </td>
-              </tr>
-            `;
-            }).join("");
-
-            historyBody.querySelectorAll(".btn-sp-load").forEach(btn => {
-              btn.addEventListener("click", () => {
-                const rec = spHistoryCache.find(x => Number(x.id) === parseInt(btn.getAttribute("data-sp-id") || "0", 10));
-                if (rec) {
-                  fillSpecialFormFromRecord(rec);
-                  window.scrollTo({ top: 0, behavior: "smooth" });
-                  showAuthToast(`已載入「${rec.dealer_or_direct}」專案申請單`);
-                }
-              });
-            });
-
-            historyBody.querySelectorAll(".btn-sp-dl-xlsx").forEach(btn => {
-              btn.addEventListener("click", () => {
-                const rec = spHistoryCache.find(x => Number(x.id) === parseInt(btn.getAttribute("data-sp-id") || "0", 10));
-                if (rec) downloadSpecialAppXlsxFile(rec);
-              });
-            });
-
-            historyBody.querySelectorAll(".btn-sp-del").forEach(btn => {
-              btn.addEventListener("click", () => {
-                const rec = spHistoryCache.find(x => Number(x.id) === parseInt(btn.getAttribute("data-sp-id") || "0", 10));
-                if (!rec) return;
-                pendingDeleteSpId = Number(rec.id);
-                const lbl = document.getElementById("lblDelSpConfirmText");
-                if (lbl) lbl.textContent = `確定要刪除「${rec.dealer_or_direct || "未命名"}」的專案申請單紀錄嗎？`;
-                const m = document.getElementById("modalConfirmDeleteSpecialApp");
-                if (m) m.classList.remove("hidden");
-              });
-            });
-          }
-        } catch (e) {}
+        } catch (e) {
+          spHistoryCache = [];
+        }
+        renderPersonalSpecialAppsOverview();
       }
 
       loadManagerSpecialAppsBoard(false);
@@ -27034,6 +27248,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const box = document.getElementById("spA4PrintContainer");
       const modal = document.getElementById("modalPreviewSpecialApp");
       if (!box || !modal) return;
+      activePreviewSpDocData = docData || null;
 
       const applyRoc = toRocDateParts(docData.apply_date);
       const startRoc = toRocDateParts(docData.valid_start);
@@ -27248,6 +27463,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     window.__shihlinLoadDealIntoSpecialForm = (dealObj) => {
       resetSpecialFormBlank();
+      openSpecialPriceEditorModal("新增士林FA專案申請單（已帶入案件）");
       loadSpDropdownOptionsAndHistory().then(() => {
         if (selDeal && dealObj?.id) selDeal.value = String(dealObj.id);
         applyDealToSpForm(dealObj);
@@ -27256,8 +27472,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
     window.__shihlinRefreshSpecialPriceModule = (opts = {}) => {
       if (!opts.keepFormValues) {
+        closeSpecialPriceEditorModal();
+        spCurrentOverviewScope = "personal";
+        spPersonalStatusFilter = "ALL";
+        if (inSpPersonalSearch) inSpPersonalSearch.value = "";
         resetSpecialFormBlank();
       }
+      syncSpecialOverviewScope();
       loadSpDropdownOptionsAndHistory();
     };
 
@@ -27314,7 +27535,53 @@ document.addEventListener("DOMContentLoaded", () => {
 
     document.getElementById("btnSpNewBlank")?.addEventListener("click", () => {
       resetSpecialFormBlank();
+      if (modalSpEditorTitle) modalSpEditorTitle.textContent = "新增士林FA專案申請單";
       showAuthToast("已清空表單，可建立新專案申請單");
+    });
+
+    document.getElementById("btnOpenNewSpecialModal")?.addEventListener("click", () => {
+      resetSpecialFormBlank();
+      openSpecialPriceEditorModal("新增士林FA專案申請單");
+    });
+
+    document.getElementById("btnSpOverviewRefresh")?.addEventListener("click", async () => {
+      await loadSpDropdownOptionsAndHistory();
+      showAuthToast("已重新整理專案申請單紀錄");
+    });
+
+    document.getElementById("btnCloseSpecialPriceEditorModal")?.addEventListener("click", closeSpecialPriceEditorModal);
+    modalSpEditor?.addEventListener("click", (e) => {
+      if (e.target === modalSpEditor) {
+        closeSpecialPriceEditorModal();
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || !modalSpEditor || modalSpEditor.classList.contains("hidden")) return;
+      const subModals = [
+        "modalPreviewSpecialApp",
+        "modalConfirmDeleteSpecialApp",
+        "modalReviewSpecialApp",
+        "modalConfirmDeleteCustomer"
+      ];
+      const hasOpenSub = subModals.some(id => {
+        const el = document.getElementById(id);
+        return el && !el.classList.contains("hidden");
+      });
+      if (!hasOpenSub) closeSpecialPriceEditorModal();
+    });
+
+    btnSpScopePersonal?.addEventListener("click", () => setSpecialOverviewScope("personal"));
+    btnSpScopeManager?.addEventListener("click", () => setSpecialOverviewScope("manager"));
+
+    spPersonalFilterPills?.querySelectorAll(".sp-filter-pill[data-sp-status]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        spPersonalStatusFilter = btn.getAttribute("data-sp-status") || "ALL";
+        renderPersonalSpecialAppsOverview();
+      });
+    });
+
+    inSpPersonalSearch?.addEventListener("input", () => {
+      renderPersonalSpecialAppsOverview();
     });
 
     async function saveOrSubmitSpecialApp(targetStatus) {
@@ -27362,6 +27629,9 @@ document.addEventListener("DOMContentLoaded", () => {
         updateFormStatusNotice({ review_status: savedStatus });
         await loadSpDropdownOptionsAndHistory();
         if (typeof loadDeals === "function") loadDeals();
+        if (savedStatus === "審核中") {
+          closeSpecialPriceEditorModal();
+        }
         showAuthToast(res.message || (savedStatus === "審核中" ? "已送出專案申請，等待主管審核" : "已儲存專案申請草稿"));
       } catch (err) {
         showAuthToast(`儲存失敗：${err.message}`);
@@ -27427,11 +27697,13 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     document.getElementById("btnClosePreviewSpModal")?.addEventListener("click", () => {
+      activePreviewSpDocData = null;
       document.getElementById("modalPreviewSpecialApp")?.classList.add("hidden");
     });
 
     document.getElementById("btnModalExportSpExcel")?.addEventListener("click", () => {
-      downloadSpecialAppXlsxFile(collectSpecialFormPayload());
+      const targetDoc = activePreviewSpDocData || collectSpecialFormPayload();
+      downloadSpecialAppXlsxFile(targetDoc);
     });
 
     document.getElementById("btnModalPrintSpSheet")?.addEventListener("click", () => {
@@ -27468,6 +27740,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     resetSpecialFormBlank();
+    syncSpecialOverviewScope();
     loadSpDropdownOptionsAndHistory();
   }
 

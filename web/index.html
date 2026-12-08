@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261208_v1_1_17" />
+  <link rel="stylesheet" href="css/style.css?v=20261208_v1_1_18" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -2089,9 +2089,9 @@
          分頁三：專案售價申請單 (預留展示)
          ==================================================================== -->
       <section id="panelSpecials" class="hidden">
-        <!-- 頂部快速帶入與動作控制卡片 -->
+        <!-- 士林FA專案申請單：全貌總覽工作台 -->
         <div class="fluent-card">
-          <div class="card-header" style="flex-wrap: wrap; gap: 10px;">
+          <div class="card-header sp-overview-header">
             <div class="card-title-group">
               <svg class="icon-svg" style="color:var(--color-accent);" viewBox="0 0 24 24">
                 <path
@@ -2099,279 +2099,116 @@
               </svg>
               <div>
                 <h2 class="card-title">士林FA專案申請單</h2>
-                <p class="card-desc">可帶入案件或報價資料，並匯出 Excel 專案申請單</p>
+                <p class="card-desc">一眼掌握專案申請進度、核准狀態與歷史明細</p>
               </div>
             </div>
-            <div class="sp-top-actions">
-              <button type="button" id="btnSpNewBlank" class="fluent-btn">清空新建</button>
-              <button type="button" id="btnSpSaveRecord" class="fluent-btn">儲存草稿</button>
-              <button type="button" id="btnSpSubmitApproval" class="fluent-btn primary">送出專案申請</button>
-              <button type="button" id="btnSpPreviewPrint" class="fluent-btn">預覽與列印</button>
-              <button type="button" id="btnSpExportExcel" class="fluent-btn">
-                <svg class="icon-svg" style="width:15px; height:15px;" viewBox="0 0 24 24">
-                  <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
+            <div class="sp-overview-actions">
+              <div id="spOverviewScopeToggle" class="segmented-control sp-scope-segmented hidden" role="tablist"
+                aria-label="專案單檢視範圍">
+                <button id="btnSpScopePersonal" type="button" class="segmented-btn active"
+                  data-sp-scope="personal">我的專案單</button>
+                <button id="btnSpScopeManager" type="button" class="segmented-btn"
+                  data-sp-scope="manager">主管審核彙整</button>
+              </div>
+              <button type="button" id="btnOpenNewSpecialModal" class="fluent-btn primary">
+                <svg class="icon-svg" viewBox="0 0 24 24">
+                  <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" />
                 </svg>
-                匯出專案單 Excel
+                <span>新增專案申請單</span>
               </button>
+              <button type="button" id="btnSpOverviewRefresh" class="fluent-btn">重新整理</button>
             </div>
           </div>
 
-          <!-- 快速連動帶入工具列 -->
-          <div class="sp-import-toolbar">
-            <div class="form-group" style="margin:0;">
-              <label class="form-label" for="selSpImportDeal">從本人案件帶入背景</label>
-              <select id="selSpImportDeal" class="form-control">
-                <option value="">-- 選擇案件自動填入業主與競爭原因 --</option>
-              </select>
+          <!-- 視角一：個人專案申請單全貌總覽 -->
+          <div id="spPersonalOverviewPane">
+            <div id="spPersonalKpiStrip" class="sp-personal-kpi-grid"></div>
+
+            <div class="sp-personal-filter-bar">
+              <div id="spPersonalFilterPills" class="sp-filter-pill-group" role="group" aria-label="篩選專案單狀態">
+                <button type="button" class="sp-filter-pill active" data-sp-status="ALL">全部</button>
+                <button type="button" class="sp-filter-pill" data-sp-status="草稿">草稿</button>
+                <button type="button" class="sp-filter-pill" data-sp-status="審核中">審核中</button>
+                <button type="button" class="sp-filter-pill" data-sp-status="已通過">已通過</button>
+                <button type="button" class="sp-filter-pill" data-sp-status="已退回">已退回</button>
+                <button type="button" class="sp-filter-pill" data-sp-status="已取消">已取消</button>
+              </div>
+              <input id="inputSpPersonalSearch" type="text" class="form-control sp-personal-search-input"
+                placeholder="搜尋案件名稱、客戶、業主或單號" />
             </div>
-            <div class="form-group" style="margin:0;">
-              <label class="form-label" for="selSpImportQuote">從本人報價單帶入產品明細</label>
-              <select id="selSpImportQuote" class="form-control">
-                <option value="">-- 選擇報價單自動帶入品名與數量 --</option>
-              </select>
+
+            <div class="fluent-table-wrapper">
+              <table class="fluent-table">
+                <thead>
+                  <tr>
+                    <th style="width:100px;">申請日期</th>
+                    <th style="width:110px;">專案單號</th>
+                    <th>案件名稱</th>
+                    <th>經銷商 / 直接客戶</th>
+                    <th>使用業主</th>
+                    <th style="width:125px;">品項 / 希望金額</th>
+                    <th style="width:160px;">申請狀態</th>
+                    <th style="width:225px; text-align:center;">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="spHistoryTableBody">
+                  <tr>
+                    <td colspan="8" style="text-align:center; color:var(--text-tertiary); padding:18px;">尚無已儲存的專案申請單紀錄
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           </div>
 
-          <input type="hidden" id="spHiddenEditingId" value="" />
-          <input type="hidden" id="spHiddenDealId" value="" />
-          <input type="hidden" id="spHiddenReviewStatus" value="草稿" />
-          <div id="spFormStatusNoticeBanner" class="hidden" style="margin-bottom:12px; padding:10px 14px; border-radius:6px; border:1px solid var(--border-card); background:var(--bg-hover); font-size:0.86rem;"></div>
-
-          <!-- 區塊 1：表頭基本資訊與民國日期 -->
-          <div class="sp-section-divider">一、申請單基本資訊</div>
-          <div class="form-grid">
-            <div class="form-group" style="grid-column: span 2;">
-              <label class="form-label" for="spInputProjectName">專案 / 案件名稱</label>
-              <input id="spInputProjectName" type="text" class="form-control" list="spProjectNameSuggestions" placeholder="輸入或選取案件名稱" />
-              <datalist id="spProjectNameSuggestions"></datalist>
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="spInputDocNo">專案單編號</label>
-              <input id="spInputDocNo" type="text" class="form-control" placeholder="可留空待核發或輸入編號" />
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="spInputFaxTo">FAX TO</label>
-              <input id="spInputFaxTo" type="text" class="form-control" placeholder="例如：自動化銷售服務部 BTL" />
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="spInputUnit">單位</label>
-              <input id="spInputUnit" type="text" class="form-control" value="北區營業處" />
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="spInputApplyDate">申請日期 <span id="spRocApplyDateHint" class="sp-roc-tag">民國
-                  115/11/25</span></label>
-              <input id="spInputApplyDate" type="date" class="form-control" />
-            </div>
-          </div>
-
-          <!-- 區塊 2：經銷商/直接客戶 與 使用業主情資 -->
-          <div class="sp-section-divider">二、客戶與使用業主產品情況</div>
-          <div class="form-grid">
-            <div class="form-group" style="grid-column: span 2;">
-              <label class="form-label" for="spInputDealerOrDirect">經銷商 / 直接客戶<span class="required">*</span></label>
-              <div style="display:flex; gap:6px;">
-                <input id="spInputDealerOrDirect" type="text" class="form-control" placeholder="輸入或從右側選取客戶公司全名"
-                  style="flex:1.4;" />
-                <select id="selSpQuickPickCust" class="form-control" style="flex:1;" aria-label="從客戶主檔選取">
-                  <option value="">快速選取客戶...</option>
-                </select>
+          <!-- 視角二：主管專屬專案申請彙整與審核管理 (一般業務維持完全隱藏) -->
+          <div id="cardManagerSpecialAppsReview" class="hidden">
+            <div class="sp-mgr-subbar">
+              <p class="card-desc" style="margin:0;">彙整轄區業務專案單申請狀態，執行核准、退回與匯出追蹤報表</p>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" id="btnMgrSpRefresh" class="fluent-btn">重新同步雲端</button>
+                <button type="button" id="btnMgrSpExportCsv" class="fluent-btn primary">匯出彙整報表</button>
               </div>
             </div>
-            <div class="form-group">
-              <label class="form-label" for="spInputEndUserComp">使用業主－公司名</label>
-              <input id="spInputEndUserComp" type="text" class="form-control" placeholder="如：亨運機械股份有限公司" />
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="spInputEndUserInd">使用業主－產業別</label>
-              <input id="spInputEndUserInd" type="text" class="form-control" placeholder="如：製袋機" />
-            </div>
 
-            <div class="form-group" style="grid-column: span 2;">
-              <label class="form-label" for="spInputShihlinProducts">使用士林FA產品情況－產品</label>
-              <input id="spInputShihlinProducts" type="text" class="form-control" placeholder="如：士林PLC、變頻" />
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="spInputShihlinWan">士林FA年用量 (萬)</label>
-              <input id="spInputShihlinWan" type="number" class="form-control" placeholder="如：90" min="0" step="any" />
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="spInputApplicantSales">作成業務</label>
-              <input id="spInputApplicantSales" type="text" class="form-control" readonly />
-            </div>
+            <div id="mgrSpKpiStrip" class="mgr-sp-kpi-grid"></div>
 
-            <div class="form-group" style="grid-column: span 2;">
-              <label class="form-label" for="spInputCompProducts">使用他牌FA產品情況－產品</label>
-              <input id="spInputCompProducts" type="text" class="form-control" placeholder="如：三菱PLC、普羅菲司人機" />
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="spInputCompWan">他牌FA年用量 (萬)</label>
-              <input id="spInputCompWan" type="number" class="form-control" placeholder="選填數字" min="0" step="any" />
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="spSelectNeedPo">是否需附客戶訂單</label>
-              <select id="spSelectNeedPo" class="form-control">
-                <option value="">由核決單位勾選 (留空)</option>
-                <option value="yes">是</option>
-                <option value="no">否</option>
+            <div class="mgr-sp-filter-bar">
+              <select id="selMgrSpFilterStatus" class="form-control" aria-label="篩選申請狀態">
+                <option value="ALL">全部狀態</option>
+                <option value="審核中">審核中</option>
+                <option value="已通過">已通過</option>
+                <option value="已退回">已退回</option>
+                <option value="草稿">草稿</option>
+                <option value="已取消">已取消</option>
               </select>
+              <select id="selMgrSpFilterSales" class="form-control" aria-label="篩選業務人員">
+                <option value="ALL">全部業務人員</option>
+              </select>
+              <input id="inputMgrSpSearch" type="text" class="form-control" placeholder="搜尋案件、客戶、業主或單號" />
             </div>
 
-            <div class="form-group" style="grid-column: 1 / -1;">
-              <label class="form-label" for="spTextareaReason">申請原因說明<span class="required">*</span></label>
-              <textarea id="spTextareaReason" class="form-control" rows="2"
-                placeholder="例如：亨運為製袋機設備商，PLC原使用台達PLC，以士林AX3GA、AX3SA替代，價格請依前購專案價支援。"></textarea>
+            <div class="fluent-table-wrapper">
+              <table class="fluent-table">
+                <thead>
+                  <tr>
+                    <th style="width:100px;">申請日期</th>
+                    <th style="width:85px;">業務員</th>
+                    <th style="width:65px;">區域</th>
+                    <th>案件名稱</th>
+                    <th>客戶 / 使用業主</th>
+                    <th style="width:125px;">品項 / 希望金額</th>
+                    <th style="width:165px;">目前狀態</th>
+                    <th style="width:145px; text-align:center;">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="mgrSpTableBody">
+                  <tr>
+                    <td colspan="8" style="text-align:center; color:var(--text-tertiary); padding:18px;">目前尚無專案申請紀錄</td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
-          </div>
-
-          <!-- 區塊 3：申請品項明細表 (預設 10 列，支援新增列與行動版自適應卡片) -->
-          <div class="sp-section-divider"
-            style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-            <span>三、申請品項明細</span>
-            <div style="display:flex; gap:6px; align-items:center;">
-              <span id="spSubtotalSummaryText"
-                style="font-size:0.84rem; font-weight:700; color:var(--color-accent);">希望總計：$0</span>
-              <button type="button" id="btnSpAddItemRow" class="fluent-btn"
-                style="padding:4px 10px; font-size:0.82rem;">+ 新增 1 列</button>
-            </div>
-          </div>
-
-          <div class="sp-items-table-wrap">
-            <table class="sp-items-table" id="spItemsTable">
-              <thead>
-                <tr>
-                  <th rowspan="2" style="width:44px;">項次</th>
-                  <th rowspan="2" style="min-width:190px;">品名規格</th>
-                  <th rowspan="2" style="width:74px;">數量</th>
-                  <th colspan="2">士林報價</th>
-                  <th rowspan="2" style="width:92px;">對業主<br>報價價格</th>
-                  <th colspan="2">希望(他社)情況</th>
-                  <th rowspan="2" style="width:92px;">對業主<br>報價價格</th>
-                  <th rowspan="2" style="width:92px;">決裁價格</th>
-                  <th rowspan="2" style="width:46px;">清列</th>
-                </tr>
-                <tr>
-                  <th style="width:92px;">單價</th>
-                  <th style="width:100px;">總價</th>
-                  <th style="width:92px;">單價</th>
-                  <th style="width:100px;">總價</th>
-                </tr>
-              </thead>
-              <tbody id="spItemsTableBody">
-                <!-- 由 JavaScript 自動產生預設 10 列與即時乘法計算 -->
-              </tbody>
-            </table>
-          </div>
-
-          <!-- 區塊 4：有效起訖日期與結論 -->
-          <div class="sp-section-divider">四、有效期限與結論備註</div>
-          <div class="form-grid">
-            <div class="form-group">
-              <label class="form-label" for="spInputValidStart">有效起始日期 <span id="spRocStartHint"
-                  class="sp-roc-tag"></span></label>
-              <input id="spInputValidStart" type="date" class="form-control" />
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="spInputValidEnd">有效截止日期 <span id="spRocEndHint"
-                  class="sp-roc-tag"></span></label>
-              <input id="spInputValidEnd" type="date" class="form-control" />
-            </div>
-            <div class="form-group" style="grid-column: span 2;">
-              <label class="form-label" for="spInputConclusion">結論備註（選填）</label>
-              <input id="spInputConclusion" type="text" class="form-control" placeholder="預設留空供簽核填寫" />
-            </div>
-          </div>
-        </div>
-
-        <!-- 主管專屬：專案申請彙整與審核管理看板 (一般業務維持完全隱藏) -->
-        <div id="cardManagerSpecialAppsReview" class="fluent-card hidden">
-          <div class="card-header" style="flex-wrap:wrap; gap:10px;">
-            <div class="card-title-group">
-              <svg class="icon-svg" style="color:var(--color-accent);" viewBox="0 0 24 24">
-                <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-2 16l-4-4 1.41-1.41L10 14.17l6.59-6.59L18 9l-8 8z" />
-              </svg>
-              <div>
-                <h3 class="card-title">主管專案申請彙整與審核管理</h3>
-                <p class="card-desc">彙整轄區業務專案單申請狀態，執行核准、退回與匯出追蹤報表</p>
-              </div>
-            </div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <button type="button" id="btnMgrSpRefresh" class="fluent-btn">重新同步雲端</button>
-              <button type="button" id="btnMgrSpExportCsv" class="fluent-btn primary">匯出彙整報表</button>
-            </div>
-          </div>
-
-          <div id="mgrSpKpiStrip" class="mgr-sp-kpi-grid"></div>
-
-          <div class="mgr-sp-filter-bar">
-            <select id="selMgrSpFilterStatus" class="form-control" aria-label="篩選申請狀態">
-              <option value="ALL">全部狀態</option>
-              <option value="審核中">審核中</option>
-              <option value="已通過">已通過</option>
-              <option value="已退回">已退回</option>
-              <option value="草稿">草稿</option>
-              <option value="已取消">已取消</option>
-            </select>
-            <select id="selMgrSpFilterSales" class="form-control" aria-label="篩選業務人員">
-              <option value="ALL">全部業務人員</option>
-            </select>
-            <input id="inputMgrSpSearch" type="text" class="form-control" placeholder="搜尋案件、客戶、業主或單號" />
-          </div>
-
-          <div class="fluent-table-wrapper">
-            <table class="fluent-table">
-              <thead>
-                <tr>
-                  <th style="width:100px;">申請日期</th>
-                  <th style="width:85px;">業務員</th>
-                  <th style="width:65px;">區域</th>
-                  <th>案件名稱</th>
-                  <th>客戶 / 使用業主</th>
-                  <th style="width:125px;">品項 / 希望金額</th>
-                  <th style="width:165px;">目前狀態</th>
-                  <th style="width:145px; text-align:center;">操作</th>
-                </tr>
-              </thead>
-              <tbody id="mgrSpTableBody">
-                <tr>
-                  <td colspan="8" style="text-align:center; color:var(--text-tertiary); padding:18px;">目前尚無專案申請紀錄</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- 歷史專案申請單清單 -->
-        <div class="fluent-card">
-          <div class="card-header">
-            <div class="card-title-group">
-              <svg class="icon-svg" style="color:var(--text-secondary);" viewBox="0 0 24 24">
-                <path
-                  d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z" />
-              </svg>
-              <h3 class="card-title">本人歷史專案申請單紀錄</h3>
-            </div>
-          </div>
-          <div class="fluent-table-wrapper">
-            <table class="fluent-table">
-              <thead>
-                <tr>
-                  <th style="width:100px;">申請日期</th>
-                  <th style="width:110px;">專案單號</th>
-                  <th>案件名稱</th>
-                  <th>經銷商 / 直接客戶</th>
-                  <th>使用業主</th>
-                  <th style="width:125px;">品項 / 希望金額</th>
-                  <th style="width:160px;">申請狀態</th>
-                  <th style="width:190px; text-align:center;">操作</th>
-                </tr>
-              </thead>
-              <tbody id="spHistoryTableBody">
-                <tr>
-                  <td colspan="8" style="text-align:center; color:var(--text-tertiary); padding:18px;">尚無已儲存的專案申請單紀錄
-                  </td>
-                </tr>
-              </tbody>
-            </table>
           </div>
         </div>
       </section>
@@ -4897,17 +4734,215 @@
     </div>
   </div>
 
+  <!-- 士林FA專案申請單：寬版彈出編輯視窗 -->
+  <div id="modalSpecialPriceEditor" class="fluent-modal-overlay hidden" role="dialog" aria-modal="true"
+    aria-labelledby="modalSpecialPriceEditorTitle">
+    <div class="fluent-modal-dialog sp-editor-modal-dialog">
+      <div class="fluent-modal-header sp-editor-modal-header">
+        <div>
+          <h3 id="modalSpecialPriceEditorTitle" class="fluent-modal-title">新增士林FA專案申請單</h3>
+          <p class="card-desc" style="margin:2px 0 0;">可帶入案件或報價資料，並匯出 Excel 專案申請單</p>
+        </div>
+        <div class="sp-editor-header-right">
+          <div class="sp-top-actions">
+            <button type="button" id="btnSpNewBlank" class="fluent-btn">清空新建</button>
+            <button type="button" id="btnSpSaveRecord" class="fluent-btn">儲存草稿</button>
+            <button type="button" id="btnSpSubmitApproval" class="fluent-btn primary">送出專案申請</button>
+            <button type="button" id="btnSpPreviewPrint" class="fluent-btn">預覽與列印</button>
+            <button type="button" id="btnSpExportExcel" class="fluent-btn">
+              <svg class="icon-svg" style="width:15px; height:15px;" viewBox="0 0 24 24">
+                <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
+              </svg>
+              匯出專案單 Excel
+            </button>
+          </div>
+          <button id="btnCloseSpecialPriceEditorModal" type="button" class="modal-close-btn" title="關閉視窗"
+            aria-label="關閉視窗">✕</button>
+        </div>
+      </div>
+
+      <div class="fluent-modal-body sp-editor-modal-body">
+        <!-- 快速連動帶入工具列 -->
+        <div class="sp-import-toolbar">
+          <div class="form-group" style="margin:0;">
+            <label class="form-label" for="selSpImportDeal">從本人案件帶入背景</label>
+            <select id="selSpImportDeal" class="form-control">
+              <option value="">-- 選擇案件自動填入業主與競爭原因 --</option>
+            </select>
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label class="form-label" for="selSpImportQuote">從本人報價單帶入產品明細</label>
+            <select id="selSpImportQuote" class="form-control">
+              <option value="">-- 選擇報價單自動帶入品名與數量 --</option>
+            </select>
+          </div>
+        </div>
+
+        <input type="hidden" id="spHiddenEditingId" value="" />
+        <input type="hidden" id="spHiddenDealId" value="" />
+        <input type="hidden" id="spHiddenReviewStatus" value="草稿" />
+        <div id="spFormStatusNoticeBanner" class="hidden"
+          style="margin-bottom:12px; padding:10px 14px; border-radius:6px; border:1px solid var(--border-card); background:var(--bg-hover); font-size:0.86rem;"></div>
+
+        <!-- 區塊 1：表頭基本資訊與民國日期 -->
+        <div class="sp-section-divider">一、申請單基本資訊</div>
+        <div class="form-grid">
+          <div class="form-group" style="grid-column: span 2;">
+            <label class="form-label" for="spInputProjectName">專案 / 案件名稱</label>
+            <input id="spInputProjectName" type="text" class="form-control" list="spProjectNameSuggestions"
+              placeholder="輸入或選取案件名稱" />
+            <datalist id="spProjectNameSuggestions"></datalist>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="spInputDocNo">專案單編號</label>
+            <input id="spInputDocNo" type="text" class="form-control" placeholder="可留空待核發或輸入編號" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="spInputFaxTo">FAX TO</label>
+            <input id="spInputFaxTo" type="text" class="form-control" placeholder="例如：自動化銷售服務部 BTL" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="spInputUnit">單位</label>
+            <input id="spInputUnit" type="text" class="form-control" value="北區營業處" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="spInputApplyDate">申請日期 <span id="spRocApplyDateHint" class="sp-roc-tag">民國
+                115/11/25</span></label>
+            <input id="spInputApplyDate" type="date" class="form-control" />
+          </div>
+        </div>
+
+        <!-- 區塊 2：經銷商/直接客戶 與 使用業主情資 -->
+        <div class="sp-section-divider">二、客戶與使用業主產品情況</div>
+        <div class="form-grid">
+          <div class="form-group" style="grid-column: span 2;">
+            <label class="form-label" for="spInputDealerOrDirect">經銷商 / 直接客戶<span class="required">*</span></label>
+            <div style="display:flex; gap:6px;">
+              <input id="spInputDealerOrDirect" type="text" class="form-control" placeholder="輸入或從右側選取客戶公司全名"
+                style="flex:1.4;" />
+              <select id="selSpQuickPickCust" class="form-control" style="flex:1;" aria-label="從客戶主檔選取">
+                <option value="">快速選取客戶...</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="spInputEndUserComp">使用業主－公司名</label>
+            <input id="spInputEndUserComp" type="text" class="form-control" placeholder="如：亨運機械股份有限公司" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="spInputEndUserInd">使用業主－產業別</label>
+            <input id="spInputEndUserInd" type="text" class="form-control" placeholder="如：製袋機" />
+          </div>
+
+          <div class="form-group" style="grid-column: span 2;">
+            <label class="form-label" for="spInputShihlinProducts">使用士林FA產品情況－產品</label>
+            <input id="spInputShihlinProducts" type="text" class="form-control" placeholder="如：士林PLC、變頻" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="spInputShihlinWan">士林FA年用量 (萬)</label>
+            <input id="spInputShihlinWan" type="number" class="form-control" placeholder="如：90" min="0" step="any" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="spInputApplicantSales">作成業務</label>
+            <input id="spInputApplicantSales" type="text" class="form-control" readonly />
+          </div>
+
+          <div class="form-group" style="grid-column: span 2;">
+            <label class="form-label" for="spInputCompProducts">使用他牌FA產品情況－產品</label>
+            <input id="spInputCompProducts" type="text" class="form-control" placeholder="如：三菱PLC、普羅菲司人機" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="spInputCompWan">他牌FA年用量 (萬)</label>
+            <input id="spInputCompWan" type="number" class="form-control" placeholder="選填數字" min="0" step="any" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="spSelectNeedPo">是否需附客戶訂單</label>
+            <select id="spSelectNeedPo" class="form-control">
+              <option value="">由核決單位勾選 (留空)</option>
+              <option value="yes">是</option>
+              <option value="no">否</option>
+            </select>
+          </div>
+
+          <div class="form-group" style="grid-column: 1 / -1;">
+            <label class="form-label" for="spTextareaReason">申請原因說明<span class="required">*</span></label>
+            <textarea id="spTextareaReason" class="form-control" rows="2"
+              placeholder="例如：亨運為製袋機設備商，PLC原使用台達PLC，以士林AX3GA、AX3SA替代，價格請依前購專案價支援。"></textarea>
+          </div>
+        </div>
+
+        <!-- 區塊 3：申請品項明細表 (預設 10 列，支援新增列與行動版自適應卡片) -->
+        <div class="sp-section-divider"
+          style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <span>三、申請品項明細</span>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <span id="spSubtotalSummaryText"
+              style="font-size:0.84rem; font-weight:700; color:var(--color-accent);">希望總計：$0</span>
+            <button type="button" id="btnSpAddItemRow" class="fluent-btn"
+              style="padding:4px 10px; font-size:0.82rem;">+ 新增 1 列</button>
+          </div>
+        </div>
+
+        <div class="sp-items-table-wrap">
+          <table class="sp-items-table" id="spItemsTable">
+            <thead>
+              <tr>
+                <th rowspan="2" style="width:44px;">項次</th>
+                <th rowspan="2" style="min-width:190px;">品名規格</th>
+                <th rowspan="2" style="width:74px;">數量</th>
+                <th colspan="2">士林報價</th>
+                <th rowspan="2" style="width:92px;">對業主<br>報價價格</th>
+                <th colspan="2">希望(他社)情況</th>
+                <th rowspan="2" style="width:92px;">對業主<br>報價價格</th>
+                <th rowspan="2" style="width:92px;">決裁價格</th>
+                <th rowspan="2" style="width:46px;">清列</th>
+              </tr>
+              <tr>
+                <th style="width:92px;">單價</th>
+                <th style="width:100px;">總價</th>
+                <th style="width:92px;">單價</th>
+                <th style="width:100px;">總價</th>
+              </tr>
+            </thead>
+            <tbody id="spItemsTableBody">
+              <!-- 由 JavaScript 自動產生預設 10 列與即時乘法計算 -->
+            </tbody>
+          </table>
+        </div>
+
+        <!-- 區塊 4：有效起訖日期與結論 -->
+        <div class="sp-section-divider">四、有效期限與結論備註</div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label class="form-label" for="spInputValidStart">有效起始日期 <span id="spRocStartHint"
+                class="sp-roc-tag"></span></label>
+            <input id="spInputValidStart" type="date" class="form-control" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="spInputValidEnd">有效截止日期 <span id="spRocEndHint"
+                class="sp-roc-tag"></span></label>
+            <input id="spInputValidEnd" type="date" class="form-control" />
+          </div>
+          <div class="form-group" style="grid-column: span 2;">
+            <label class="form-label" for="spInputConclusion">結論備註（選填）</label>
+            <input id="spInputConclusion" type="text" class="form-control" placeholder="預設留空供簽核填寫" />
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 身分切換輕量通知浮動橫幅 -->
   <div id="authToastBanner" class="auth-toast-banner hidden"></div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261208_v1_1_17"></script>
+  <script src="js/app.js?v=20261208_v1_1_18"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261208_v1_1_17')
+        navigator.serviceWorker.register('./sw.js?v=20261208_v1_1_18')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

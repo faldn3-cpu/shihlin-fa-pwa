@@ -26,7 +26,23 @@ var SUBFOLDER_SHARED_NAME = "00_系統共用主檔";
 var SUBFOLDER_SALES_NAME = "01_業務個人隔離庫";
 var WHITELIST_DEFAULT_FILENAME = "報價系統業務白名單";
 var REGIONAL_SHEET_NAMES = ["北區", "中區", "南區"];
-var REGIONAL_SHEET_HEADERS = ["授權 Email", "業務姓名", "角色權限", "通路", "狀態", "異動日期"];
+var REGIONAL_SHEET_HEADERS = ["授權 Email", "業務姓名", "角色權限", "通路", "狀態", "異動日期", "職務"];
+var VALID_CLOUD_DUTIES = ["業務", "主管", "助理", "其他"];
+
+/**
+ * 規格化人員職務分類，未填寫或不在白名單內時套用人員預設職務
+ */
+function normalizeCloudDuty(rawDuty, salesName) {
+  var d = String(rawDuty || "").trim();
+  for (var i = 0; i < VALID_CLOUD_DUTIES.length; i++) {
+    if (d === VALID_CLOUD_DUTIES[i]) return d;
+  }
+  var n = String(salesName || "").trim();
+  if (n === "曾維崧") return "主管";
+  if (n === "黃綉雯") return "助理";
+  if (n === "黃信友") return "其他";
+  return "業務";
+}
 var EXPECTED_OAUTH_CLIENT_ID = "668571991428-ffjs6ud0apusi7akb0lmptae24qqtbto.apps.googleusercontent.com";
 
 /**
@@ -395,14 +411,15 @@ function ensureRegionalWhitelistSheets(props) {
       sh.appendRow(REGIONAL_SHEET_HEADERS);
       sh.setFrozenRows(1);
     } else {
-      var lastCol = Math.max(sh.getLastColumn(), 6);
+      var headerColCount = REGIONAL_SHEET_HEADERS.length;
+      var lastCol = Math.max(sh.getLastColumn(), headerColCount);
       var headerVals = sh.getLastRow() >= 1 ? sh.getRange(1, 1, 1, lastCol).getValues()[0] : [];
       if (!headerVals[0] && !headerVals[1]) {
-        sh.getRange(1, 1, 1, 6).setValues([REGIONAL_SHEET_HEADERS]);
+        sh.getRange(1, 1, 1, headerColCount).setValues([REGIONAL_SHEET_HEADERS]);
       } else {
         var needsHeaderPatch = false;
         var patched = [];
-        for (var c = 0; c < 6; c++) {
+        for (var c = 0; c < headerColCount; c++) {
           var existingH = String(headerVals[c] || "").trim();
           if (!existingH) {
             patched.push(REGIONAL_SHEET_HEADERS[c]);
@@ -412,7 +429,7 @@ function ensureRegionalWhitelistSheets(props) {
           }
         }
         if (needsHeaderPatch) {
-          sh.getRange(1, 1, 1, 6).setValues([patched]);
+          sh.getRange(1, 1, 1, headerColCount).setValues([patched]);
         }
       }
       if (sh.getFrozenRows() < 1) {
@@ -504,6 +521,7 @@ function readFullRosterFromRegionalSheets(props, options) {
       var statusRaw = String(data[r][4] || "").trim();
       var statusUpper = statusRaw.toUpperCase();
       var dateRaw = data[r][5];
+      var dutyRaw = data[r].length > 6 ? data[r][6] : "";
       var dateStr = "";
       if (dateRaw instanceof Date) {
         dateStr = Utilities.formatDate(dateRaw, "Asia/Taipei", "yyyy-MM-dd");
@@ -512,6 +530,8 @@ function readFullRosterFromRegionalSheets(props, options) {
       }
 
       if (!email && !name) continue;
+
+      var duty = normalizeCloudDuty(dutyRaw, name || email);
 
       var isAdminRow = !!(
         adminEmailSet[email] ||
@@ -549,7 +569,8 @@ function readFullRosterFromRegionalSheets(props, options) {
           roleRaw || "管理員",
           group,
           statusRaw || "在職",
-          dateStr
+          dateStr,
+          String(dutyRaw || "").trim() || "主管"
         ]);
         continue;
       }
@@ -563,6 +584,7 @@ function readFullRosterFromRegionalSheets(props, options) {
           id: displayName,
           name: displayName,
           group: group,
+          duty: duty,
           region: regName,
           email: email,
           isManager: false,
@@ -573,6 +595,7 @@ function readFullRosterFromRegionalSheets(props, options) {
           id: displayName,
           name: displayName,
           group: group,
+          duty: duty,
           region: regName,
           email: email,
           isManager: isManager
@@ -786,11 +809,13 @@ function normalizeRosterEntry(item, fallbackRegion) {
   var region = normalizeCloudRegion(obj.region || fallbackRegion || "北區");
   var group = String(obj.group || "").trim();
   if (group !== "直賣" && group !== "經銷") group = "";
+  var duty = normalizeCloudDuty(obj.duty, name);
   var email = String(obj.email || "").trim().toLowerCase();
   var entry = {
     id: String(obj.id || name).trim() || name,
     name: name,
     group: group,
+    duty: duty,
     region: region,
     isManager: !!obj.isManager,
     email: email
@@ -1697,6 +1722,7 @@ function handleAdminUploadProductsMaster(auth, req) {
  */
 function writeRegionSheetRows(sheet, protectedAdminRows, activeRows, deactivatedRows) {
   var todayStr = Utilities.formatDate(new Date(), "Asia/Taipei", "yyyy-MM-dd");
+  var colCount = REGIONAL_SHEET_HEADERS.length;
   var rows = [];
 
   for (var p = 0; p < protectedAdminRows.length; p++) {
@@ -1707,7 +1733,8 @@ function writeRegionSheetRows(sheet, protectedAdminRows, activeRows, deactivated
       pa[2] || "管理員",
       pa[3] || "",
       pa[4] || "在職",
-      pa[5] || todayStr
+      pa[5] || todayStr,
+      pa[6] || "主管"
     ]);
   }
 
@@ -1719,7 +1746,8 @@ function writeRegionSheetRows(sheet, protectedAdminRows, activeRows, deactivated
       act.isManager ? "主管" : "",
       act.group || "",
       "在職",
-      todayStr
+      todayStr,
+      normalizeCloudDuty(act.duty, act.name)
     ]);
   }
 
@@ -1731,21 +1759,22 @@ function writeRegionSheetRows(sheet, protectedAdminRows, activeRows, deactivated
       "停用",
       deact.group || "",
       "停用",
-      deact.deactivated_at || todayStr
+      deact.deactivated_at || todayStr,
+      normalizeCloudDuty(deact.duty, deact.name)
     ]);
   }
 
-  sheet.getRange(1, 1, 1, 6).setValues([REGIONAL_SHEET_HEADERS]);
+  sheet.getRange(1, 1, 1, colCount).setValues([REGIONAL_SHEET_HEADERS]);
   if (sheet.getFrozenRows() < 1) {
     sheet.setFrozenRows(1);
   }
 
   var existingLastRow = sheet.getLastRow();
   if (rows.length > 0) {
-    sheet.getRange(2, 1, rows.length, 6).setValues(rows);
+    sheet.getRange(2, 1, rows.length, colCount).setValues(rows);
   }
   if (existingLastRow > rows.length + 1) {
-    sheet.getRange(rows.length + 2, 1, existingLastRow - (rows.length + 1), Math.max(sheet.getLastColumn(), 6)).clearContent();
+    sheet.getRange(rows.length + 2, 1, existingLastRow - (rows.length + 1), Math.max(sheet.getLastColumn(), colCount)).clearContent();
   }
 }
 

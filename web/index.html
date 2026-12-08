@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261208_v1_1_21" />
+  <link rel="stylesheet" href="css/style.css?v=20261208_v1_1_22" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -2244,7 +2244,7 @@
 
             <div class="fc-topbar-actions">
               <span id="fcSaveDirtyTag" class="fc-dirty-tag hidden">尚未儲存</span>
-              <button type="button" id="btnToggleFcAdminPanel" class="fluent-btn hidden">管理三表底數</button>
+              <button type="button" id="btnToggleFcAdminPanel" class="fluent-btn hidden">管理底數資料</button>
               <button type="button" id="btnFcSaveForecast" class="fluent-btn primary">儲存預測</button>
               <button type="button" id="btnFcExportMatrixXlsx" class="fluent-btn">
                 <svg class="icon-svg" style="width:15px; height:15px;" viewBox="0 0 24 24">
@@ -2282,24 +2282,17 @@
             </div>
           </div>
 
-          <div class="fc-upload-grid">
+          <div class="fc-upload-grid fc-upload-grid-2">
             <div class="fc-upload-box">
               <div class="fc-upload-title">1. 發票實績（萬元）</div>
-              <div class="fc-upload-desc">上傳上月發票實績報表</div>
+              <div class="fc-upload-desc">上傳含客戶與各月明細之發票實績報表（自動計算年度與上月實績）</div>
               <input type="file" id="fcFileInvoice" accept=".xlsx,.xlsm,.csv" class="form-control" />
               <div id="fcStatInvoice" class="fc-upload-stat">尚未匯入</div>
             </div>
 
             <div class="fc-upload-box">
-              <div class="fc-upload-title">2. 銷售實績－整年度（元）</div>
-              <div class="fc-upload-desc">上傳年度銷售實績報表</div>
-              <input type="file" id="fcFileAnnual" accept=".xlsx,.xlsm,.csv" class="form-control" />
-              <div id="fcStatAnnual" class="fc-upload-stat">尚未匯入</div>
-            </div>
-
-            <div class="fc-upload-box">
-              <div class="fc-upload-title">3. 客戶注文殘（元）</div>
-              <div class="fc-upload-desc">上傳客戶注文殘報表</div>
+              <div class="fc-upload-title">2. 客戶注文殘（元）</div>
+              <div class="fc-upload-desc">上傳客戶注文殘報表（依預定交期自動拆次月／次次月／後續）</div>
               <input type="file" id="fcFileBacklog" accept=".xlsx,.xlsm,.csv" class="form-control" />
               <div id="fcStatBacklog" class="fc-upload-stat">尚未匯入</div>
             </div>
@@ -2339,6 +2332,7 @@
                     <button type="button" id="btnFcEasyFillCustBacklog" class="fluent-btn fc-mini-btn">帶入注文殘</button>
                     <button type="button" id="btnFcEasyZeroCust" class="fluent-btn fc-mini-btn">本月無單</button>
                     <button type="button" id="btnFcEasyAddProdBtn" class="fluent-btn fc-mini-btn">+ 增加產品</button>
+                    <button type="button" id="btnFcEasyDeleteCust" class="fluent-btn fc-mini-btn fc-danger-btn">刪除客戶</button>
                   </div>
                 </div>
 
@@ -2373,7 +2367,6 @@
                 <h3 class="card-title" id="fcMatrixHeadTitle">各營業人員實績及預估狀況總表（單位：千元）</h3>
                 <span id="fcMatrixReadonlyBadge" class="fc-readonly-tag hidden">唯讀彙整</span>
               </div>
-              <span class="fc-shortcut-hint">方向鍵移動｜Enter/Tab｜F2/雙擊編輯｜Del 清除｜拖曳框選｜Ctrl+C/X/V｜Ctrl+Z/Y｜Ctrl+D/R｜Ctrl+S 存檔</span>
             </div>
             <div class="fc-matrix-scroll-wrap fc-excel-sheet-wrap" id="fcMatrixContainer" tabindex="0"></div>
           </div>
@@ -2567,6 +2560,7 @@
                   <th style="width: 110px;">姓名</th>
                   <th style="width: 82px; text-align: center;">區域</th>
                   <th style="width: 82px; text-align: center;">通路</th>
+                  <th style="width: 82px; text-align: center;">職務</th>
                   <th style="min-width: 170px;">Google 登入信箱</th>
                   <th id="thSalesRosterManager" style="width: 96px; text-align: center;">數據管理權限</th>
                   <th id="thSalesRosterOrder" style="width: 115px; text-align: center;">順序調整</th>
@@ -2822,6 +2816,15 @@
                 <option value="直賣" selected>直賣</option>
                 <option value="經銷">經銷</option>
                 <option value=""></option>
+              </select>
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label class="form-label" style="font-weight:600; margin-bottom:4px;">職務</label>
+              <select id="selectNewSalesDuty" class="form-control" style="width:100%;">
+                <option value="業務" selected>業務</option>
+                <option value="主管">主管</option>
+                <option value="助理">助理</option>
+                <option value="其他">其他</option>
               </select>
             </div>
             <div class="form-group" style="margin:0;">
@@ -3171,6 +3174,31 @@
             style="display:flex; justify-content:flex-end; gap:8px; border-top:1px solid var(--border-light); padding-top:12px;">
             <button type="button" id="btnCancelExportFc" class="fluent-btn secondary">返回繼續填報</button>
             <button type="button" id="btnConfirmExportFc" class="fluent-btn primary">確認並匯出 Excel</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 簡易填寫刪除客戶／產品二次確認對話框 -->
+      <div id="modalConfirmDeleteForecastItem" class="modal-overlay hidden">
+        <div class="fluent-dialog" style="max-width: 420px;">
+          <div class="dialog-header"
+            style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border-light); padding-bottom:10px;">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <svg class="icon-svg" style="width:18px; height:18px; color:var(--color-danger);" viewBox="0 0 24 24">
+                <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
+              </svg>
+              <h3 id="fcDeleteConfirmTitle" style="margin:0; font-size:1.02rem; font-weight:700; color:var(--text-primary);">刪除確認</h3>
+            </div>
+            <button type="button" id="btnCloseDeleteFcItemModal"
+              style="background:none; border:none; font-size:1.2rem; cursor:pointer; color:var(--text-secondary);">&times;</button>
+          </div>
+          <div class="dialog-body" style="padding:14px 0;">
+            <p id="fcDeleteConfirmMsg" style="margin:0; font-size:0.9rem; color:var(--text-primary); line-height:1.5;"></p>
+          </div>
+          <div class="dialog-footer"
+            style="display:flex; justify-content:flex-end; gap:8px; border-top:1px solid var(--border-light); padding-top:12px;">
+            <button type="button" id="btnCancelDeleteFcItem" class="fluent-btn secondary">取消</button>
+            <button type="button" id="btnConfirmDeleteFcItem" class="fluent-btn danger">確認刪除</button>
           </div>
         </div>
       </div>
@@ -4838,13 +4866,13 @@
   <div id="authToastBanner" class="auth-toast-banner hidden"></div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261208_v1_1_21"></script>
+  <script src="js/app.js?v=20261208_v1_1_22"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261208_v1_1_21')
+        navigator.serviceWorker.register('./sw.js?v=20261208_v1_1_22')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

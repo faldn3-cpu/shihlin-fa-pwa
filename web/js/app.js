@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.1.21";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-08 14:30:00";
-  const SYSTEM_APP_RELEASE_NOTES = "修正業績預測 Excel 客戶欄編輯偏移與唯讀欄自動跳格、修復簡易模式切換同步與捲軸定位、下二下三月常駐展開，並統一中分類三碼英文與滑鼠即時浮動說明";
+  const SYSTEM_APP_VERSION = "v1.1.22";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-08 16:00:00";
+  const SYSTEM_APP_RELEASE_NOTES = "新增人員職務分類與業績預測依職務篩選、發票實績兩表簡化整合（含年度與上月實績）、注文殘依預定交期拆次月/次次月/後續、簡易填寫刪除與雙模式同步及全域Ctrl+Z復原";
 
   // 通行證安全暫存輔助函式：優先使用關閉分頁即清除之 sessionStorage，並自動無痛移轉既有 localStorage 通行證
   function getStoredGoogleAccessToken() {
@@ -4333,6 +4333,18 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // 全系統業務人員排序名單 (完全來自 Google 三區白名單試算表即時同步，不於前端寫死)
   const DEFAULT_SALESPERSONS = [];
+  const VALID_SALES_DUTIES = ["業務", "主管", "助理", "其他"];
+
+  // 規格化人員職務分類，未填寫或不在白名單內時套用人員預設職務
+  function normalizeSalesDuty(rawDuty, salesName = "") {
+    const d = String(rawDuty || "").trim();
+    if (VALID_SALES_DUTIES.includes(d)) return d;
+    const n = String(salesName || "").trim();
+    if (n === "曾維崧") return "主管";
+    if (n === "黃綉雯") return "助理";
+    if (n === "黃信友") return "其他";
+    return "業務";
+  }
 
   // 取得當前有效在職業務人員排序清單（100% 依雲端試算表或本機已同步之真實名冊）
   function getOrderedSalespersons() {
@@ -4346,10 +4358,12 @@ document.addEventListener("DOMContentLoaded", () => {
             .filter(s => s && String(s.name || "").trim())
             .map(s => {
               const reg = normalizeSalesRegion(s.region);
+              const cleanName = String(s.name).trim();
               return {
                 ...s,
-                name: String(s.name).trim(),
+                name: cleanName,
                 group: (s.group === "直賣" || s.group === "經銷") ? s.group : (s.group === "主管" ? "" : (s.group || "")),
+                duty: normalizeSalesDuty(s.duty, cleanName),
                 region: reg,
                 email: String(s.email || "").trim().toLowerCase(),
                 role: (s.role || "").replace(/全區/g, reg) || (s.group || "直賣")
@@ -4372,14 +4386,18 @@ document.addEventListener("DOMContentLoaded", () => {
         if (Array.isArray(parsed)) {
           return parsed
             .filter(s => s && String(s.name || "").trim())
-            .map(s => ({
-              id: s.id || s.name,
-              name: String(s.name).trim(),
-              group: (s.group === "直賣" || s.group === "經銷") ? s.group : "",
-              region: normalizeSalesRegion(s.region),
-              email: String(s.email || "").trim().toLowerCase(),
-              deactivated_at: String(s.deactivated_at || "")
-            }));
+            .map(s => {
+              const cleanName = String(s.name).trim();
+              return {
+                id: s.id || cleanName,
+                name: cleanName,
+                group: (s.group === "直賣" || s.group === "經銷") ? s.group : "",
+                duty: normalizeSalesDuty(s.duty, cleanName),
+                region: normalizeSalesRegion(s.region),
+                email: String(s.email || "").trim().toLowerCase(),
+                deactivated_at: String(s.deactivated_at || "")
+              };
+            });
         }
       } catch (e) {
         console.warn("讀取停用業務名單失敗：", e);
@@ -4405,6 +4423,11 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!region || region === "ALL") return allList;
     const normReg = normalizeSalesRegion(region);
     return allList.filter(s => normalizeSalesRegion(s.region) === normReg);
+  }
+
+  // 依職務篩選「業績預測」應顯示與納入彙整之在職業務人員（僅限職務為「業務」）
+  function getForecastEligibleSalespersonsByRegion(region) {
+    return getOrderedSalespersonsByRegion(region).filter(s => normalizeSalesDuty(s.duty, s.name) === "業務");
   }
 
   // 計算當前操作者在分區模組（領先指標／業績預測）應看到的營運區域範圍
@@ -4543,6 +4566,7 @@ document.addEventListener("DOMContentLoaded", () => {
         id: s.id || s.name,
         name: s.name,
         group: grp,
+        duty: normalizeSalesDuty(s.duty, s.name),
         region: normalizeSalesRegion(s.region),
         email: String(s.email || "").trim().toLowerCase(),
         isManager: mgrs.includes(s.name)
@@ -4552,6 +4576,7 @@ document.addEventListener("DOMContentLoaded", () => {
       id: s.id || s.name,
       name: s.name,
       group: (s.group === "直賣" || s.group === "經銷") ? s.group : "",
+      duty: normalizeSalesDuty(s.duty, s.name),
       region: normalizeSalesRegion(s.region),
       email: String(s.email || "").trim().toLowerCase(),
       deactivated_at: String(s.deactivated_at || "")
@@ -4620,6 +4645,7 @@ document.addEventListener("DOMContentLoaded", () => {
       id: person.id || person.name,
       name: person.name,
       group: person.group || "",
+      duty: normalizeSalesDuty(person.duty, person.name),
       region: normalizeSalesRegion(person.region),
       email: String(person.email || "").trim().toLowerCase(),
       isManager: false
@@ -4885,6 +4911,10 @@ document.addEventListener("DOMContentLoaded", () => {
             tdGroup.style.textAlign = "center";
             tdGroup.innerText = sales.group || "-";
 
+            const tdDuty = document.createElement("td");
+            tdDuty.style.textAlign = "center";
+            tdDuty.innerText = normalizeSalesDuty(sales.duty, sales.name);
+
             const tdEmail = document.createElement("td");
             tdEmail.innerHTML = `<span style="font-size:0.82rem; color:var(--text-secondary);">${escapeHtml(sales.email || "未設定信箱")}</span>`;
 
@@ -4918,6 +4948,7 @@ document.addEventListener("DOMContentLoaded", () => {
             tr.appendChild(tdName);
             tr.appendChild(tdRegion);
             tr.appendChild(tdGroup);
+            tr.appendChild(tdDuty);
             tr.appendChild(tdEmail);
             tr.appendChild(tdActions);
             tbody.appendChild(tr);
@@ -4926,7 +4957,7 @@ document.addEventListener("DOMContentLoaded", () => {
       } else {
         if (visibleActiveEntries.length === 0) {
           const emptyTr = document.createElement("tr");
-          emptyTr.innerHTML = `<td colspan="${isAdmin ? 8 : 7}" style="text-align:center; padding:24px; color:var(--text-secondary);">此區域尚無在職業務人員，請點擊「新增人員」加入</td>`;
+          emptyTr.innerHTML = `<td colspan="${isAdmin ? 9 : 8}" style="text-align:center; padding:24px; color:var(--text-secondary);">此區域尚無在職業務人員，請點擊「新增人員」加入</td>`;
           tbody.appendChild(emptyTr);
         } else {
           visibleActiveEntries.forEach(({ sales }, visIdx) => {
@@ -4974,7 +5005,20 @@ document.addEventListener("DOMContentLoaded", () => {
             };
             tdGroup.appendChild(selGroup);
 
-            // 5. Google 登入信箱
+            // 5. 職務（業務 / 主管 / 助理 / 其他）
+            const tdDuty = document.createElement("td");
+            tdDuty.style.textAlign = "center";
+            const selDuty = document.createElement("select");
+            selDuty.className = "sales-group-select";
+            const curDuty = normalizeSalesDuty(sales.duty, sales.name);
+            sales.duty = curDuty;
+            selDuty.innerHTML = VALID_SALES_DUTIES.map(d => `<option value="${d}" ${curDuty === d ? "selected" : ""}>${d}</option>`).join("");
+            selDuty.onchange = (e) => {
+              sales.duty = normalizeSalesDuty(e.target.value, sales.name);
+            };
+            tdDuty.appendChild(selDuty);
+
+            // 6. Google 登入信箱
             const tdEmail = document.createElement("td");
             const inpEmail = document.createElement("input");
             inpEmail.type = "email";
@@ -5055,6 +5099,7 @@ document.addEventListener("DOMContentLoaded", () => {
             tr.appendChild(tdName);
             tr.appendChild(tdRegion);
             tr.appendChild(tdGroup);
+            tr.appendChild(tdDuty);
             tr.appendChild(tdEmail);
             tr.appendChild(tdMgr);
             tr.appendChild(tdOrder);
@@ -5083,6 +5128,7 @@ document.addEventListener("DOMContentLoaded", () => {
                   <span class="sales-order-badge">#${idx + 1}</span>
                   <span class="sales-mobile-name">${escapeHtml(sales.name)}</span>
                   <span class="roster-locked-region-badge">${escapeHtml(normalizeSalesRegion(sales.region))}</span>
+                  <span class="roster-locked-region-badge">${escapeHtml(normalizeSalesDuty(sales.duty, sales.name))}</span>
                 </div>
                 <span style="font-size:0.78rem; color:var(--text-secondary);">${escapeHtml(sales.deactivated_at || "已停用")}</span>
               </div>
@@ -5170,6 +5216,16 @@ document.addEventListener("DOMContentLoaded", () => {
             sales.group = e.target.value;
           };
           rightGroup.appendChild(selGroupM);
+
+          const selDutyM = document.createElement("select");
+          selDutyM.className = "sales-group-select mobile-select";
+          const curDutyM = normalizeSalesDuty(sales.duty, sales.name);
+          sales.duty = curDutyM;
+          selDutyM.innerHTML = VALID_SALES_DUTIES.map(d => `<option value="${d}" ${curDutyM === d ? "selected" : ""}>${d}</option>`).join("");
+          selDutyM.onchange = (e) => {
+            sales.duty = normalizeSalesDuty(e.target.value, sales.name);
+          };
+          rightGroup.appendChild(selDutyM);
 
           if (isAdmin) {
             const labelMgrM = document.createElement("label");
@@ -5423,6 +5479,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const inputNewSalesName = document.getElementById("inputNewSalesName");
     const selectNewSalesRegion = document.getElementById("selectNewSalesRegion");
     const selectNewSalesGroup = document.getElementById("selectNewSalesGroup");
+    const selectNewSalesDuty = document.getElementById("selectNewSalesDuty");
     const inputNewSalesEmail = document.getElementById("inputNewSalesEmail");
     const wrapNewSalesIsManager = document.getElementById("wrapNewSalesIsManager");
     const chkNewSalesIsManager = document.getElementById("chkNewSalesIsManager");
@@ -5445,6 +5502,7 @@ document.addEventListener("DOMContentLoaded", () => {
           selectNewSalesRegion.disabled = !isAdmin;
         }
         if (selectNewSalesGroup) selectNewSalesGroup.value = "直賣";
+        if (selectNewSalesDuty) selectNewSalesDuty.value = "業務";
         if (inputNewSalesEmail) inputNewSalesEmail.value = "";
         if (chkNewSalesIsManager) chkNewSalesIsManager.checked = false;
         if (wrapNewSalesIsManager) wrapNewSalesIsManager.classList.toggle("hidden", !isAdmin);
@@ -5491,6 +5549,7 @@ document.addEventListener("DOMContentLoaded", () => {
             id: removed.id || removed.name,
             name: removed.name,
             group: removed.group || "",
+            duty: normalizeSalesDuty(removed.duty, removed.name),
             region: normalizeSalesRegion(removed.region),
             email: String(removed.email || "").trim().toLowerCase(),
             deactivated_at: new Date().toISOString().slice(0, 10)
@@ -5525,6 +5584,7 @@ document.addEventListener("DOMContentLoaded", () => {
           ? normalizeSalesRegion(selectNewSalesRegion ? selectNewSalesRegion.value : "北區")
           : getSalespersonRegion(getRealLoggedInSalesName());
         const grpVal = selectNewSalesGroup ? selectNewSalesGroup.value : "直賣";
+        const dutyVal = normalizeSalesDuty(selectNewSalesDuty ? selectNewSalesDuty.value : "業務", nameVal);
         const emailVal = inputNewSalesEmail ? String(inputNewSalesEmail.value || "").trim().toLowerCase() : "";
         if (emailVal && (!emailVal.includes("@") || !emailVal.includes("."))) {
           showAuthToast("Google 信箱格式不正確，請重新確認或留空");
@@ -5538,6 +5598,7 @@ document.addEventListener("DOMContentLoaded", () => {
           id: nameVal,
           name: nameVal,
           group: grpVal,
+          duty: dutyVal,
           region: regVal,
           email: emailVal,
           isManager: isMgrVal
@@ -5596,16 +5657,17 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!name) return;
         const nReg = normalizeSalesRegion(ns.region);
         const nGrp = normGroup(ns);
+        const nDuty = normalizeSalesDuty(ns.duty, name);
         const nEmail = String(ns.email || "").trim().toLowerCase();
 
         if (!oldActMap.has(name)) {
           if (oldDeactMap.has(name)) {
-            items.push({ tag: "復職恢復", cls: "tag-add", text: `${name}（恢復為在職，區域：${nReg}）` });
+            items.push({ tag: "復職恢復", cls: "tag-add", text: `${name}（恢復為在職，區域：${nReg}，職務：${nDuty}）` });
           } else {
             items.push({
               tag: "新增人員",
               cls: "tag-add",
-              text: `${name}（區域：${nReg}，通路：${nGrp || "未指定"}，信箱：${nEmail || "未設定"}）`
+              text: `${name}（區域：${nReg}，通路：${nGrp || "未指定"}，職務：${nDuty}，信箱：${nEmail || "未設定"}）`
             });
             if (nEmail) hasEmailChange = true;
           }
@@ -5615,6 +5677,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const os = oldActMap.get(name);
         const oReg = normalizeSalesRegion(os.region);
         const oGrp = normGroup(os);
+        const oDuty = normalizeSalesDuty(os.duty, name);
         const oEmail = String(os.email || "").trim().toLowerCase();
 
         if (oEmail !== nEmail) {
@@ -5630,6 +5693,9 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         if (oGrp !== nGrp) {
           items.push({ tag: "修改通路", cls: "tag-edit", text: `${name}：${oGrp || "空白"} -> ${nGrp || "空白"}` });
+        }
+        if (oDuty !== nDuty) {
+          items.push({ tag: "修改職務", cls: "tag-edit", text: `${name}：${oDuty} -> ${nDuty}` });
         }
         if (isAdmin) {
           const oMgr = oldMgrSet.has(name);
@@ -5810,6 +5876,7 @@ document.addEventListener("DOMContentLoaded", () => {
               id: s.id || s.name,
               name: s.name,
               group: s.group || "",
+              duty: normalizeSalesDuty(s.duty, s.name),
               region: reg,
               email: String(s.email || "").trim().toLowerCase(),
               isManager: !!s.isManager,
@@ -5821,6 +5888,7 @@ document.addEventListener("DOMContentLoaded", () => {
             id: s.id || s.name,
             name: s.name,
             group: s.group || "",
+            duty: normalizeSalesDuty(s.duty, s.name),
             region: normalizeSalesRegion(s.region),
             email: String(s.email || "").trim().toLowerCase(),
             deactivated_at: String(s.deactivated_at || new Date().toISOString().slice(0, 10))
@@ -5835,6 +5903,7 @@ document.addEventListener("DOMContentLoaded", () => {
               id: s.id || s.name,
               name: s.name,
               group: s.group || "",
+              duty: normalizeSalesDuty(s.duty, s.name),
               region: myRegion,
               email: String(s.email || "").trim().toLowerCase(),
               isManager: mgrSet.has(s.name),
@@ -5842,7 +5911,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }));
           const otherActive = existingSavedOrder
             .filter(s => normalizeSalesRegion(s.region) !== myRegion)
-            .map(s => ({ ...s, region: normalizeSalesRegion(s.region), isManager: mgrSet.has(s.name) }));
+            .map(s => ({ ...s, duty: normalizeSalesDuty(s.duty, s.name), region: normalizeSalesRegion(s.region), isManager: mgrSet.has(s.name) }));
           finalActive = myActive.concat(otherActive);
 
           const myDeact = (currentDeactivatedDraft || [])
@@ -5851,6 +5920,7 @@ document.addEventListener("DOMContentLoaded", () => {
               id: s.id || s.name,
               name: s.name,
               group: s.group || "",
+              duty: normalizeSalesDuty(s.duty, s.name),
               region: myRegion,
               email: String(s.email || "").trim().toLowerCase(),
               deactivated_at: String(s.deactivated_at || new Date().toISOString().slice(0, 10))
@@ -20551,7 +20621,42 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-08）｜業績預測輸入框與跳格修復、雙模式同步與中分類三碼浮動說明</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-08）｜職務分類篩選、發票兩表極簡整合、三段注文殘、雙模式刪除與全域 Ctrl+Z 復原</span>
+        <span class="help-changelog-tag">最新版本・業務名冊與預測架構重大升級</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>人員職務正式落地</strong>：過去業績預測下拉選單混入主管（曾維崧）、助理（黃綉雯）與其他人員（黃信友），缺乏可維護的篩選依據；本次於人員管理新增「職務」欄（<code>業務 / 主管 / 助理 / 其他</code>），使業績預測名單與全區彙整僅納入「業務」職務人員。<br>
+          2. <strong>匯入極簡化與注文殘三段細分</strong>：將底數匯入簡化為兩表（含客戶與月份明細之發票實績 ＋ 客戶注文殘），發票檔自動同步拆出「年度銷售實績」與「上個月實績」，注文殘依「預定交期」拆為「次月注文殘／次次月注文殘／後續注文殘」，並透過客戶簡稱自動對齊消除重複。<br>
+          3. <strong>簡易填寫與 Excel 總表雙向一致</strong>：新增簡易填寫「刪除客戶」與「刪除產品」按鈕（含二次確認）、移除 Excel 總表上方紅框冗餘提示、修正 Excel 刪除客戶未同步至簡易模式之殘留問題，並將 <code>Ctrl+Z / Ctrl+Y</code> 復原與重做支援擴大至整個業績預測模組。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>cloud_backend/cloud_gateway.gs</code>：<code>REGIONAL_SHEET_HEADERS</code> 擴充第 7 欄（G 欄：<code>職務</code>，A～F 欄完全不移位），新增 <code>normalizeCloudDuty</code>，並更新 <code>ensureRegionalWhitelistSheets</code>、<code>readFullRosterFromRegionalSheets</code>、<code>normalizeRosterEntry</code> 與 <code>writeRegionSheetRows</code>。<br>
+          2. <code>web/index.html</code> &amp; <code>web/css/style.css</code>：圖二人員表與新增人員彈窗新增「職務」欄（<code>#selectNewSalesDuty</code>）；精簡底數上傳為兩表（<code>.fc-upload-grid-2</code>）；移除 <code>.fc-shortcut-hint</code>；簡易區新增 <code>#btnFcEasyDeleteCust</code> 與刪除確認視窗 <code>#modalConfirmDeleteForecastItem</code>；擴大簡易明細表 8 欄排版。<br>
+          3. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.1.22</code>；新增 <code>normalizeSalesDuty</code>、<code>getForecastEligibleSalespersonsByRegion</code>、<code>resolveCanonicalErpCustName</code>、<code>mergeDuplicateCustKeysOnInvoiceImport</code>；強化 <code>handleUploadInvoiceSheet</code>（三格式自動偵測與負數折讓沖減）、<code>handleUploadBacklogSheet</code>、<code>resolveEffectivePrevYmForSalesNodes</code>、<code>computeCustProdMetricsK</code>（輸出 <code>annualK / bkM1 / bkM2 / bkFuture</code>）、<code>buildEasyCustomerSummaries</code>、<code>renderEasyForecastWorkspace</code>、<code>applyMatrixCellMutation</code> 與全域 <code>Ctrl+Z/Y</code> 鍵盤監聽。<br>
+          4. <code>web/sw.js</code>：更新離線快取版本 <code>CACHE_NAME</code> 至 <code>shihlin-fa-pwa-v1.1.22</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>職務白名單與主管安全落點</strong>：後端與前端僅允許 <code>業務 / 主管 / 助理 / 其他</code> 四種合法值，預設 <code>曾維崧=主管</code>、<code>黃綉雯=助理</code>、<code>黃信友=其他</code>、其餘為 <code>業務</code>；當主管開啟業績預測且未出現在業務選單時，自動安全落點於「全體彙整總覽」並保有匯入權限。<br>
+          2. <strong>發票兩表單位與折讓口徑</strong>：發票實績「萬元」乘以 10,000 換算元且完整保留負數銷貨折讓，僅保留最新參考年度與跨年 12 月銜接月避免雲端 JSON 膨脹；「上月實績」自動優先抓最近完整結帳月份，避免誤抓當月未結帳半套數字。<br>
+          3. <strong>三段注文殘分桶口徑</strong>：<code>次月注文殘</code> 納入 <code>預定交期 &lt;= 預測次月</code>（含逾期與未填交期）；<code>次次月注文殘</code> 取 <code>預定交期 === 預測次次月</code>；<code>後續注文殘</code> 彙總所有 <code>預定交期 &gt; 預測次次月</code> 之未來欠貨。<br>
+          4. <strong>雙模式同步刪除與跨業務復原隔離</strong>：刪除動作須經 Fluent 二次確認視窗，並透過 <code>hidden_customers</code>／<code>hidden_prod_keys</code> 同步隱藏 ERP 底數列，支援 <code>Ctrl+Z</code> 一鍵還原；切換業務帳號或檢視對象時，<code>clearForecastUIState</code> 與 <code>reloadAndRenderForecastAll</code> 強制清空復原堆疊，嚴防跨業務機密外洩。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 請務必將新版 <code>cloud_backend/cloud_gateway.gs</code> 同步貼回 Google Apps Script 並執行「部署新版本」，Google 白名單試算表才會正式建立並持久化 G 欄「職務」；在雲端腳本更新前，前端仍會以預設規則（曾維崧／黃綉雯／黃信友）正常過濾運作。<br>
+          2. <code>handleUploadInvoiceSheet</code> 同時相容「原始明細（含年與月份）」、「多月份客戶樞紐表」與「舊版無客戶樞紐表」，未來匯出發票實績 Excel 時無須固定單一分頁名稱。<br>
+          3. 本說明文字嚴格不含任何密碼、金鑰、私人信箱或內部伺服器位址。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.1.21（2026-12-08）｜業績預測輸入框與跳格修復、雙模式同步與中分類三碼浮動說明</span>
         <span class="help-changelog-tag">最新版本・業績預測操作與分類精修</span>
       </div>
       <div class="help-changelog-grid">
@@ -28435,6 +28540,14 @@ document.addEventListener("DOMContentLoaded", () => {
     const statAnnual = document.getElementById("fcStatAnnual");
     const statBacklog = document.getElementById("fcStatBacklog");
     const summaryBanner = document.getElementById("fcImportSummaryBanner");
+    const btnEasyDeleteCust = document.getElementById("btnFcEasyDeleteCust");
+    const modalDeleteFcItem = document.getElementById("modalConfirmDeleteForecastItem");
+    const elDeleteFcTitle = document.getElementById("fcDeleteConfirmTitle");
+    const elDeleteFcMsg = document.getElementById("fcDeleteConfirmMsg");
+    const btnCloseDeleteFcModal = document.getElementById("btnCloseDeleteFcItemModal");
+    const btnCancelDeleteFcItem = document.getElementById("btnCancelDeleteFcItem");
+    const btnConfirmDeleteFcItem = document.getElementById("btnConfirmDeleteFcItem");
+    let pendingDeleteFcAction = null;
 
     const matrixBox = document.getElementById("fcMatrixContainer");
     const btnAutofillBacklog = document.getElementById("btnFcAutofillBacklog");
@@ -28613,7 +28726,9 @@ document.addEventListener("DOMContentLoaded", () => {
           top28_names: null,
           new5_rows: new Array(5).fill(null).map(() => ({ customer_name: "", by_prod: {} })),
           m2_by_prod: {},
-          m3_by_prod: {}
+          m3_by_prod: {},
+          hidden_customers: [],
+          hidden_prod_keys: []
         };
       }
       const ms = fcUserDraft.matrix_sheet;
@@ -28639,6 +28754,8 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       if (!ms.m2_by_prod || typeof ms.m2_by_prod !== "object") ms.m2_by_prod = {};
       if (!ms.m3_by_prod || typeof ms.m3_by_prod !== "object") ms.m3_by_prod = {};
+      if (!Array.isArray(ms.hidden_customers)) ms.hidden_customers = [];
+      if (!Array.isArray(ms.hidden_prod_keys)) ms.hidden_prod_keys = [];
       return ms;
     }
 
@@ -28649,6 +28766,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!Array.isArray(ms.top28_names)) {
         ms.top28_names = new Array(28).fill("");
       }
+      const hiddenSet = new Set(ms.hidden_customers || []);
       const existingSet = new Set([
         ...ms.top28_names.map(n => String(n || "").trim()),
         ...ms.new5_rows.map(nr => String(nr?.customer_name || "").trim())
@@ -28656,7 +28774,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
       Object.keys(fcUserDraft.cust_forecasts || {}).forEach(k => {
         const cName = String(k.split("||")[0] || "").trim();
-        if (!cName || existingSet.has(cName)) return;
+        if (!cName || existingSet.has(cName) || hiddenSet.has(cName)) return;
         const emptyTopIdx = ms.top28_names.findIndex(n => !String(n || "").trim());
         if (emptyTopIdx >= 0) {
           ms.top28_names[emptyTopIdx] = cName;
@@ -28723,15 +28841,16 @@ document.addEventListener("DOMContentLoaded", () => {
         selMgrScope.classList.toggle("hidden", !isMgr);
         if (isMgr) {
           const prevVal = selMgrScope.value;
-          const scopedList = getOrderedSalespersonsByRegion(regionScope);
-          const salesList = scopedList.length > 0 ? scopedList : getOrderedSalespersons();
+          const scopedList = getForecastEligibleSalespersonsByRegion(regionScope);
+          const fallbackAllEligible = getOrderedSalespersons().filter(s => normalizeSalesDuty(s.duty, s.name) === "業務");
+          const salesList = scopedList.length > 0 ? scopedList : fallbackAllEligible;
           selMgrScope.innerHTML =
             `<option value="ALL">${escapeHtml(regionScope)}全體彙整總覽</option>` +
             salesList.map(s => `<option value="${escapeHtml(s.name)}">${escapeHtml(s.name)}</option>`).join("");
           if (prevVal === "ALL" || salesList.some(s => s.name === prevVal)) {
             selMgrScope.value = prevVal;
           } else {
-            selMgrScope.value = isAdmin ? "ALL" : curActiveSales;
+            selMgrScope.value = (!isAdmin && salesList.some(s => s.name === curActiveSales)) ? curActiveSales : "ALL";
           }
         }
       }
@@ -28889,9 +29008,13 @@ document.addEventListener("DOMContentLoaded", () => {
     function refreshErpImportStatusFromCache(targetBaseObj = null) {
       const stats = summarizeErpBaseStats(targetBaseObj || fcErpBaseCache);
       if (statInvoice) {
-        statInvoice.textContent = stats.invSalesCount > 0
-          ? `已載入（${stats.invSalesCount} 位業務，合計 ${stats.invSumK.toLocaleString()} 千元）`
-          : "尚未匯入";
+        if (stats.invSalesCount > 0 || stats.annCustCount > 0) {
+          const custPart = stats.annCustCount > 0 ? `${stats.annCustCount.toLocaleString()} 家客戶，` : "";
+          const annPart = stats.annSumK > 0 ? `／年度 ${stats.annSumK.toLocaleString()} 千元` : "";
+          statInvoice.textContent = `已載入（${custPart}${stats.invSalesCount} 位業務，上月合計 ${stats.invSumK.toLocaleString()} 千元${annPart}）`;
+        } else {
+          statInvoice.textContent = "尚未匯入";
+        }
       }
       if (statAnnual) {
         statAnnual.textContent = stats.annCustCount > 0
@@ -28907,7 +29030,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const curTxt = String(summaryBanner.textContent || "");
         const hasAny = stats.invSalesCount > 0 || stats.annCustCount > 0 || stats.bkCustCount > 0;
         if (hasAny && (!curTxt || curTxt.includes("目前尚未匯入報表") || curTxt.startsWith("[已載入底數]"))) {
-          summaryBanner.textContent = `[已載入底數] 共 ${stats.salesCount} 位業務｜發票 ${stats.invSumK.toLocaleString()} 千元｜年度銷售 ${stats.annCustCount.toLocaleString()} 家 (${stats.annSumK.toLocaleString()} 千元)｜注文殘 ${stats.bkCustCount.toLocaleString()} 家 (${stats.bkSumK.toLocaleString()} 千元)`;
+          summaryBanner.textContent = `[已載入底數] 共 ${stats.salesCount} 位業務｜發票上月 ${stats.invSumK.toLocaleString()} 千元（年度 ${stats.annCustCount.toLocaleString()} 家 ${stats.annSumK.toLocaleString()} 千元）｜注文殘 ${stats.bkCustCount.toLocaleString()} 家 (${stats.bkSumK.toLocaleString()} 千元)`;
           summaryBanner.classList.add("is-ok");
         } else if (!hasAny && curTxt.startsWith("[已載入底數]")) {
           summaryBanner.textContent = "目前尚未匯入報表，請選取上方真實報表檔案進行匯入。";
@@ -28926,7 +29049,7 @@ document.addEventListener("DOMContentLoaded", () => {
         throw new Error("寫入本機暫存失敗");
       }
       const stats = summarizeErpBaseStats(basePayload);
-      const healthSuffix = `｜目前三表合計：${stats.salesCount} 位業務、發票 ${stats.invSumK.toLocaleString()} 千元、銷售 ${stats.annCustCount.toLocaleString()} 家 (${stats.annSumK.toLocaleString()} 千元)、注文殘 ${stats.bkCustCount.toLocaleString()} 家 (${stats.bkSumK.toLocaleString()} 千元)`;
+      const healthSuffix = `｜目前底數合計：${stats.salesCount} 位業務、發票上月 ${stats.invSumK.toLocaleString()} 千元（年度 ${stats.annCustCount.toLocaleString()} 家 ${stats.annSumK.toLocaleString()} 千元）、注文殘 ${stats.bkCustCount.toLocaleString()} 家 (${stats.bkSumK.toLocaleString()} 千元)`;
 
       if (window.__shihlinDataGateway) {
         const cfg = window.__shihlinDataGateway.getConfig();
@@ -28963,59 +29086,323 @@ document.addEventListener("DOMContentLoaded", () => {
       return { cloudOk: true };
     }
 
-    // 解析【圖三：發票實績（萬元）】樞紐表
+    // 統一客戶簡稱與全稱（解決發票實績 4 字簡稱與注文殘公司全稱不一致造成的重複列問題）
+    function resolveCanonicalErpCustName(salesNode, rawFullCust, rawShortCust = "") {
+      const full = String(rawFullCust || "").trim();
+      const short = String(rawShortCust || "").trim();
+      if (!full && !short) return "";
+      const custs = salesNode?.customers || {};
+      if (short && custs[short]) return short;
+      if (full && custs[full]) return full;
+      const existingKeys = Object.keys(custs);
+      for (const k of existingKeys) {
+        if (!k || k.length < 2) continue;
+        if (short && short.length >= 2 && (k.startsWith(short) || short.startsWith(k))) return k;
+        if (full && full.length >= 2 && (k.startsWith(full) || full.startsWith(k))) return k;
+      }
+      return short || full;
+    }
+
+    // 匯入發票簡稱客戶時，若同業務底下已有舊注文殘的全稱鍵名，自動併入簡稱客戶並清除重複鍵
+    function mergeDuplicateCustKeysOnInvoiceImport(salesNode, shortCustName) {
+      const custs = salesNode?.customers;
+      if (!custs || !shortCustName || shortCustName.length < 2) return;
+      const targetCust = custs[shortCustName];
+      if (!targetCust) return;
+      Object.keys(custs).forEach(oldKey => {
+        if (oldKey === shortCustName) return;
+        if (oldKey.startsWith(shortCustName) && oldKey.length > shortCustName.length) {
+          const oldObj = custs[oldKey];
+          Object.keys(oldObj?.by_prod || {}).forEach(pCode => {
+            const oldBk = oldObj.by_prod[pCode]?.backlog_ym_twd || {};
+            const hasBk = Object.keys(oldBk).some(ym => (Number(oldBk[ym]) || 0) > 0);
+            if (!hasBk) return;
+            const destP = ensureCustProdNode(salesNode, shortCustName, pCode);
+            Object.keys(oldBk).forEach(ym => {
+              destP.backlog_ym_twd[ym] = (destP.backlog_ym_twd[ym] || 0) + (Number(oldBk[ym]) || 0);
+            });
+          });
+          delete custs[oldKey];
+        }
+      });
+    }
+
+    // 解析【發票實績（萬元）】：自動識別「含客戶各月明細 / 多月客戶樞紐 / 舊版彙總樞紐」，一份同時供應年度與上月實績
     async function handleUploadInvoiceSheet(file) {
       const parsed = await parseExcelOrCsvFileInBrowser(file);
-      const findInvoiceHeader = rowsList => {
+      const findRawDetailHeader = rowsList => {
+        for (let r = 0; r < Math.min(15, rowsList.length); r++) {
+          const row = rowsList[r] || [];
+          const yI = row.findIndex(c => String(c || "").trim() === "年");
+          const mI = row.findIndex(c => String(c || "").trim() === "月份" || String(c || "").trim() === "月");
+          const pI = row.findIndex(c => String(c || "").includes("產品別"));
+          const cI = row.findIndex(c => String(c || "").trim() === "客戶" || String(c || "").includes("客戶名稱"));
+          const aI = row.findIndex(c => String(c || "").includes("銷貨金額") || String(c || "").includes("金額"));
+          const sI = row.findIndex(c => String(c || "").includes("營業員"));
+          if (yI >= 0 && mI >= 0 && pI >= 0 && cI >= 0 && aI >= 0 && sI >= 0) {
+            return { mode: "raw_detail", headerIdx: r, cYear: yI, cMonth: mI, cProd: pI, cCust: cI, cAmt: aI, cSales: sI };
+          }
+        }
+        return null;
+      };
+      const findCustPivotHeader = rowsList => {
+        for (let r = 0; r < Math.min(25, rowsList.length); r++) {
+          const row = rowsList[r] || [];
+          const sI = row.findIndex(c => String(c || "").includes("營業員"));
+          const cI = row.findIndex(c => String(c || "").trim() === "客戶" || String(c || "").includes("客戶名稱"));
+          const pI = row.findIndex(c => String(c || "").includes("產品別"));
+          if (sI >= 0 && cI >= 0 && pI >= 0) {
+            const monthCols = [];
+            for (let c = pI + 1; c < row.length; c++) {
+              const cellTxt = String(row[c] || "").trim();
+              if (cellTxt.includes("總計") || cellTxt.includes("合計")) break;
+              const mHit = cellTxt.match(/^0?([1-9]|1[0-2])月?$/);
+              if (mHit) {
+                monthCols.push({ colIdx: c, mo: parseInt(mHit[1], 10) });
+              }
+            }
+            if (monthCols.length > 0) {
+              let pivotYear = new Date().getFullYear();
+              for (let rr = 0; rr < r; rr++) {
+                const topRow = rowsList[rr] || [];
+                if (String(topRow[0] || "").trim() === "年" && /^\d{4}$/.test(String(topRow[1] || "").trim())) {
+                  pivotYear = parseInt(String(topRow[1]).trim(), 10);
+                  break;
+                }
+              }
+              return { mode: "cust_pivot", headerIdx: r, cSales: sI, cCust: cI, cProd: pI, monthCols, pivotYear };
+            }
+          }
+        }
+        return null;
+      };
+      const findLegacyPivotHeader = rowsList => {
         for (let r = 0; r < Math.min(25, rowsList.length); r++) {
           const row = rowsList[r] || [];
           const sIdx = row.findIndex(c => String(c || "").includes("營業員"));
           const pIdx = row.findIndex(c => String(c || "").includes("產品別"));
           if (sIdx >= 0 && pIdx >= 0) {
             const totIdx = row.findIndex(c => String(c || "").includes("總計"));
-            return { headerIdx: r, colSales: sIdx, colProd: pIdx, colAmt: totIdx > pIdx + 1 ? totIdx - 1 : pIdx + 1 };
+            return { mode: "legacy_pivot", headerIdx: r, colSales: sIdx, colProd: pIdx, colAmt: totIdx > pIdx + 1 ? totIdx - 1 : pIdx + 1 };
           }
         }
         return null;
       };
-      const rows = pickMatchingErpSheetRows(parsed, ["發票實績", "發票"], r => !!findInvoiceHeader(r));
-      const hdr = findInvoiceHeader(rows);
-      if (!hdr) throw new Error("找不到「營業員」與「產品別」標題列，請確認是否為發票實績報表");
-      const { headerIdx, colSales, colProd, colAmt } = hdr;
+
+      const sheetNames = Array.isArray(parsed?.sheetNames) ? parsed.sheetNames : [];
+      const sheets = parsed?.sheets || {};
+      let selectedRows = null;
+      let hdr = null;
+      const detectors = [findRawDetailHeader, findCustPivotHeader, findLegacyPivotHeader];
+      for (const detect of detectors) {
+        for (const sName of sheetNames) {
+          const rList = sheets[sName];
+          const hit = Array.isArray(rList) ? detect(rList) : null;
+          if (hit) {
+            selectedRows = rList;
+            hdr = hit;
+            break;
+          }
+        }
+        if (hdr) break;
+      }
+      if (!hdr && Array.isArray(parsed?.firstSheetRows)) {
+        for (const detect of detectors) {
+          const hit = detect(parsed.firstSheetRows);
+          if (hit) {
+            selectedRows = parsed.firstSheetRows;
+            hdr = hit;
+            break;
+          }
+        }
+      }
+      if (!hdr || !selectedRows) {
+        throw new Error("找不到「營業員、產品別」與實績金額標題列，請確認是否為發票實績報表");
+      }
 
       const fullBase = await fetchFullErpBaseForManagerUpload();
       const baseMap = fullBase.base_by_sales;
-      // 只重置發票核對欄，完整保留既有客戶銷售實績與注文殘
-      Object.values(baseMap).forEach(sn => { sn.invoice_prev_by_prod = {}; });
 
-      let lastSalesRaw = "";
-      let countRows = 0;
-      let sumK = 0;
-      for (let r = headerIdx + 1; r < rows.length; r++) {
-        const row = rows[r] || [];
-        const rawS = String(row[colSales] || "").trim();
-        const rawP = String(row[colProd] || "").trim();
-        if (rawS.includes("合計") || rawS.includes("總計") || rawP.includes("合計") || rawP.includes("總計")) {
-          continue;
+      if (hdr.mode === "legacy_pivot") {
+        // 舊版無客戶明細樞紐表：僅更新發票核對欄，保留既有客戶年度銷售與注文殘
+        Object.values(baseMap).forEach(sn => { sn.invoice_prev_by_prod = {}; });
+        let lastSalesRaw = "";
+        let countRows = 0;
+        let sumK = 0;
+        for (let r = hdr.headerIdx + 1; r < selectedRows.length; r++) {
+          const row = selectedRows[r] || [];
+          const rawS = String(row[hdr.colSales] || "").trim();
+          const rawP = String(row[hdr.colProd] || "").trim();
+          if (rawS.includes("合計") || rawS.includes("總計") || rawP.includes("合計") || rawP.includes("總計")) {
+            continue;
+          }
+          if (rawS) lastSalesRaw = rawS;
+          if (!lastSalesRaw || !rawP) continue;
+          const canonicalSales = mapRawErpSalesToCanonical(lastSalesRaw);
+          const pCode = mapRawProductToForecastCol(rawP);
+          const wanVal = cleanNumCell(row[hdr.colAmt]);
+          if (!canonicalSales || !pCode || wanVal === 0) continue;
+          const kVal = Math.round(wanVal * 10);
+          const sNode = ensureSalesErpNode(baseMap, canonicalSales);
+          sNode.invoice_prev_by_prod[pCode] = (sNode.invoice_prev_by_prod[pCode] || 0) + kVal;
+          sumK += kVal;
+          countRows++;
         }
-        if (rawS) lastSalesRaw = rawS;
-        if (!lastSalesRaw || !rawP) continue;
-
-        const canonicalSales = mapRawErpSalesToCanonical(lastSalesRaw);
-        const pCode = mapRawProductToForecastCol(rawP);
-        const wanVal = cleanNumCell(row[colAmt]);
-        if (!canonicalSales || !pCode || wanVal === 0) continue;
-
-        const kVal = Math.round(wanVal * 10); // 萬元 × 10 = 千元
-        const sNode = ensureSalesErpNode(baseMap, canonicalSales);
-        sNode.invoice_prev_by_prod[pCode] = (sNode.invoice_prev_by_prod[pCode] || 0) + kVal;
-        sumK += kVal;
-        countRows++;
+        fullBase.updated_at = new Date().toISOString();
+        if (statInvoice) statInvoice.textContent = `已解析 ${countRows} 筆（合計 ${sumK.toLocaleString()} 千元）`;
+        await persistErpBaseToStoreAndCloud(fullBase, `[匯入成功] 發票實績已轉換為千元並與現有底數合併（共 ${countRows} 筆明細，總計 ${sumK.toLocaleString()} 千元）。`);
+        await reloadAndRenderForecastAll();
+        return;
       }
 
+      // 含客戶各月明細之新版發票實績（raw_detail / cust_pivot）：重置發票與年度實績，100% 保留既有注文殘
+      Object.values(baseMap).forEach(sNode => {
+        sNode.invoice_prev_by_prod = {};
+        Object.keys(sNode.customers || {}).forEach(cName => {
+          const cObj = sNode.customers[cName];
+          cObj.annual_total = 0;
+          let hasBacklog = false;
+          Object.values(cObj.by_prod || {}).forEach(pNode => {
+            pNode.annual_twd = 0;
+            pNode.by_ym_twd = {};
+            if (Object.values(pNode.backlog_ym_twd || {}).some(v => (Number(v) || 0) > 0)) {
+              hasBacklog = true;
+            }
+          });
+          if (!hasBacklog) delete sNode.customers[cName];
+        });
+      });
+
+      let countRows = 0;
+      let totalAnnualTwd = 0;
+      let targetAnnualYear = new Date().getFullYear();
+      const touchedCustsBySales = new Map();
+
+      if (hdr.mode === "raw_detail") {
+        let detectedMaxYr = 0;
+        for (let r = hdr.headerIdx + 1; r < selectedRows.length; r++) {
+          const yNum = parseInt(String(selectedRows[r]?.[hdr.cYear] || "").trim(), 10);
+          if (yNum >= 2000 && yNum <= 2100 && yNum > detectedMaxYr) detectedMaxYr = yNum;
+        }
+        if (detectedMaxYr > 0) targetAnnualYear = detectedMaxYr;
+
+        for (let r = hdr.headerIdx + 1; r < selectedRows.length; r++) {
+          const row = selectedRows[r] || [];
+          const yr = parseInt(String(row[hdr.cYear] || "").trim(), 10);
+          const mo = parseInt(String(row[hdr.cMonth] || "").trim(), 10);
+          if (!yr || mo < 1 || mo > 12) continue;
+          // 只收錄最新參考年度與跨年銜接月（去年 12 月），確保雲端 JSON 輕巧不爆量
+          const isCurrentYr = yr === targetAnnualYear;
+          const isCarryDec = yr === targetAnnualYear - 1 && mo === 12;
+          if (!isCurrentYr && !isCarryDec) continue;
+
+          const salesName = mapRawErpSalesToCanonical(row[hdr.cSales]);
+          const custName = String(row[hdr.cCust] || "").trim();
+          const prodCode = mapRawProductToForecastCol(row[hdr.cProd]);
+          const wanVal = cleanNumCell(row[hdr.cAmt]);
+          if (!salesName || !custName || !prodCode || wanVal === 0) continue;
+
+          const ym = `${yr}-${String(mo).padStart(2, "0")}`;
+          const twdVal = Math.round(wanVal * 10000);
+          const sNode = ensureSalesErpNode(baseMap, salesName);
+          const pNode = ensureCustProdNode(sNode, custName, prodCode);
+          pNode.by_ym_twd[ym] = (pNode.by_ym_twd[ym] || 0) + twdVal;
+          if (isCurrentYr) {
+            pNode.annual_twd = (pNode.annual_twd || 0) + twdVal;
+            sNode.customers[custName].annual_total = (sNode.customers[custName].annual_total || 0) + twdVal;
+            totalAnnualTwd += twdVal;
+          }
+          if (!touchedCustsBySales.has(salesName)) touchedCustsBySales.set(salesName, new Set());
+          touchedCustsBySales.get(salesName).add(custName);
+          countRows++;
+        }
+      } else {
+        targetAnnualYear = hdr.pivotYear;
+        let lastSalesRaw = "";
+        let lastCustRaw = "";
+        for (let r = hdr.headerIdx + 1; r < selectedRows.length; r++) {
+          const row = selectedRows[r] || [];
+          const rawS = String(row[hdr.cSales] || "").trim();
+          const rawC = String(row[hdr.cCust] || "").trim();
+          const rawP = String(row[hdr.cProd] || "").trim();
+          if (rawS.includes("合計") || rawS.includes("總計")) {
+            lastSalesRaw = "";
+            lastCustRaw = "";
+            continue;
+          }
+          if (rawS) {
+            lastSalesRaw = rawS;
+            lastCustRaw = "";
+          }
+          if (rawC.includes("合計") || rawC.includes("總計")) {
+            lastCustRaw = "";
+            continue;
+          }
+          if (rawC) lastCustRaw = rawC;
+          if (!lastSalesRaw || !lastCustRaw || !rawP || rawP.includes("合計") || rawP.includes("總計")) continue;
+
+          const salesName = mapRawErpSalesToCanonical(lastSalesRaw);
+          const prodCode = mapRawProductToForecastCol(rawP);
+          if (!salesName || !prodCode) continue;
+
+          let rowTouched = false;
+          hdr.monthCols.forEach(({ colIdx, mo }) => {
+            const wanVal = cleanNumCell(row[colIdx]);
+            if (wanVal === 0) return;
+            const ym = `${targetAnnualYear}-${String(mo).padStart(2, "0")}`;
+            const twdVal = Math.round(wanVal * 10000);
+            const sNode = ensureSalesErpNode(baseMap, salesName);
+            const pNode = ensureCustProdNode(sNode, lastCustRaw, prodCode);
+            pNode.by_ym_twd[ym] = (pNode.by_ym_twd[ym] || 0) + twdVal;
+            pNode.annual_twd = (pNode.annual_twd || 0) + twdVal;
+            sNode.customers[lastCustRaw].annual_total = (sNode.customers[lastCustRaw].annual_total || 0) + twdVal;
+            totalAnnualTwd += twdVal;
+            rowTouched = true;
+          });
+          if (rowTouched) {
+            if (!touchedCustsBySales.has(salesName)) touchedCustsBySales.set(salesName, new Set());
+            touchedCustsBySales.get(salesName).add(lastCustRaw);
+            countRows++;
+          }
+        }
+      }
+
+      // 合併可能與舊注文殘全稱重疊之客戶名稱，並回寫各業務上個月完整結帳實績合計
+      touchedCustsBySales.forEach((cSet, sName) => {
+        const sNode = baseMap[sName];
+        if (!sNode) return;
+        cSet.forEach(cName => mergeDuplicateCustKeysOnInvoiceImport(sNode, cName));
+      });
+
+      const curM1 = inTargetMonth.value || defaultNextMonth;
+      const effectivePrevYm = resolveEffectivePrevYmForSalesNodes(Object.values(baseMap), curM1);
+      let prevMonthSumK = 0;
+      Object.values(baseMap).forEach(sNode => {
+        sNode.invoice_prev_by_prod = {};
+        const prodTwdAcc = {};
+        Object.values(sNode.customers || {}).forEach(cObj => {
+          Object.keys(cObj.by_prod || {}).forEach(pCode => {
+            const vTwd = Number(cObj.by_prod[pCode]?.by_ym_twd?.[effectivePrevYm]) || 0;
+            if (vTwd !== 0) {
+              prodTwdAcc[pCode] = (prodTwdAcc[pCode] || 0) + vTwd;
+            }
+          });
+        });
+        Object.keys(prodTwdAcc).forEach(pCode => {
+          const kVal = Math.round(prodTwdAcc[pCode] / 1000);
+          if (kVal !== 0) {
+            sNode.invoice_prev_by_prod[pCode] = kVal;
+            prevMonthSumK += kVal;
+          }
+        });
+      });
+
       fullBase.updated_at = new Date().toISOString();
-      if (statInvoice) statInvoice.textContent = `已解析 ${countRows} 筆（合計 ${sumK.toLocaleString()} 千元）`;
-      await persistErpBaseToStoreAndCloud(fullBase, `[匯入成功] 發票實績已轉換為千元並與現有底數合併（共 ${countRows} 筆明細，總計 ${sumK.toLocaleString()} 千元）。`);
+      const totalAnnualK = Math.round(totalAnnualTwd / 1000);
+      if (statInvoice) {
+        statInvoice.textContent = `已解析 ${countRows.toLocaleString()} 筆（${targetAnnualYear} 年度 ${totalAnnualK.toLocaleString()} 千元｜上月 ${prevMonthSumK.toLocaleString()} 千元）`;
+      }
+      await persistErpBaseToStoreAndCloud(fullBase, `[匯入成功] 發票實績已依業務／客戶／月份歸戶（${countRows.toLocaleString()} 筆，${targetAnnualYear} 年度 ${totalAnnualK.toLocaleString()} 千元，上月實績 ${prevMonthSumK.toLocaleString()} 千元）。`);
       await reloadAndRenderForecastAll();
     }
 
@@ -29090,13 +29477,20 @@ document.addEventListener("DOMContentLoaded", () => {
       await reloadAndRenderForecastAll();
     }
 
-    // 解析【圖五：客戶注文殘（元）】未交訂單明細表
+    // 解析【客戶注文殘（元）】未交訂單明細表（自動對齊客戶簡稱並保留預定交期月份）
     async function handleUploadBacklogSheet(file) {
       const parsed = await parseExcelOrCsvFileInBrowser(file);
       const findBacklogHeader = rowsList => {
         for (let r = 0; r < Math.min(15, rowsList.length); r++) {
           const row = rowsList[r] || [];
           const custI = row.findIndex(x => String(x || "").trim() === "客戶" || String(x || "").includes("客戶名稱"));
+          let shortCustI = -1;
+          for (let ci = row.length - 1; ci > custI; ci--) {
+            if (String(row[ci] || "").trim() === "客戶") {
+              shortCustI = ci;
+              break;
+            }
+          }
           const pI = row.findIndex(x => String(x || "").includes("產品別"));
           const sI = row.findIndex(x => String(x || "").includes("營業員"));
           const amtI = row.findIndex(x => String(x || "").includes("欠貨金額") || String(x || "").includes("未交金額"));
@@ -29104,6 +29498,7 @@ document.addEventListener("DOMContentLoaded", () => {
             return {
               headerIdx: r,
               cCust: custI,
+              cCustShort: shortCustI,
               cProd: pI,
               cSales: sI,
               cAmt: amtI,
@@ -29118,7 +29513,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!hdr) {
         throw new Error("找不到「客戶、產品別、欠貨金額、營業員」標題列，請確認是否為客戶注文殘明細表");
       }
-      const { headerIdx, cCust, cProd, cDue, cAmt, cSales } = hdr;
+      const { headerIdx, cCust, cCustShort, cProd, cDue, cAmt, cSales } = hdr;
 
       const fullBase = await fetchFullErpBaseForManagerUpload();
       const baseMap = fullBase.base_by_sales;
@@ -29137,14 +29532,16 @@ document.addEventListener("DOMContentLoaded", () => {
       for (let r = headerIdx + 1; r < rows.length; r++) {
         const row = rows[r] || [];
         const salesName = mapRawErpSalesToCanonical(row[cSales]);
-        const custName = String(row[cCust] || "").trim();
+        const fullCust = String(row[cCust] || "").trim();
+        const shortCust = cCustShort >= 0 ? String(row[cCustShort] || "").trim() : "";
         const prodCode = mapRawProductToForecastCol(row[cProd]);
         const amtTwd = cleanNumCell(row[cAmt]);
-        if (!salesName || !custName || !prodCode || amtTwd <= 0) continue;
+        if (!salesName || (!fullCust && !shortCust) || !prodCode || amtTwd <= 0) continue;
 
         const dueYm = (cDue >= 0 ? parseErpCellToYm(row[cDue]) : "") || curM1;
         const sNode = ensureSalesErpNode(baseMap, salesName);
-        const pNode = ensureCustProdNode(sNode, custName, prodCode);
+        const canonicalCust = resolveCanonicalErpCustName(sNode, fullCust, shortCust);
+        const pNode = ensureCustProdNode(sNode, canonicalCust, prodCode);
         pNode.backlog_ym_twd[dueYm] = (pNode.backlog_ym_twd[dueYm] || 0) + amtTwd;
         totalBacklogTwd += amtTwd;
         rowCnt++;
@@ -29162,50 +29559,64 @@ document.addEventListener("DOMContentLoaded", () => {
       showAuthToast("已停用範例測試底數，請直接匯入真實 ERP 報表");
     }
 
-    // 取得目前資料內最適合當作「前期實績」的結帳月份（若預測前一個月尚未有銷售明細，自動取最新已結帳月份）
+    // 取得目前資料內最適合當作「上個月實績」的完整結帳月份（自動避開尚未結帳之當月半套資料）
     function resolveEffectivePrevYmForSalesNodes(salesNodesList, m1Ym) {
+      const now = new Date();
+      const todayYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+      const prevClosedYm = shiftYearMonth(todayYm, -1);
       const expectedPrevYm = shiftYearMonth(m1Ym, -1);
-      const availYms = new Set();
+      const preferredCapYm = expectedPrevYm >= todayYm ? prevClosedYm : expectedPrevYm;
+
+      const closedYms = new Set();
+      const allCandidateYms = new Set();
       (salesNodesList || []).forEach(sNode => {
         Object.values(sNode?.customers || {}).forEach(cObj => {
           Object.values(cObj?.by_prod || {}).forEach(pNode => {
             Object.keys(pNode?.by_ym_twd || {}).forEach(ym => {
-              if (/^\d{4}-\d{2}$/.test(ym) && ym <= expectedPrevYm) availYms.add(ym);
+              if (!/^\d{4}-\d{2}$/.test(ym)) return;
+              if (ym <= preferredCapYm) closedYms.add(ym);
+              if (ym <= expectedPrevYm) allCandidateYms.add(ym);
             });
           });
         });
       });
-      if (availYms.has(expectedPrevYm)) return expectedPrevYm;
-      if (availYms.size > 0) {
-        return Array.from(availYms).sort().pop();
-      }
-      return expectedPrevYm;
+      if (closedYms.has(preferredCapYm)) return preferredCapYm;
+      if (closedYms.size > 0) return Array.from(closedYms).sort().pop();
+      if (allCandidateYms.has(expectedPrevYm)) return expectedPrevYm;
+      if (allCandidateYms.size > 0) return Array.from(allCandidateYms).sort().pop();
+      return preferredCapYm;
     }
 
-    // 計算單一客戶產品在指定預測月份 M1 / M2 / M3 的參考指標（單位：千元）
+    // 計算單一客戶產品在指定預測月份 M1 / M2 / 後續 的參考指標（單位：千元）
     function computeCustProdMetricsK(pNode, m1Ym, effectivePrevYm = "") {
       const prevYm = effectivePrevYm || shiftYearMonth(m1Ym, -1);
       const m2Ym = shiftYearMonth(m1Ym, 1);
       const m3Ym = shiftYearMonth(m1Ym, 2);
 
       const prevK = Math.round((Number(pNode?.by_ym_twd?.[prevYm]) || 0) / 1000);
+      const annualK = Math.round((Number(pNode?.annual_twd) || 0) / 1000);
       const monthKeys = Object.keys(pNode?.by_ym_twd || {}).filter(k => k !== "UNKNOWN");
       const divisor = Math.max(1, monthKeys.length || 12);
       const avgK = Math.round(((Number(pNode?.annual_twd) || 0) / divisor) / 1000);
 
-      // M1 注文殘包含交期 <= M1 的未交欠貨餘額，避免漏計待出訂單
+      // 依預定交期切分三段注文殘：次月（<= M1，含逾期與當月）、次次月（= M2）、後續（> M2 全部）
       let bkM1Twd = 0;
+      let bkFutureTwd = 0;
       Object.keys(pNode?.backlog_ym_twd || {}).forEach(ym => {
-        if (ym <= m1Ym) bkM1Twd += Number(pNode.backlog_ym_twd[ym]) || 0;
+        const val = Number(pNode.backlog_ym_twd[ym]) || 0;
+        if (val <= 0) return;
+        if (ym <= m1Ym) bkM1Twd += val;
+        else if (ym > m2Ym) bkFutureTwd += val;
       });
       const bkM1 = Math.round(bkM1Twd / 1000);
       const bkM2 = Math.round((Number(pNode?.backlog_ym_twd?.[m2Ym]) || 0) / 1000);
       const bkM3 = Math.round((Number(pNode?.backlog_ym_twd?.[m3Ym]) || 0) / 1000);
+      const bkFuture = Math.round(bkFutureTwd / 1000);
 
-      return { prevK, avgK, bkM1, bkM2, bkM3 };
+      return { prevK, annualK, avgK, bkM1, bkM2, bkM3, bkFuture };
     }
 
-    // 建立完整計算模型（同時供應「頂部 KPI 溫度計」、「極簡雙軌填報」與「圖二完整矩陣總表」）
+    // 建立完整計算模型（同時供應「頂部 KPI 溫度計」、「簡易填寫」與「Excel 總表」）
     function buildForecastComputedModel() {
       const scope = getViewingScope();
       const m1 = inTargetMonth.value || defaultNextMonth;
@@ -29213,16 +29624,24 @@ document.addEventListener("DOMContentLoaded", () => {
       const m3 = shiftYearMonth(m1, 2);
 
       const regionScope = getActiveUserRegionScope();
-      const scopedList = getOrderedSalespersonsByRegion(regionScope);
+      const scopedList = getForecastEligibleSalespersonsByRegion(regionScope);
+      const fallbackAllEligible = getOrderedSalespersons().filter(s => normalizeSalesDuty(s.duty, s.name) === "業務");
       const targetSalesList = scope === "ALL"
-        ? (scopedList.length > 0 ? scopedList : getOrderedSalespersons()).map(s => s.name)
+        ? (scopedList.length > 0 ? scopedList : fallbackAllEligible).map(s => s.name)
         : [scope];
 
       const scopedErpNodes = targetSalesList.map(sName => fcErpBaseCache.base_by_sales?.[sName]).filter(Boolean);
       const effectivePrevYm = resolveEffectivePrevYmForSalesNodes(scopedErpNodes, m1);
 
+      const hiddenCustSet = scope !== "ALL" && Array.isArray(fcUserDraft.matrix_sheet?.hidden_customers)
+        ? new Set(fcUserDraft.matrix_sheet.hidden_customers.map(c => String(c || "").trim()).filter(Boolean))
+        : new Set();
+      const hiddenProdSet = scope !== "ALL" && Array.isArray(fcUserDraft.matrix_sheet?.hidden_prod_keys)
+        ? new Set(fcUserDraft.matrix_sheet.hidden_prod_keys.map(k => String(k || "").trim()).filter(Boolean))
+        : new Set();
+
       // 合併所選範圍之客戶實績、注文殘與業務填報值
-      const mergedCustMap = new Map(); // custName -> { annualTotal, byProd: { code -> {prev, avg, bkM1, bkM2, bkM3, estM1, estM2, estM3} } }
+      const mergedCustMap = new Map();
       const activeSimpleRows = [];
       const mergedProjectItems = [];
 
@@ -29235,7 +29654,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
       const ensureProdCell = (cEntry, pCode) => {
         if (!cEntry.byProd[pCode]) {
-          cEntry.byProd[pCode] = { prev: 0, avg: 0, bkM1: 0, bkM2: 0, bkM3: 0, estM1: 0, estM2: 0, estM3: 0 };
+          cEntry.byProd[pCode] = { prev: 0, annual: 0, avg: 0, bkM1: 0, bkM2: 0, bkM3: 0, bkFuture: 0, estM1: 0, estM2: 0, estM3: 0 };
         }
         return cEntry.byProd[pCode];
       };
@@ -29248,27 +29667,31 @@ document.addEventListener("DOMContentLoaded", () => {
 
         if (sNode && sNode.customers) {
           Object.keys(sNode.customers).forEach(cName => {
+            if (hiddenCustSet.has(cName)) return;
             const cSrc = sNode.customers[cName];
             const cDest = ensureCustInMerged(cName);
             cDest.annualTotal += Number(cSrc.annual_total) || 0;
 
             Object.keys(cSrc.by_prod || {}).forEach(pCode => {
+              if (hiddenProdSet.has(`${cName}||${pCode}`)) return;
               const m = computeCustProdMetricsK(cSrc.by_prod[pCode], m1, effectivePrevYm);
               const cell = ensureProdCell(cDest, pCode);
               cell.prev += m.prevK;
+              cell.annual += m.annualK;
               cell.avg += m.avgK;
               cell.bkM1 += m.bkM1;
               cell.bkM2 += m.bkM2;
               cell.bkM3 += m.bkM3;
+              cell.bkFuture += m.bkFuture;
             });
           });
         }
 
-        // 疊加業務在軌道一填寫的預估數值
+        // 疊加業務填寫的客戶產品預估數值
         const cfMap = userFc.cust_forecasts || {};
         Object.keys(cfMap).forEach(key => {
           const [cName, pCode] = key.split("||");
-          if (!cName || !pCode) return;
+          if (!cName || !pCode || hiddenCustSet.has(cName) || hiddenProdSet.has(key)) return;
           const vals = cfMap[key] || {};
           const cDest = ensureCustInMerged(cName);
           const cell = ensureProdCell(cDest, pCode);
@@ -29322,9 +29745,14 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       }
 
+      const new5NamesSet = new Set(
+        scope !== "ALL" && Array.isArray(fcUserDraft.matrix_sheet?.new5_rows)
+          ? fcUserDraft.matrix_sheet.new5_rows.map(nr => String(nr?.customer_name || "").trim()).filter(Boolean)
+          : []
+      );
       const otherRow = { customerName: "其他客戶合計", byProd: {} };
       sortedExistingCusts.forEach(extraCust => {
-        if (top28Names.has(extraCust.customerName)) return;
+        if (top28Names.has(extraCust.customerName) || new5NamesSet.has(extraCust.customerName)) return;
         Object.keys(extraCust.byProd).forEach(pCode => {
           if (!otherRow.byProd[pCode]) otherRow.byProd[pCode] = { prev: 0, backlogM1: 0, estM1: 0 };
           otherRow.byProd[pCode].prev += extraCust.byProd[pCode].prev;
@@ -29349,7 +29777,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const d = cObj.byProd[pCode];
             const key = `${cObj.customerName}||${pCode}`;
             const hasUserKey = Object.prototype.hasOwnProperty.call(fcUserDraft.cust_forecasts || {}, key);
-            if (d.prev > 0 || d.avg > 0 || d.bkM1 > 0 || d.bkM2 > 0 || d.bkM3 > 0 || hasUserKey) {
+            if (d.annual > 0 || d.prev > 0 || d.avg > 0 || d.bkM1 > 0 || d.bkM2 > 0 || d.bkM3 > 0 || d.bkFuture > 0 || hasUserKey) {
               activeSimpleRows.push({
                 key,
                 customerName: cObj.customerName,
@@ -29364,7 +29792,7 @@ document.addEventListener("DOMContentLoaded", () => {
         sortedExistingCusts.forEach(cObj => {
           Object.keys(cObj.byProd).forEach(pCode => {
             const d = cObj.byProd[pCode];
-            if (d.prev > 0 || d.avg > 0 || d.bkM1 > 0 || d.estM1 > 0 || d.estM2 > 0 || d.estM3 > 0) {
+            if (d.annual > 0 || d.prev > 0 || d.avg > 0 || d.bkM1 > 0 || d.bkFuture > 0 || d.estM1 > 0 || d.estM2 > 0 || d.estM3 > 0) {
               activeSimpleRows.push({
                 key: `${cObj.customerName}||${pCode}`,
                 customerName: cObj.customerName,
@@ -29638,46 +30066,75 @@ document.addEventListener("DOMContentLoaded", () => {
     function buildEasyCustomerSummaries(model) {
       const scope = model.scope;
       if (scope === "ALL") return [];
+      const hiddenCustSet = new Set(
+        (Array.isArray(fcUserDraft.matrix_sheet?.hidden_customers) ? fcUserDraft.matrix_sheet.hidden_customers : [])
+          .map(c => String(c || "").trim())
+          .filter(Boolean)
+      );
+      const hiddenProdSet = new Set(
+        (Array.isArray(fcUserDraft.matrix_sheet?.hidden_prod_keys) ? fcUserDraft.matrix_sheet.hidden_prod_keys : [])
+          .map(k => String(k || "").trim())
+          .filter(Boolean)
+      );
+
       const custNamesSet = new Set();
       const sNode = fcErpBaseCache.base_by_sales?.[scope];
-      Object.keys(sNode?.customers || {}).forEach(c => { if (c) custNamesSet.add(c); });
+      Object.keys(sNode?.customers || {}).forEach(c => {
+        if (c && !hiddenCustSet.has(c)) custNamesSet.add(c);
+      });
       Object.keys(fcUserDraft.cust_forecasts || {}).forEach(k => {
         const c = k.split("||")[0];
-        if (c) custNamesSet.add(c);
+        if (c && !hiddenCustSet.has(c)) custNamesSet.add(c);
       });
       if (Array.isArray(fcUserDraft.matrix_sheet?.top28_names)) {
         fcUserDraft.matrix_sheet.top28_names.forEach(c => {
           const clean = String(c || "").trim();
-          if (clean) custNamesSet.add(clean);
+          if (clean && !hiddenCustSet.has(clean)) custNamesSet.add(clean);
         });
       }
+      const new5MapByCust = new Map();
       if (Array.isArray(fcUserDraft.matrix_sheet?.new5_rows)) {
-        fcUserDraft.matrix_sheet.new5_rows.forEach(nr => {
+        fcUserDraft.matrix_sheet.new5_rows.forEach((nr, idx) => {
           const clean = String(nr?.customer_name || "").trim();
-          if (clean) custNamesSet.add(clean);
+          if (clean && !hiddenCustSet.has(clean)) {
+            custNamesSet.add(clean);
+            if (!new5MapByCust.has(clean)) new5MapByCust.set(clean, { idx, row: nr });
+          }
         });
       }
 
       const list = Array.from(custNamesSet).map(custName => {
         const mergedEntry = model.mergedCustMap.get(custName);
         const annualTotal = mergedEntry ? mergedEntry.annualTotal : 0;
+        const new5Info = new5MapByCust.get(custName) || null;
         const rows = [];
         FORECAST_PRODUCT_COLS.forEach(p => {
           const key = `${custName}||${p.code}`;
-          const cell = mergedEntry?.byProd?.[p.code] || { prev: 0, avg: 0, bkM1: 0, bkM2: 0, bkM3: 0, estM1: 0 };
+          if (hiddenProdSet.has(key)) return;
+          const cell = mergedEntry?.byProd?.[p.code] || { prev: 0, annual: 0, avg: 0, bkM1: 0, bkM2: 0, bkM3: 0, bkFuture: 0, estM1: 0 };
           const rawUser = fcUserDraft.cust_forecasts?.[key];
           const hasUserKey = Object.prototype.hasOwnProperty.call(fcUserDraft.cust_forecasts || {}, key);
-          if (cell.prev > 0 || cell.bkM1 > 0 || cell.bkM2 > 0 || cell.bkM3 > 0 || hasUserKey) {
+          const hasNew5Val = !!(new5Info && new5Info.row?.by_prod && Object.prototype.hasOwnProperty.call(new5Info.row.by_prod, p.code));
+          if (cell.annual > 0 || cell.prev > 0 || cell.bkM1 > 0 || cell.bkM2 > 0 || cell.bkFuture > 0 || hasUserKey || hasNew5Val) {
+            let m1Val = rawUser && rawUser.m1 !== "" && rawUser.m1 !== undefined ? rawUser.m1 : "";
+            if (m1Val === "" && hasNew5Val) {
+              const nv = clampForecastAmountK(new5Info.row.by_prod[p.code]);
+              if (nv !== "") m1Val = nv;
+            }
             rows.push({
               key,
+              custName,
+              new5Idx: new5Info ? new5Info.idx : -1,
               prodCode: p.code,
               prodLabel: p.code,
               prodTip: p.tip,
+              annual: cell.annual || 0,
               prev: cell.prev || 0,
               bkM1: cell.bkM1 || 0,
               bkM2: cell.bkM2 || 0,
               bkM3: cell.bkM3 || 0,
-              m1Val: rawUser && rawUser.m1 !== "" && rawUser.m1 !== undefined ? rawUser.m1 : ""
+              bkFuture: cell.bkFuture || 0,
+              m1Val
             });
           }
         });
@@ -29747,6 +30204,75 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     }
 
+    function openForecastDeleteModal(title, message, actionFn) {
+      pendingDeleteFcAction = typeof actionFn === "function" ? actionFn : null;
+      if (!modalDeleteFcItem || !pendingDeleteFcAction) {
+        if (pendingDeleteFcAction) pendingDeleteFcAction();
+        return;
+      }
+      if (elDeleteFcTitle) elDeleteFcTitle.textContent = title || "刪除確認";
+      if (elDeleteFcMsg) elDeleteFcMsg.textContent = message || "";
+      modalDeleteFcItem.classList.remove("hidden");
+    }
+
+    function hideForecastDeleteModal() {
+      pendingDeleteFcAction = null;
+      modalDeleteFcItem?.classList.add("hidden");
+    }
+
+    function deleteEasyCustomerByName(custName) {
+      if (!custName || getViewingScope() === "ALL") return;
+      const curM = latestRenderedModel || buildForecastComputedModel();
+      pushUndoSnapshot();
+      const ms = ensureMatrixSheetDraft(curM);
+      if (fcUserDraft.cust_forecasts) {
+        const prefix = `${custName}||`;
+        Object.keys(fcUserDraft.cust_forecasts).forEach(k => {
+          if (k.startsWith(prefix)) delete fcUserDraft.cust_forecasts[k];
+        });
+      }
+      if (Array.isArray(ms.top28_names)) {
+        ms.top28_names = ms.top28_names.map(n => (String(n || "").trim() === custName ? "" : n));
+      }
+      if (Array.isArray(ms.new5_rows)) {
+        ms.new5_rows.forEach(nr => {
+          if (String(nr?.customer_name || "").trim() === custName) {
+            nr.customer_name = "";
+            nr.by_prod = {};
+          }
+        });
+      }
+      if (!ms.hidden_customers.includes(custName)) {
+        ms.hidden_customers.push(custName);
+      }
+      if (fcEasySelectedCust === custName) fcEasySelectedCust = "";
+      refreshAllForecastViews();
+      showAuthToast(`已刪除客戶「${custName}」，可按 Ctrl+Z 復原`);
+    }
+
+    function deleteEasyProductRow(custName, prodCode) {
+      if (!custName || !prodCode || getViewingScope() === "ALL") return;
+      const curM = latestRenderedModel || buildForecastComputedModel();
+      pushUndoSnapshot();
+      const ms = ensureMatrixSheetDraft(curM);
+      const key = `${custName}||${prodCode}`;
+      if (fcUserDraft.cust_forecasts) {
+        delete fcUserDraft.cust_forecasts[key];
+      }
+      if (Array.isArray(ms.new5_rows)) {
+        ms.new5_rows.forEach(nr => {
+          if (String(nr?.customer_name || "").trim() === custName && nr.by_prod) {
+            delete nr.by_prod[prodCode];
+          }
+        });
+      }
+      if (!ms.hidden_prod_keys.includes(key)) {
+        ms.hidden_prod_keys.push(key);
+      }
+      refreshAllForecastViews();
+      showAuthToast(`已移除「${custName}」的 ${prodCode}，可按 Ctrl+Z 復原`);
+    }
+
     function renderEasyForecastWorkspace(model) {
       if (!easyCustListEl || !easyProdTableWrap) return;
       const isReadonlyAll = model.scope === "ALL";
@@ -29760,6 +30286,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (btnEasyFillCustBacklog) btnEasyFillCustBacklog.disabled = true;
         if (btnEasyZeroCust) btnEasyZeroCust.disabled = true;
         if (btnEasyAddProdBtn) btnEasyAddProdBtn.disabled = true;
+        if (btnEasyDeleteCust) btnEasyDeleteCust.disabled = true;
         if (btnEasyPrevCust) btnEasyPrevCust.disabled = true;
         if (btnEasyNextCust) btnEasyNextCust.disabled = true;
         renderEasyNextMonthsGrid(model);
@@ -29817,10 +30344,11 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       if (btnEasyPrevCust) btnEasyPrevCust.disabled = curIdx <= 0;
       if (btnEasyNextCust) btnEasyNextCust.disabled = curIdx < 0 || curIdx >= allCusts.length - 1;
+      if (btnEasyDeleteCust) btnEasyDeleteCust.disabled = !curCustObj;
 
       if (!curCustObj) {
         if (easyCustTitleEl) easyCustTitleEl.textContent = "請先新增或選擇客戶";
-        easyProdTableWrap.innerHTML = `<div class="fc-easy-empty">可點左側「+ 新增客戶」，或請主管先匯入實績／注文殘報表。</div>`;
+        easyProdTableWrap.innerHTML = `<div class="fc-easy-empty">可點左側「+ 新增客戶」，或請主管先匯入發票實績／注文殘報表。</div>`;
         renderEasyNextMonthsGrid(model);
         return;
       }
@@ -29830,28 +30358,42 @@ document.addEventListener("DOMContentLoaded", () => {
       if (curCustObj.rows.length === 0) {
         easyProdTableWrap.innerHTML = `<div class="fc-easy-empty">這家客戶還沒有產品項目，請點上方「+ 增加產品」加入要預測的產品線。</div>`;
       } else {
+        const prevMoNum = (model.effectivePrevYm || "").split("-")[1];
+        const prevColLabel = prevMoNum ? `上月實績 (${parseInt(prevMoNum, 10)}月)` : "上月實績";
         easyProdTableWrap.innerHTML = `
           <table class="fc-easy-table">
             <thead>
               <tr>
                 <th>產品</th>
-                <th class="num-col">上月實績</th>
-                <th class="num-col">在手注文殘</th>
+                <th class="num-col">年度銷售實績</th>
+                <th class="num-col">${escapeHtml(prevColLabel)}</th>
+                <th class="num-col">次月注文殘</th>
+                <th class="num-col">次次月注文殘</th>
+                <th class="num-col">後續注文殘</th>
                 <th class="num-col">${escapeHtml(model.m1Short)} 預測（千元）</th>
+                <th class="act-col">操作</th>
               </tr>
             </thead>
             <tbody>
               ${curCustObj.rows.map(r => `
                 <tr data-easy-key="${escapeHtml(r.key)}">
                   <td><strong class="fc-prod-code-tip" data-fc-tip="${escapeHtml(r.prodTip || "")}" title="${escapeHtml(r.prodTip || "")}">${escapeHtml(r.prodLabel)}</strong></td>
+                  <td class="num-col">${r.annual.toLocaleString()}</td>
                   <td class="num-col">${r.prev.toLocaleString()}</td>
                   <td class="num-col">${r.bkM1.toLocaleString()}</td>
+                  <td class="num-col">${r.bkM2.toLocaleString()}</td>
+                  <td class="num-col">${r.bkFuture.toLocaleString()}</td>
                   <td class="num-col">
                     <input type="number" min="0" max="${FC_MAX_AMOUNT_K}" step="1"
                       class="form-control fc-easy-input"
                       data-easy-key="${escapeHtml(r.key)}"
+                      data-prod-code="${escapeHtml(r.prodCode)}"
+                      data-new5-idx="${r.new5Idx}"
                       value="${escapeHtml(String(r.m1Val))}"
                       placeholder="${r.bkM1 > 0 ? r.bkM1 : "0"}" />
+                  </td>
+                  <td class="act-col">
+                    <button type="button" class="fc-easy-row-del-btn" data-del-prod="${escapeHtml(r.prodCode)}">刪除</button>
                   </td>
                 </tr>
               `).join("")}
@@ -29859,20 +30401,49 @@ document.addEventListener("DOMContentLoaded", () => {
           </table>
         `;
 
+        easyProdTableWrap.querySelectorAll(".fc-easy-row-del-btn[data-del-prod]").forEach(btn => {
+          btn.addEventListener("click", () => {
+            const pCode = btn.getAttribute("data-del-prod") || "";
+            if (!pCode) return;
+            openForecastDeleteModal(
+              "刪除產品項目確認",
+              `確定要從「${curCustObj.customerName}」移除產品「${pCode}」嗎？此項目預測將清空，若誤刪可按 Ctrl+Z 復原。`,
+              () => deleteEasyProductRow(curCustObj.customerName, pCode)
+            );
+          });
+        });
+
         const easyInputs = Array.from(easyProdTableWrap.querySelectorAll(".fc-easy-input"));
         easyInputs.forEach((inp, idx) => {
-          inp.addEventListener("focus", () => inp.select());
+          let focusUndoSaved = false;
+          inp.addEventListener("focus", () => {
+            focusUndoSaved = false;
+            inp.select();
+          });
           inp.addEventListener("input", () => {
-            if (!fcUserDraft.cust_forecasts) fcUserDraft.cust_forecasts = {};
+            if (!focusUndoSaved) {
+              pushUndoSnapshot();
+              focusUndoSaved = true;
+            }
             const key = inp.getAttribute("data-easy-key");
-            const prevRec = fcUserDraft.cust_forecasts[key] || { m1: "", m2: "", m3: "" };
+            const pCode = inp.getAttribute("data-prod-code") || "";
+            const new5Idx = parseInt(inp.getAttribute("data-new5-idx") || "-1", 10);
             const clamped = clampForecastAmountK(inp.value);
-            fcUserDraft.cust_forecasts[key] = {
-              m1: clamped,
-              m2: clampForecastAmountK(prevRec.m2),
-              m3: clampForecastAmountK(prevRec.m3),
-              confirmed: clamped !== ""
-            };
+            if (new5Idx >= 0 && Array.isArray(fcUserDraft.matrix_sheet?.new5_rows) && fcUserDraft.matrix_sheet.new5_rows[new5Idx]) {
+              const nr = fcUserDraft.matrix_sheet.new5_rows[new5Idx];
+              if (!nr.by_prod || typeof nr.by_prod !== "object") nr.by_prod = {};
+              if (clamped === "") delete nr.by_prod[pCode];
+              else nr.by_prod[pCode] = clamped;
+            } else {
+              if (!fcUserDraft.cust_forecasts) fcUserDraft.cust_forecasts = {};
+              const prevRec = fcUserDraft.cust_forecasts[key] || { m1: "", m2: "", m3: "" };
+              fcUserDraft.cust_forecasts[key] = {
+                m1: clamped,
+                m2: clampForecastAmountK(prevRec.m2),
+                m3: clampForecastAmountK(prevRec.m3),
+                confirmed: clamped !== ""
+              };
+            }
             reconcileEasyCustomersToMatrixSlots(latestRenderedModel || model);
             setForecastDirty(true);
             const nextM = buildForecastComputedModel();
@@ -30108,18 +30679,58 @@ document.addEventListener("DOMContentLoaded", () => {
       if (getViewingScope() === "ALL") return false;
       const ms = ensureMatrixSheetDraft(modelRef);
 
-      // 客戶名稱欄 (c === 1)
+      // 客戶名稱欄 (c === 1)：清空或改名時同步連動「簡易填寫」清冊
       if (c === 1) {
         const cleanName = String(rawValue || "").trim().slice(0, 80);
+        let oldName = "";
         if (r >= 0 && r < 28) {
+          oldName = String(ms.top28_names[r] || "").trim();
           ms.top28_names[r] = cleanName;
-          return true;
-        }
-        if (r >= 28 && r <= 32) {
+        } else if (r >= 28 && r <= 32) {
+          oldName = String(ms.new5_rows[r - 28]?.customer_name || "").trim();
           ms.new5_rows[r - 28].customer_name = cleanName;
-          return true;
+          if (!cleanName) ms.new5_rows[r - 28].by_prod = {};
+        } else {
+          return false;
         }
-        return false;
+
+        const stillElsewhere = (name) => {
+          if (!name) return false;
+          const inTop = Array.isArray(ms.top28_names) && ms.top28_names.some(n => String(n || "").trim() === name);
+          const inNew = Array.isArray(ms.new5_rows) && ms.new5_rows.some(nr => String(nr?.customer_name || "").trim() === name);
+          return inTop || inNew;
+        };
+
+        if (cleanName) {
+          ms.hidden_customers = (ms.hidden_customers || []).filter(h => h !== cleanName);
+          if (oldName && oldName !== cleanName && !stillElsewhere(oldName)) {
+            if (fcUserDraft.cust_forecasts) {
+              const oldPrefix = `${oldName}||`;
+              Object.keys(fcUserDraft.cust_forecasts).forEach(k => {
+                if (k.startsWith(oldPrefix)) {
+                  const pCode = k.slice(oldPrefix.length);
+                  const newKey = `${cleanName}||${pCode}`;
+                  if (!fcUserDraft.cust_forecasts[newKey]) {
+                    fcUserDraft.cust_forecasts[newKey] = fcUserDraft.cust_forecasts[k];
+                  }
+                  delete fcUserDraft.cust_forecasts[k];
+                }
+              });
+            }
+            if (!ms.hidden_customers.includes(oldName)) ms.hidden_customers.push(oldName);
+            if (fcEasySelectedCust === oldName) fcEasySelectedCust = cleanName;
+          }
+        } else if (oldName && !stillElsewhere(oldName)) {
+          if (fcUserDraft.cust_forecasts) {
+            const oldPrefix = `${oldName}||`;
+            Object.keys(fcUserDraft.cust_forecasts).forEach(k => {
+              if (k.startsWith(oldPrefix)) delete fcUserDraft.cust_forecasts[k];
+            });
+          }
+          if (!ms.hidden_customers.includes(oldName)) ms.hidden_customers.push(oldName);
+          if (fcEasySelectedCust === oldName) fcEasySelectedCust = "";
+        }
+        return true;
       }
 
       // 確認該欄是否為各產品線第 1 欄「預測」(c = 2, 5, 8, ..., FC_LAST_EST_COL)
@@ -30583,8 +31194,8 @@ document.addEventListener("DOMContentLoaded", () => {
           const k = e.key.toLowerCase();
           if (k === "c") { e.preventDefault(); copySelectedRange(false); return; }
           if (k === "x") { e.preventDefault(); copySelectedRange(true); return; }
-          if (k === "z" && !e.shiftKey) { e.preventDefault(); applyExcelUndo(); return; }
-          if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); applyExcelRedo(); return; }
+          if (k === "z" && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); applyExcelUndo(); return; }
+          if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); e.stopPropagation(); applyExcelRedo(); return; }
           if (k === "d") { e.preventDefault(); fillSelectedCells("down"); return; }
           if (k === "r") { e.preventDefault(); fillSelectedCells("right"); return; }
           if (k === "s") { e.preventDefault(); saveForecastToServer(false); return; }
@@ -30802,6 +31413,7 @@ document.addEventListener("DOMContentLoaded", () => {
     function clearForecastUIState() {
       cancelInlineEdit();
       hideFcTooltip();
+      hideForecastDeleteModal();
       fcErpBaseCache = { updated_at: "", summary: {}, base_by_sales: {} };
       fcUserDraft = { cust_forecasts: {}, project_items: [], matrix_sheet: null };
       fcAllSalesForecastsMap = {};
@@ -30831,6 +31443,40 @@ document.addEventListener("DOMContentLoaded", () => {
 
     window.__shihlinClearForecastUI = clearForecastUIState;
     window.__shihlinRefreshForecastModule = reloadAndRenderForecastAll;
+
+    if (!window.__shihlinForecastUndoBound) {
+      window.__shihlinForecastUndoBound = true;
+      document.addEventListener("keydown", (e) => {
+        const panelEl = document.getElementById("panelForecast");
+        if (!panelEl || panelEl.classList.contains("hidden")) return;
+        if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+        const k = e.key.toLowerCase();
+        if (k !== "z" && k !== "y") return;
+        if (document.querySelector(".modal-overlay:not(.hidden)")) return;
+        if (getViewingScope() === "ALL") return;
+        const activeEl = document.activeElement;
+        if (activeEl && (activeEl.id === "fcEasySearchCust" || activeEl.id === "fcEasyNewCustInput" || activeEl.classList?.contains("fc-mx-inline-input"))) {
+          return;
+        }
+        if (e.defaultPrevented) return;
+        e.preventDefault();
+        if (k === "z" && !e.shiftKey) {
+          if (undoStack.length > 0) {
+            applyExcelUndo();
+            showAuthToast("已復原上一步操作");
+          } else {
+            showAuthToast("目前沒有可復原的操作");
+          }
+        } else {
+          if (redoStack.length > 0) {
+            applyExcelRedo();
+            showAuthToast("已重做操作");
+          } else {
+            showAuthToast("目前沒有可重做的操作");
+          }
+        }
+      });
+    }
 
     // 綁定頂部工具列與雙模式事件
     inTargetMonth.addEventListener("change", () => reloadAndRenderForecastAll());
@@ -30872,6 +31518,7 @@ document.addEventListener("DOMContentLoaded", () => {
       pushUndoSnapshot();
       const curM = buildForecastComputedModel();
       const ms = ensureMatrixSheetDraft(curM);
+      ms.hidden_customers = (ms.hidden_customers || []).filter(h => h !== cName);
       const inTop = ms.top28_names.includes(cName);
       if (!inTop) {
         const emptyTopIdx = ms.top28_names.findIndex(n => !String(n || "").trim());
@@ -30887,6 +31534,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!fcUserDraft.cust_forecasts[defaultKey]) {
         fcUserDraft.cust_forecasts[defaultKey] = { m1: "", m2: "", m3: "", confirmed: false };
       }
+      ms.hidden_prod_keys = (ms.hidden_prod_keys || []).filter(hk => hk !== defaultKey);
       reconcileEasyCustomersToMatrixSlots(curM);
       fcEasySelectedCust = cName;
       if (easyNewCustIn) easyNewCustIn.value = "";
@@ -30909,13 +31557,37 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!fcEasySelectedCust || getViewingScope() === "ALL") return;
       const pCode = easyAddProdSel?.value || "LEB";
       const key = `${fcEasySelectedCust}||${pCode}`;
+      const curM = latestRenderedModel || buildForecastComputedModel();
+      const ms = ensureMatrixSheetDraft(curM);
+      const wasHidden = (ms.hidden_prod_keys || []).includes(key);
       if (!fcUserDraft.cust_forecasts) fcUserDraft.cust_forecasts = {};
-      if (!fcUserDraft.cust_forecasts[key]) {
+      if (!fcUserDraft.cust_forecasts[key] || wasHidden) {
         pushUndoSnapshot();
-        fcUserDraft.cust_forecasts[key] = { m1: "", m2: "", m3: "", confirmed: false };
+        const msAfter = ensureMatrixSheetDraft(curM);
+        msAfter.hidden_prod_keys = (msAfter.hidden_prod_keys || []).filter(hk => hk !== key);
+        if (!fcUserDraft.cust_forecasts[key]) {
+          fcUserDraft.cust_forecasts[key] = { m1: "", m2: "", m3: "", confirmed: false };
+        }
       }
       easyAddProdBox?.classList.add("hidden");
       refreshAllForecastViews();
+    });
+
+    btnEasyDeleteCust?.addEventListener("click", () => {
+      if (!fcEasySelectedCust || getViewingScope() === "ALL") return;
+      openForecastDeleteModal(
+        "刪除客戶確認",
+        `確定要刪除客戶「${fcEasySelectedCust}」嗎？刪除後將同步自「簡易填寫」與「Excel 總表」移除，可按 Ctrl+Z 復原。`,
+        () => deleteEasyCustomerByName(fcEasySelectedCust)
+      );
+    });
+
+    btnCloseDeleteFcModal?.addEventListener("click", hideForecastDeleteModal);
+    btnCancelDeleteFcItem?.addEventListener("click", hideForecastDeleteModal);
+    btnConfirmDeleteFcItem?.addEventListener("click", () => {
+      const fn = pendingDeleteFcAction;
+      hideForecastDeleteModal();
+      if (fn) fn();
     });
 
     btnEasyFillCustBacklog?.addEventListener("click", () => {
@@ -31050,7 +31722,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (statAnnual) statAnnual.textContent = "尚未匯入";
         if (statBacklog) statBacklog.textContent = "尚未匯入";
         if (summaryBanner) {
-          summaryBanner.textContent = "已同步清空本機與雲端 ERP 三表統計底數（業務已填寫之個人預估仍保留）。";
+          summaryBanner.textContent = "已同步清空本機與雲端 ERP 統計底數（業務已填寫之個人預估仍保留）。";
           summaryBanner.classList.remove("is-ok", "is-err");
         }
         await reloadAndRenderForecastAll();

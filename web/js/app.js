@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.1.16";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-07 17:25:00";
-  const SYSTEM_APP_RELEASE_NOTES = "修復 ERP 三表上傳併發互蓋、改為等待雲端同步並誠實回報、重整保留三表狀態與清空同步雲端";
+  const SYSTEM_APP_VERSION = "v1.1.17";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-08 11:25:00";
+  const SYSTEM_APP_RELEASE_NOTES = "拜訪日報改採微軟行事曆主畫面與彈出填寫視窗，並強化空業務身分查詢隔離防護";
 
   // 通行證安全暫存輔助函式：優先使用關閉分頁即清除之 sessionStorage，並自動無痛移轉既有 localStorage 通行證
   function getStoredGoogleAccessToken() {
@@ -1861,12 +1861,11 @@ document.addEventListener("DOMContentLoaded", () => {
         return jsonResponse({ status: "success", message: "已永久刪除個人牌價表" });
       }
 
-      // 9. 日報 / 商機 / 案件 / 專案售價申請單（強制依業務姓名隔離，杜絕跨業務機密外洩）
+      // 9. 日報 / 商機 / 案件 / 專案售價申請單（強制依業務姓名隔離，杜絕空身分跨業務外洩）
       if (pathname === "/api/daily-reports" && upperMethod === "GET") {
         const rawSales = (params.get("sales_name") || "").trim();
         if (!rawSales || rawSales === "ALL") {
-          const allList = Object.values(store.daily_reports_by_sales || {}).flat();
-          return jsonResponse(allList);
+          return jsonResponse([]);
         }
         const sName = normalizeSales(rawSales);
         const list = Array.isArray(store.daily_reports_by_sales?.[sName]) ? store.daily_reports_by_sales[sName] : [];
@@ -4160,12 +4159,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if (btnQuickReport) {
     btnQuickReport.addEventListener("click", () => {
       switchPage(navItemCases, panelCases);
-      const form = document.getElementById("dailyReportForm");
-      if (form) {
-        form.scrollIntoView({ behavior: "smooth", block: "start" });
-        const custSelect = document.getElementById("selectCustomer");
-        if (custSelect) custSelect.focus();
-      }
+      openDailyReportModal(formatYmdDashLocal(new Date()));
     });
   }
 
@@ -7845,13 +7839,40 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // ============================================================================
-  // 9. 日報清單與 Deal 案件看板載入
+  // 9. 日報行事曆、條列清單、彈出填寫視窗與 Deal 案件看板載入
   // ============================================================================
   const dailyReportsTableBody = document.getElementById("dailyReportsTableBody");
   const dealsTableBody = document.getElementById("dealsTableBody");
   const btnRefreshReports = document.getElementById("btnRefreshReports");
   const btnResetForm = document.getElementById("btnResetForm");
   const dailyReportForm = document.getElementById("dailyReportForm");
+
+  const dailyReportCalendarView = document.getElementById("dailyReportCalendarView");
+  const dailyReportListView = document.getElementById("dailyReportListView");
+  const btnDailyViewCalendar = document.getElementById("btnDailyViewCalendar");
+  const btnDailyViewList = document.getElementById("btnDailyViewList");
+  const btnOpenDailyReportModal = document.getElementById("btnOpenDailyReportModal");
+  const btnAddReportForSelectedDate = document.getElementById("btnAddReportForSelectedDate");
+  const modalDailyReportForm = document.getElementById("modalDailyReportForm");
+  const btnCloseDailyReportModal = document.getElementById("btnCloseDailyReportModal");
+  const btnCancelDailyReportModal = document.getElementById("btnCancelDailyReportModal");
+  const btnDailyCalPrevMonth = document.getElementById("btnDailyCalPrevMonth");
+  const btnDailyCalNextMonth = document.getElementById("btnDailyCalNextMonth");
+  const btnDailyCalToday = document.getElementById("btnDailyCalToday");
+  const dailyCalMonthLabel = document.getElementById("dailyCalMonthLabel");
+  const dailyCalMonthSummary = document.getElementById("dailyCalMonthSummary");
+  const dailyCalGrid = document.getElementById("dailyCalGrid");
+  const dailyCalSelectedDateTitle = document.getElementById("dailyCalSelectedDateTitle");
+  const dailyCalSelectedDateCount = document.getElementById("dailyCalSelectedDateCount");
+  const dailyCalSelectedDayList = document.getElementById("dailyCalSelectedDayList");
+
+  const DAILY_REPORT_VIEW_MODE_KEY = "shihlin_daily_report_view_mode";
+  const DAILY_CAL_WEEKDAYS_ZH = ["日", "一", "二", "三", "四", "五", "六"];
+  let dailyReportsCache = [];
+  const initTodayDateObj = new Date();
+  let dailyCalViewYear = initTodayDateObj.getFullYear();
+  let dailyCalViewMonth = initTodayDateObj.getMonth() + 1;
+  let dailyCalSelectedDate = formatYmdDashLocal(initTodayDateObj);
 
   const checkCreateOpp = document.getElementById("checkCreateOpp");
   const bodyOppToggle = document.getElementById("bodyOppToggle");
@@ -7872,38 +7893,365 @@ document.addEventListener("DOMContentLoaded", () => {
         const futureDate = new Date();
         futureDate.setDate(futureDate.getDate() + 30);
         const estDealDateEl = document.getElementById("inputEstDealDate");
-        if (estDealDateEl) estDealDateEl.value = futureDate.toISOString().split("T")[0];
+        if (estDealDateEl) estDealDateEl.value = formatYmdDashLocal(futureDate);
       } else {
         bodyDealToggle.classList.remove("expanded");
       }
     });
   }
 
-  async function loadDailyReports() {
-    if (!dailyReportsTableBody) return;
+  // 安全正規化日報日期字串為 YYYY-MM-DD
+  function normalizeDailyReportYmd(rawDate) {
+    const s = String(rawDate || "").trim();
+    if (!s) return "";
+    const m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (!m) return "";
+    const y = parseInt(m[1], 10);
+    const mon = parseInt(m[2], 10);
+    const d = parseInt(m[3], 10);
+    if (mon < 1 || mon > 12 || d < 1 || d > 31) return "";
+    const dt = new Date(y, mon - 1, d);
+    if (dt.getFullYear() !== y || dt.getMonth() !== mon - 1 || dt.getDate() !== d) return "";
+    return `${String(y).padStart(4, "0")}-${String(mon).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  }
+
+  // 轉換為易讀日期標題（含星期）
+  function formatDisplayYmdSlash(ymdStr) {
+    const norm = normalizeDailyReportYmd(ymdStr);
+    if (!norm) return "未指定日期";
+    const parts = norm.split("-");
+    const y = parseInt(parts[0], 10);
+    const m = parseInt(parts[1], 10);
+    const d = parseInt(parts[2], 10);
+    const wk = DAILY_CAL_WEEKDAYS_ZH[new Date(y, m - 1, d).getDay()] || "";
+    return `${parts[0]}/${parts[1]}/${parts[2]} (${wk})`;
+  }
+
+  // 讀取本機記憶之檢視模式（強制白名單防竄改）
+  function getSafeDailyReportViewMode() {
     try {
-      const curSales = localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "";
+      const saved = String(localStorage.getItem(DAILY_REPORT_VIEW_MODE_KEY) || "").trim();
+      return saved === "list" ? "list" : "calendar";
+    } catch (e) {
+      return "calendar";
+    }
+  }
+
+  // 切換日報「月曆檢視 / 條列清單」
+  function setDailyReportViewMode(mode, persist = true) {
+    const safeMode = mode === "list" ? "list" : "calendar";
+    if (persist) {
+      try {
+        localStorage.setItem(DAILY_REPORT_VIEW_MODE_KEY, safeMode);
+      } catch (e) {}
+    }
+    if (btnDailyViewCalendar) btnDailyViewCalendar.classList.toggle("active", safeMode === "calendar");
+    if (btnDailyViewList) btnDailyViewList.classList.toggle("active", safeMode === "list");
+    if (dailyReportCalendarView) dailyReportCalendarView.classList.toggle("hidden", safeMode !== "calendar");
+    if (dailyReportListView) dailyReportListView.classList.toggle("hidden", safeMode !== "list");
+  }
+
+  // 渲染右側「當日拜訪明細」
+  function renderSelectedDateReportDetails() {
+    if (!dailyCalSelectedDayList) return;
+    const targetYmd = normalizeDailyReportYmd(dailyCalSelectedDate) || formatYmdDashLocal(new Date());
+    const todayYmd = formatYmdDashLocal(new Date());
+    if (dailyCalSelectedDateTitle) {
+      dailyCalSelectedDateTitle.textContent = targetYmd === todayYmd
+        ? `今日拜訪明細 (${formatDisplayYmdSlash(targetYmd)})`
+        : `${formatDisplayYmdSlash(targetYmd)} 明細`;
+    }
+
+    const dayReports = dailyReportsCache.filter(r => normalizeDailyReportYmd(r.report_date) === targetYmd);
+    if (dailyCalSelectedDateCount) {
+      dailyCalSelectedDateCount.textContent = `${dayReports.length} 筆`;
+    }
+
+    if (dayReports.length === 0) {
+      dailyCalSelectedDayList.innerHTML = `<div class="daily-cal-detail-empty">這一天尚無拜訪紀錄，可點擊上方「新增這天的日報」建立。</div>`;
+      return;
+    }
+
+    dailyCalSelectedDayList.innerHTML = dayReports.map(r => {
+      const cust = escapeHtml(r.customer_name || "未命名客戶");
+      const vType = escapeHtml(r.visit_type || "實地拜訪");
+      const contact = escapeHtml(r.contact_name || "未填寫聯絡人");
+      const sales = escapeHtml(r.sales_name || "");
+      const summary = escapeHtml(r.content_summary || "");
+      return `
+        <div class="daily-cal-detail-card">
+          <div class="daily-cal-detail-card-top">
+            <div class="daily-cal-detail-customer">${cust}</div>
+            <span class="status-pill">${vType}</span>
+          </div>
+          <div class="daily-cal-detail-meta">
+            <span>聯絡人：${contact}</span>
+            ${sales ? `<span>業務：${sales}</span>` : ""}
+          </div>
+          <div class="daily-cal-detail-summary">${summary}</div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  // 渲染左側 7 欄整月拜訪行事曆（固定最多 42 格）
+  function renderDailyReportCalendar() {
+    if (!dailyCalGrid) return;
+    if (dailyCalMonthLabel) {
+      dailyCalMonthLabel.textContent = `${dailyCalViewYear} 年 ${dailyCalViewMonth} 月`;
+    }
+
+    const monthPrefix = `${String(dailyCalViewYear).padStart(4, "0")}-${String(dailyCalViewMonth).padStart(2, "0")}-`;
+    const groupedByDate = {};
+    let monthReportCount = 0;
+    const monthActiveDays = new Set();
+
+    dailyReportsCache.forEach(r => {
+      const ymd = normalizeDailyReportYmd(r.report_date);
+      if (!ymd) return;
+      if (!groupedByDate[ymd]) groupedByDate[ymd] = [];
+      groupedByDate[ymd].push(r);
+      if (ymd.startsWith(monthPrefix)) {
+        monthReportCount += 1;
+        monthActiveDays.add(ymd);
+      }
+    });
+
+    if (dailyCalMonthSummary) {
+      dailyCalMonthSummary.textContent = `本月共 ${monthReportCount} 筆拜訪 ｜ ${monthActiveDays.size} 天`;
+    }
+
+    const todayYmd = formatYmdDashLocal(new Date());
+    const selectedYmd = normalizeDailyReportYmd(dailyCalSelectedDate) || todayYmd;
+    const firstDayOfMonth = new Date(dailyCalViewYear, dailyCalViewMonth - 1, 1);
+    const startOffset = firstDayOfMonth.getDay();
+    const daysInMonth = new Date(dailyCalViewYear, dailyCalViewMonth, 0).getDate();
+    const totalCells = startOffset + daysInMonth > 35 ? 42 : 35;
+
+    const cellsHtml = [];
+    for (let i = 0; i < totalCells; i += 1) {
+      const cellDate = new Date(dailyCalViewYear, dailyCalViewMonth - 1, 1 - startOffset + i);
+      const cellYmd = formatYmdDashLocal(cellDate);
+      const isOtherMonth = cellDate.getMonth() !== (dailyCalViewMonth - 1);
+      const isToday = cellYmd === todayYmd;
+      const isSelected = cellYmd === selectedYmd;
+      const dayItems = groupedByDate[cellYmd] || [];
+
+      const cls = ["daily-cal-cell"];
+      if (isOtherMonth) cls.push("is-other-month");
+      if (isToday) cls.push("is-today");
+      if (isSelected) cls.push("is-selected");
+
+      const badgeHtml = dayItems.length > 0
+        ? `<span class="daily-cal-day-badge">${dayItems.length}</span>`
+        : "";
+
+      let chipsHtml = "";
+      if (dayItems.length > 0) {
+        const previewChips = dayItems.slice(0, 2).map(item => {
+          const shortName = escapeHtml(item.customer_name || "未命名");
+          return `<span class="daily-cal-event-chip" title="${shortName}">${shortName}</span>`;
+        }).join("");
+        const moreHtml = dayItems.length > 2
+          ? `<span class="daily-cal-event-more">+${dayItems.length - 2} 筆</span>`
+          : "";
+        chipsHtml = `<div class="daily-cal-events">${previewChips}${moreHtml}</div>
+          <span class="daily-cal-mobile-dot">${dayItems.length} 筆</span>`;
+      }
+
+      cellsHtml.push(`
+        <button type="button" class="${cls.join(" ")}" data-ymd="${cellYmd}" aria-label="${cellYmd}，${dayItems.length} 筆拜訪">
+          <div class="daily-cal-cell-top">
+            <span class="daily-cal-day-num">${cellDate.getDate()}</span>
+            ${badgeHtml}
+          </div>
+          ${chipsHtml}
+        </button>
+      `);
+    }
+
+    dailyCalGrid.innerHTML = cellsHtml.join("");
+  }
+
+  // 重置日報填寫表單並帶入指定日期與當前業務身分
+  function resetDailyReportFormState(presetDate = "") {
+    if (dailyReportForm) dailyReportForm.reset();
+    const safePreset = normalizeDailyReportYmd(presetDate) || formatYmdDashLocal(new Date());
+    const reportDateEl = document.getElementById("inputReportDate");
+    if (reportDateEl) reportDateEl.value = safePreset;
+    const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+    if (inputSalesName) inputSalesName.value = curSales;
+    if (inputTaxId) inputTaxId.value = "";
+    if (inputPhone) inputPhone.value = "";
+    if (inputAddress) inputAddress.value = "";
+    if (autofillHint) autofillHint.classList.add("hidden");
+    if (checkCreateOpp) checkCreateOpp.checked = false;
+    if (bodyOppToggle) bodyOppToggle.classList.remove("expanded");
+    if (checkCreateDeal) checkCreateDeal.checked = false;
+    if (bodyDealToggle) bodyDealToggle.classList.remove("expanded");
+    if (typeof syncDesktopDateButtons === "function") syncDesktopDateButtons();
+  }
+
+  // 開啟「新增客戶拜訪日報」彈出視窗
+  function openDailyReportModal(presetDate = "") {
+    const targetDate = normalizeDailyReportYmd(presetDate) || normalizeDailyReportYmd(dailyCalSelectedDate) || formatYmdDashLocal(new Date());
+    resetDailyReportFormState(targetDate);
+    if (modalDailyReportForm) {
+      modalDailyReportForm.classList.remove("hidden");
+    }
+    const custSelect = document.getElementById("selectCustomer");
+    if (custSelect) {
+      setTimeout(() => custSelect.focus(), 40);
+    }
+  }
+
+  // 關閉「新增客戶拜訪日報」彈出視窗
+  function closeDailyReportModal() {
+    if (modalDailyReportForm) {
+      modalDailyReportForm.classList.add("hidden");
+    }
+    if (typeof closeAllDesktopCalendarPopups === "function") {
+      closeAllDesktopCalendarPopups();
+    }
+  }
+
+  // 切換業務或登出時強制清空日報畫面與填寫草稿，嚴防跨業務機密殘留
+  function clearDailyReportsUIState() {
+    dailyReportsCache = [];
+    closeDailyReportModal();
+    resetDailyReportFormState(formatYmdDashLocal(new Date()));
+    if (dailyReportsTableBody) {
+      dailyReportsTableBody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--text-tertiary); padding:16px;">目前尚無日報紀錄，請點擊「新增拜訪日報」建立。</td></tr>';
+    }
+    renderDailyReportCalendar();
+    renderSelectedDateReportDetails();
+  }
+
+  // 綁定行事曆與彈出填寫視窗控制事件
+  if (btnDailyViewCalendar) {
+    btnDailyViewCalendar.addEventListener("click", () => setDailyReportViewMode("calendar", true));
+  }
+  if (btnDailyViewList) {
+    btnDailyViewList.addEventListener("click", () => setDailyReportViewMode("list", true));
+  }
+  if (btnOpenDailyReportModal) {
+    btnOpenDailyReportModal.addEventListener("click", () => {
+      openDailyReportModal(dailyCalSelectedDate || formatYmdDashLocal(new Date()));
+    });
+  }
+  if (btnAddReportForSelectedDate) {
+    btnAddReportForSelectedDate.addEventListener("click", () => {
+      openDailyReportModal(dailyCalSelectedDate || formatYmdDashLocal(new Date()));
+    });
+  }
+  if (btnCloseDailyReportModal) {
+    btnCloseDailyReportModal.addEventListener("click", closeDailyReportModal);
+  }
+  if (btnCancelDailyReportModal) {
+    btnCancelDailyReportModal.addEventListener("click", closeDailyReportModal);
+  }
+  if (modalDailyReportForm) {
+    modalDailyReportForm.addEventListener("click", (e) => {
+      if (e.target === modalDailyReportForm) {
+        closeDailyReportModal();
+      }
+    });
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && modalDailyReportForm && !modalDailyReportForm.classList.contains("hidden")) {
+      const scPopup = document.getElementById("pysideSingleCalendarPopup");
+      if (scPopup && !scPopup.classList.contains("hidden")) return;
+      closeDailyReportModal();
+    }
+  });
+
+  if (btnDailyCalPrevMonth) {
+    btnDailyCalPrevMonth.addEventListener("click", () => {
+      const dt = new Date(dailyCalViewYear, dailyCalViewMonth - 2, 1);
+      dailyCalViewYear = dt.getFullYear();
+      dailyCalViewMonth = dt.getMonth() + 1;
+      renderDailyReportCalendar();
+    });
+  }
+  if (btnDailyCalNextMonth) {
+    btnDailyCalNextMonth.addEventListener("click", () => {
+      const dt = new Date(dailyCalViewYear, dailyCalViewMonth, 1);
+      dailyCalViewYear = dt.getFullYear();
+      dailyCalViewMonth = dt.getMonth() + 1;
+      renderDailyReportCalendar();
+    });
+  }
+  if (btnDailyCalToday) {
+    btnDailyCalToday.addEventListener("click", () => {
+      const nowDt = new Date();
+      dailyCalViewYear = nowDt.getFullYear();
+      dailyCalViewMonth = nowDt.getMonth() + 1;
+      dailyCalSelectedDate = formatYmdDashLocal(nowDt);
+      renderDailyReportCalendar();
+      renderSelectedDateReportDetails();
+    });
+  }
+  if (dailyCalGrid) {
+    dailyCalGrid.addEventListener("click", (e) => {
+      const cellBtn = e.target.closest(".daily-cal-cell[data-ymd]");
+      if (!cellBtn) return;
+      const pickedYmd = normalizeDailyReportYmd(cellBtn.getAttribute("data-ymd"));
+      if (!pickedYmd) return;
+      dailyCalSelectedDate = pickedYmd;
+      const parts = pickedYmd.split("-");
+      const pickedY = parseInt(parts[0], 10);
+      const pickedM = parseInt(parts[1], 10);
+      if (pickedY !== dailyCalViewYear || pickedM !== dailyCalViewMonth) {
+        dailyCalViewYear = pickedY;
+        dailyCalViewMonth = pickedM;
+      }
+      renderDailyReportCalendar();
+      renderSelectedDateReportDetails();
+    });
+  }
+
+  setDailyReportViewMode(getSafeDailyReportViewMode(), false);
+  renderDailyReportCalendar();
+  renderSelectedDateReportDetails();
+
+  async function loadDailyReports() {
+    const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+    if (!curSales) {
+      clearDailyReportsUIState();
+      return;
+    }
+    try {
       const resp = await fetch(`/api/daily-reports?sales_name=${encodeURIComponent(curSales)}`);
       if (!resp.ok) throw new Error("讀取日報失敗");
       const list = await resp.json();
+      dailyReportsCache = Array.isArray(list) ? list : [];
 
-      if (list.length === 0) {
-        dailyReportsTableBody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--text-tertiary); padding:16px;">目前尚無日報紀錄，請於上方填寫。</td></tr>';
-        return;
+      if (dailyReportsTableBody) {
+        if (dailyReportsCache.length === 0) {
+          dailyReportsTableBody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--text-tertiary); padding:16px;">目前尚無日報紀錄，請點擊「新增拜訪日報」建立。</td></tr>';
+        } else {
+          dailyReportsTableBody.innerHTML = dailyReportsCache.map(r => `
+            <tr>
+              <td><span style="font-family:monospace; font-weight:600;">${escapeHtml(r.report_date)}</span></td>
+              <td>${escapeHtml(r.sales_name)}</td>
+              <td><strong>${escapeHtml(r.customer_name)}</strong></td>
+              <td>${escapeHtml(r.contact_name || "-")}</td>
+              <td><span class="status-pill">${escapeHtml(r.visit_type)}</span></td>
+              <td>${escapeHtml(r.content_summary)}</td>
+            </tr>
+          `).join("");
+        }
       }
 
-      dailyReportsTableBody.innerHTML = list.map(r => `
-        <tr>
-          <td><span style="font-family:monospace; font-weight:600;">${escapeHtml(r.report_date)}</span></td>
-          <td>${escapeHtml(r.sales_name)}</td>
-          <td><strong>${escapeHtml(r.customer_name)}</strong></td>
-          <td>${escapeHtml(r.contact_name || "-")}</td>
-          <td><span class="status-pill">${escapeHtml(r.visit_type)}</span></td>
-          <td>${escapeHtml(r.content_summary)}</td>
-        </tr>
-      `).join("");
+      renderDailyReportCalendar();
+      renderSelectedDateReportDetails();
     } catch (err) {
-      dailyReportsTableBody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--color-danger); padding:16px;">載入日報失敗：${escapeHtml(err.message)}</td></tr>`;
+      dailyReportsCache = [];
+      if (dailyReportsTableBody) {
+        dailyReportsTableBody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--color-danger); padding:16px;">載入日報失敗：${escapeHtml(err.message)}</td></tr>`;
+      }
+      renderDailyReportCalendar();
+      renderSelectedDateReportDetails();
     }
   }
 
@@ -8411,13 +8759,17 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         showAuthToast("已儲存日報與連動案件");
-        
-        const summaryEl = document.getElementById("textContentSummary");
-        if (summaryEl) summaryEl.value = "";
-        if (checkCreateOpp) checkCreateOpp.checked = false;
-        if (bodyOppToggle) bodyOppToggle.classList.remove("expanded");
-        if (checkCreateDeal) checkCreateDeal.checked = false;
-        if (bodyDealToggle) bodyDealToggle.classList.remove("expanded");
+
+        const savedYmd = normalizeDailyReportYmd(payload.report_date);
+        if (savedYmd) {
+          dailyCalSelectedDate = savedYmd;
+          const savedParts = savedYmd.split("-");
+          dailyCalViewYear = parseInt(savedParts[0], 10);
+          dailyCalViewMonth = parseInt(savedParts[1], 10);
+        }
+
+        closeDailyReportModal();
+        resetDailyReportFormState(savedYmd || formatYmdDashLocal(new Date()));
 
         loadDailyReports();
         loadDeals();
@@ -8429,18 +8781,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   if (btnResetForm && dailyReportForm) {
     btnResetForm.addEventListener("click", () => {
-      dailyReportForm.reset();
-      const todayStr = new Date().toISOString().split("T")[0];
-      const reportDateEl = document.getElementById("inputReportDate");
-      if (reportDateEl) reportDateEl.value = todayStr;
-      const curSales = localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "";
-      if (inputSalesName) inputSalesName.value = curSales;
-      if (inputTaxId) inputTaxId.value = "";
-      if (inputPhone) inputPhone.value = "";
-      if (inputAddress) inputAddress.value = "";
-      if (autofillHint) autofillHint.classList.add("hidden");
-      if (bodyOppToggle) bodyOppToggle.classList.remove("expanded");
-      if (bodyDealToggle) bodyDealToggle.classList.remove("expanded");
+      resetDailyReportFormState(dailyCalSelectedDate || formatYmdDashLocal(new Date()));
     });
   }
 
@@ -20194,8 +20535,39 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-07）｜ERP 三表上傳排隊鎖、等待雲端同步誠實回報、狀態持久化與清空同步雲端</span>
-        <span class="help-changelog-tag">最新版本・三表穩定同步升級</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-08）｜客戶拜訪日報微軟行事曆主畫面、彈出填寫視窗與空身分隔離強化</span>
+        <span class="help-changelog-tag">最新版本・拜訪行事曆升級</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. 原本進入「案件管理」分頁時，上方為長篇攤開的客戶拜訪日報填寫表單、下方才是紀錄清單，導致每次想快速回顧某天拜訪了哪些客戶時必須捲動查找且缺乏月份全覽視角。<br>
+          2. 檢查原本本地資料代理介面時，發現若業務姓名尚未載入或為空值就觸發讀取，會誤查出全體業務的日報紀錄，存在跨帳號資訊外洩風險。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：將「案件管理」分頁上半部重構為單一「客戶拜訪日報」行事曆主卡片（含月曆檢視 <code>#dailyReportCalendarView</code>、條列清單 <code>#dailyReportListView</code> 與右上角切換鈕），並將完整的 <code>#dailyReportForm</code> 移入獨立微軟彈出視窗 <code>#modalDailyReportForm</code>；保留所有既有表單欄位 ID 與下方進行中專案案件看板不動。<br>
+          2. <code>web/css/style.css</code>：新增 <code>.daily-cal-layout</code>、<code>.daily-cal-cell</code>、<code>.daily-cal-detail-pane</code> 與 <code>.daily-report-modal-dialog</code> 樣式，完整相容淺色／深色雙模、6 款主題色票及手機 390px 窄螢幕防破版保護。<br>
+          3. <code>web/js/app.js</code>：升級頂端 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.1.17</code>；實作 <code>renderDailyReportCalendar</code>、<code>renderSelectedDateReportDetails</code>、<code>openDailyReportModal</code>、<code>closeDailyReportModal</code>、<code>setDailyReportViewMode</code> 與 <code>clearDailyReportsUIState</code>；強化 <code>/api/daily-reports</code>（GET）與 <code>loadDailyReports</code> 之空業務姓名阻斷，並於 <code>switchSimulatedSalesperson</code> 與 <code>performSafeLogout</code> 強制清場。<br>
+          4. <code>web/sw.js</code>：同步更新離線快取版本 <code>CACHE_NAME</code> 至 <code>shihlin-fa-pwa-v1.1.17</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>空身分阻斷與切換清場</strong>：未取得有效業務姓名時，<code>loadDailyReports</code> 與本地代理 <code>/api/daily-reports</code> 皆直接回傳空陣列；切換模擬業務或登出瞬間立即呼叫 <code>clearDailyReportsUIState</code> 清空月曆快取並關閉／重置填寫視窗。<br>
+          2. <strong>本機檢視模式白名單與渲染安全</strong>：本機儲存之檢視模式僅接受 <code>calendar</code> 或 <code>list</code>，其餘一律退回月曆；月曆格子固定依真實曆法繪製最多 42 格，且所有客戶名稱與洽談重點均經 <code>escapeHtml</code> 純文字轉義輸出。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. <code>#dailyReportForm</code> 雖移入彈出視窗 <code>#modalDailyReportForm</code>，但其內部所有欄位 ID、選客戶自動帶入邏輯及三層漏斗（日報轉商機／專案）皆維持原樣；需注意 <code>#modalDailyReportForm</code> 層級（<code>z-index: 9999</code>）必須低於自訂日期選單 <code>.pyside-cal-popup</code>（<code>z-index: 99999</code>），避免選日期被遮擋。<br>
+          2. 日報表單重設一律應透過 <code>resetDailyReportFormState(presetDate)</code> 執行，以確保同步更新自訂日期按鈕顯示文字。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.1.16（2026-12-07）｜ERP 三表上傳排隊鎖、等待雲端同步誠實回報、狀態持久化與清空同步雲端</span>
+        <span class="help-changelog-tag">歷史版本・三表穩定同步升級</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">
@@ -21866,9 +22238,12 @@ document.addEventListener("DOMContentLoaded", () => {
     localStorage.setItem("saved_display_name", targetSales);
     currentViewingDriverSales = targetSales;
 
-    // 切換瞬間先清空首頁進行中案件速覽，防止短暫殘留前一位業務的客戶機密
+    // 切換瞬間先清空首頁進行中案件速覽與日報暫存，防止短暫殘留前一位業務的客戶機密
     dealsCache = [];
     renderHomeQuickDealsPreview();
+    if (typeof clearDailyReportsUIState === "function") {
+      clearDailyReportsUIState();
+    }
 
     const selectActiveSales = document.getElementById("selectActiveSales");
     if (selectActiveSales && selectActiveSales.value !== targetSales) {
@@ -22291,6 +22666,9 @@ document.addEventListener("DOMContentLoaded", () => {
     dealsCache = [];
     customersCache = [];
     renderHomeQuickDealsPreview();
+    if (typeof clearDailyReportsUIState === "function") {
+      clearDailyReportsUIState();
+    }
 
     const topAdminWrap = document.getElementById("topAdminImpersonateWrap");
     if (topAdminWrap) topAdminWrap.classList.add("hidden");

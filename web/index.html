@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261207_v1_1_16" />
+  <link rel="stylesheet" href="css/style.css?v=20261208_v1_1_17" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -384,241 +384,94 @@
          ==================================================================== -->
       <section id="panelCases" class="hidden">
 
-        <!-- 區塊 1：客戶每日日報填寫 (第一層 OGSM 行動層) -->
+        <!-- 區塊 1：客戶拜訪日報行事曆與紀錄清單 (第一層 OGSM 行動層) -->
         <div class="fluent-card">
-          <div class="card-header">
+          <div class="card-header daily-report-card-header">
             <div class="card-title-group">
               <svg class="icon-svg" style="color:var(--color-accent);" viewBox="0 0 24 24">
                 <path
-                  d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" />
+                  d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11z" />
               </svg>
               <div>
                 <h2 class="card-title">客戶拜訪日報</h2>
-                <p class="card-desc">選擇客戶後自動帶入基本資料，有商機或專案時再展開下方欄位</p>
+                <p class="card-desc">點選日期查看當日拜訪明細，或點按鈕新增拜訪日報</p>
               </div>
             </div>
-          </div>
-
-          <form id="dailyReportForm">
-            <div class="form-grid">
-              <div class="form-group">
-                <label class="form-label">拜訪日期<span class="required">*</span></label>
-                <input id="inputReportDate" type="date" class="form-control pyside-hidden-date-input" required />
-                <button type="button" id="btnDate_inputReportDate" class="pyside-date-btn form-control"
-                  data-target-input="inputReportDate">請選擇日期 ▼</button>
+            <div class="daily-report-header-actions">
+              <div id="dailyReportViewToggle" class="segmented-control" role="tablist" aria-label="日報檢視模式">
+                <button id="btnDailyViewCalendar" type="button" class="segmented-btn active" data-view="calendar">月曆檢視</button>
+                <button id="btnDailyViewList" type="button" class="segmented-btn" data-view="list">條列清單</button>
               </div>
-
-              <div class="form-group">
-                <label class="form-label">業務姓名<span class="required">*</span></label>
-                <input id="inputSalesName" type="text" class="form-control" value="" required />
-              </div>
-
-              <div class="form-group" style="grid-column: span 2;">
-                <label class="form-label">客戶公司名稱<span class="required">*</span></label>
-                <select id="selectCustomer" class="form-control" required>
-                  <option value="">-- 請選擇拜訪客戶 (或打字過濾) --</option>
-                </select>
-                <span id="customerAutofillHint" class="autofill-hint hidden">已帶入客戶資料</span>
-              </div>
-
-              <div class="form-group">
-                <label class="form-label">客戶統一編號</label>
-                <input id="inputTaxId" type="text" class="form-control" readonly placeholder="選擇客戶後顯示" />
-              </div>
-
-              <div class="form-group">
-                <label class="form-label">拜訪對象 / 聯絡人</label>
-                <input id="inputContactName" type="text" class="form-control" placeholder="例如：陳姿蓉特助" />
-              </div>
-
-              <div class="form-group">
-                <label class="form-label">聯絡電話</label>
-                <input id="inputPhone" type="text" class="form-control" readonly placeholder="選擇客戶後顯示" />
-              </div>
-
-              <div class="form-group">
-                <label class="form-label">拜訪形式<span class="required">*</span></label>
-                <select id="selectVisitType" class="form-control">
-                  <option value="實地拜訪">實地到廠拜訪</option>
-                  <option value="電話聯繫">電話聯繫 / 專案溝通</option>
-                  <option value="視訊會議">線上視訊會議</option>
-                  <option value="報價事宜">報價事宜確認</option>
-                  <option value="技術支援">技術 FAE 現場支援</option>
-                </select>
-              </div>
-
-              <div class="form-group" style="grid-column: 1 / -1;">
-                <label class="form-label">客戶地址</label>
-                <input id="inputAddress" type="text" class="form-control" readonly placeholder="選擇客戶後顯示" />
-              </div>
-
-              <div class="form-group" style="grid-column: 1 / -1;">
-                <label class="form-label">洽談重點與行程摘要<span class="required">*</span></label>
-                <textarea id="textContentSummary" class="form-control"
-                  placeholder="記錄今日拜訪核心重點（例如：洽談本季出貨目標，客戶反映交期問題，評估更換士林變頻器意願）" required></textarea>
-              </div>
-            </div>
-
-            <!-- 子卡片 1：產生新商機 (第二層 CRM 機會層) -->
-            <div class="extension-card">
-              <div class="extension-header" id="headerOppToggle">
-                <label class="extension-checkbox-label">
-                  <input id="checkCreateOpp" type="checkbox" />
-                  <span>同時建立潛在商機</span>
-                </label>
-                <svg class="icon-svg" style="color:var(--text-tertiary);" viewBox="0 0 24 24">
-                  <path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z" />
-                </svg>
-              </div>
-              <div id="bodyOppToggle" class="extension-body">
-                <div class="form-grid">
-                  <div class="form-group">
-                    <label class="form-label">產業類別</label>
-                    <select id="inputIndustry" class="form-control">
-                      <option value="自動化設備產業">自動化設備產業 (工具機/輸送/廠房設備)</option>
-                      <option value="電子產業">電子產業 (半導體/PCB/AI)</option>
-                      <option value="節能產業">節能產業 (風車/水泵/空調工程)</option>
-                      <option value="通路商">通路商 (經銷商/二次店/上控)</option>
-                      <option value="盤廠與機械廠">盤廠與機械廠</option>
-                    </select>
-                  </div>
-                  <div class="form-group">
-                    <label class="form-label">推廣產品系列</label>
-                    <select id="inputProductSeries" class="form-control">
-                      <option value="士林品">士林品 (SE3/SS2 變頻器/AX5S)</option>
-                      <option value="三菱品">三菱品 (FR-A800/E800/iQ-R)</option>
-                      <option value="松下品">松下品 (伺服馬達)</option>
-                      <option value="低壓開關">低壓開關類</option>
-                    </select>
-                  </div>
-                  <div class="form-group">
-                    <label class="form-label">預計產出季度</label>
-                    <select id="inputEstQuarter" class="form-control">
-                      <option value="Q4">今年 Q4</option>
-                      <option value="Q1">明年 Q1</option>
-                      <option value="Q2">明年 Q2</option>
-                      <option value="Q3">明年 Q3</option>
-                    </select>
-                  </div>
-                  <div class="form-group">
-                    <label class="form-label">預估潛在規模 (萬元)</label>
-                    <input id="inputEstScale" type="number" class="form-control" value="" placeholder="如：150" min="0" step="any" />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- 子卡片 2：建立正式專案案件 (第三層 Deal 標案層) -->
-            <div class="extension-card">
-              <div class="extension-header" id="headerDealToggle">
-                <label class="extension-checkbox-label">
-                  <input id="checkCreateDeal" type="checkbox" />
-                  <span>同時建立進行中專案案件</span>
-                </label>
-                <svg class="icon-svg" style="color:var(--text-tertiary);" viewBox="0 0 24 24">
-                  <path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z" />
-                </svg>
-              </div>
-              <div id="bodyDealToggle" class="extension-body">
-                <div class="form-grid">
-                  <div class="form-group" style="grid-column: span 2;">
-                    <label class="form-label">專案案場名稱<span class="required">*</span></label>
-                    <input id="inputProjectName" type="text" class="form-control" placeholder="例如：製袋機 PLC 替代專案" />
-                  </div>
-                  <div class="form-group">
-                    <label class="form-label">使用業主公司名</label>
-                    <input id="inputEndUserName" type="text" class="form-control" placeholder="經銷出貨時填寫最終設備廠名稱" />
-                  </div>
-                  <div class="form-group">
-                    <label class="form-label">使用業主產業別</label>
-                    <input id="inputEndUserIndustry" type="text" class="form-control"
-                      placeholder="例如：製袋機 / 包裝機 / 半導體" />
-                  </div>
-                  <div class="form-group">
-                    <label class="form-label">主要競爭品牌</label>
-                    <select id="inputCompBrand" class="form-control">
-                      <option value="台達">台達 (Delta)</option>
-                      <option value="三菱">日本三菱 (Mitsubishi)</option>
-                      <option value="富士">日本富士 (Fuji)</option>
-                      <option value="歐系">歐系品牌 (西門子/ABB/施耐德)</option>
-                      <option value="其他">其他品牌</option>
-                    </select>
-                  </div>
-                  <div class="form-group">
-                    <label class="form-label">競爭通路商 / 他牌機型</label>
-                    <input id="inputCompChannel" type="text" class="form-control" placeholder="例如：三菱PLC、普羅菲司人機" />
-                  </div>
-                  <div class="form-group">
-                    <label class="form-label">使用士林FA產品與年用量(萬)</label>
-                    <div style="display:flex; gap:6px;">
-                      <input id="inputShihlinUsageProd" type="text" class="form-control" placeholder="如：士林PLC、變頻"
-                        style="flex:2;" />
-                      <input id="inputShihlinAnnualWan" type="number" class="form-control" placeholder="萬" min="0"
-                        step="any" style="flex:1;" />
-                    </div>
-                  </div>
-                  <div class="form-group">
-                    <label class="form-label">使用他牌FA產品年用量(萬)</label>
-                    <input id="inputCompAnnualWan" type="number" class="form-control" placeholder="選填年用量(萬)" min="0"
-                      step="any" />
-                  </div>
-                  <div class="form-group">
-                    <label class="form-label">預計開立月份 / 成案日</label>
-                    <input id="inputEstDealDate" type="date" class="form-control pyside-hidden-date-input" />
-                    <button type="button" id="btnDate_inputEstDealDate" class="pyside-date-btn form-control"
-                      data-target-input="inputEstDealDate">請選擇日期 ▼</button>
-                  </div>
-                  <div class="form-group">
-                    <label class="form-label">預估案件總金額 (萬元)</label>
-                    <input id="inputEstDealAmount" type="number" class="form-control" value="" placeholder="如：150" min="0" step="any" />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div style="margin-top:16px; display:flex; justify-content:flex-end; gap:8px;">
-              <button id="btnResetForm" type="button" class="fluent-btn">清空重填</button>
-              <button id="btnSubmitDailyReport" type="submit" class="fluent-btn primary">
+              <button id="btnOpenDailyReportModal" type="button" class="fluent-btn primary">
                 <svg class="icon-svg" viewBox="0 0 24 24">
-                  <path
-                    d="M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z" />
+                  <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" />
                 </svg>
-                儲存日報並連動
+                <span>新增拜訪日報</span>
               </button>
+              <button id="btnRefreshReports" class="fluent-btn" type="button">重新整理</button>
             </div>
-          </form>
-        </div>
-
-        <!-- 區塊 2：今日與近期日報清單 -->
-        <div class="fluent-card">
-          <div class="card-header">
-            <div class="card-title-group">
-              <svg class="icon-svg" style="color:var(--text-secondary);" viewBox="0 0 24 24">
-                <path
-                  d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11z" />
-              </svg>
-              <h3 class="card-title">近期日報紀錄清單</h3>
-            </div>
-            <button id="btnRefreshReports" class="fluent-btn" type="button">重新整頓清單</button>
           </div>
-          <div class="fluent-table-wrapper">
-            <table class="fluent-table">
-              <thead>
-                <tr>
-                  <th style="width:100px;">拜訪日期</th>
-                  <th style="width:80px;">業務</th>
-                  <th style="width:200px;">客戶名稱</th>
-                  <th style="width:90px;">聯絡人</th>
-                  <th style="width:90px;">形式</th>
-                  <th>洽談重點摘要</th>
-                </tr>
-              </thead>
-              <tbody id="dailyReportsTableBody">
-                <tr>
-                  <td colspan="6" style="text-align:center; color:var(--text-tertiary); padding:20px;">資料載入中...</td>
-                </tr>
-              </tbody>
-            </table>
+
+          <!-- 視圖一：微軟商務月曆檢視 -->
+          <div id="dailyReportCalendarView">
+            <div class="daily-cal-toolbar">
+              <div class="daily-cal-nav-group">
+                <button id="btnDailyCalPrevMonth" type="button" class="fluent-btn daily-cal-nav-btn" aria-label="上個月">上個月</button>
+                <div id="dailyCalMonthLabel" class="daily-cal-month-label">--</div>
+                <button id="btnDailyCalNextMonth" type="button" class="fluent-btn daily-cal-nav-btn" aria-label="下個月">下個月</button>
+                <button id="btnDailyCalToday" type="button" class="fluent-btn daily-cal-nav-btn">今天</button>
+              </div>
+              <div id="dailyCalMonthSummary" class="daily-cal-month-summary">本月共 0 筆拜訪 ｜ 0 天</div>
+            </div>
+
+            <div class="daily-cal-layout">
+              <div class="daily-cal-grid-wrap">
+                <div class="daily-cal-weekdays">
+                  <div class="is-weekend">日</div>
+                  <div>一</div>
+                  <div>二</div>
+                  <div>三</div>
+                  <div>四</div>
+                  <div>五</div>
+                  <div class="is-weekend">六</div>
+                </div>
+                <div id="dailyCalGrid" class="daily-cal-grid" role="grid" aria-label="客戶拜訪月曆"></div>
+              </div>
+
+              <div class="daily-cal-detail-pane">
+                <div class="daily-cal-detail-header">
+                  <div class="daily-cal-detail-title-wrap">
+                    <h3 id="dailyCalSelectedDateTitle" class="daily-cal-detail-title">今日拜訪明細</h3>
+                    <span id="dailyCalSelectedDateCount" class="daily-cal-count-pill">0 筆</span>
+                  </div>
+                  <button id="btnAddReportForSelectedDate" type="button" class="fluent-btn primary daily-cal-add-day-btn">新增這天的日報</button>
+                </div>
+                <div id="dailyCalSelectedDayList" class="daily-cal-detail-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 視圖二：條列清單檢視 -->
+          <div id="dailyReportListView" class="hidden">
+            <div class="fluent-table-wrapper">
+              <table class="fluent-table">
+                <thead>
+                  <tr>
+                    <th style="width:100px;">拜訪日期</th>
+                    <th style="width:80px;">業務</th>
+                    <th style="width:200px;">客戶名稱</th>
+                    <th style="width:90px;">聯絡人</th>
+                    <th style="width:90px;">形式</th>
+                    <th>洽談重點摘要</th>
+                  </tr>
+                </thead>
+                <tbody id="dailyReportsTableBody">
+                  <tr>
+                    <td colspan="6" style="text-align:center; color:var(--text-tertiary); padding:20px;">資料載入中...</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
 
@@ -4836,17 +4689,225 @@
     </button>
   </nav>
 
+  <!-- 新增客戶拜訪日報彈出填寫視窗 -->
+  <div id="modalDailyReportForm" class="fluent-modal-overlay hidden" role="dialog" aria-modal="true"
+    aria-labelledby="modalDailyReportTitle">
+    <div class="fluent-modal-dialog daily-report-modal-dialog">
+      <div class="fluent-modal-header">
+        <div>
+          <h3 id="modalDailyReportTitle" class="fluent-modal-title">新增客戶拜訪日報</h3>
+          <p class="card-desc" style="margin:2px 0 0;">選擇客戶後自動帶入基本資料，有商機或專案時再展開下方欄位</p>
+        </div>
+        <button id="btnCloseDailyReportModal" type="button" class="modal-close-btn" title="關閉視窗"
+          aria-label="關閉視窗">✕</button>
+      </div>
+      <div class="fluent-modal-body">
+        <form id="dailyReportForm">
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label">拜訪日期<span class="required">*</span></label>
+              <input id="inputReportDate" type="date" class="form-control pyside-hidden-date-input" required />
+              <button type="button" id="btnDate_inputReportDate" class="pyside-date-btn form-control"
+                data-target-input="inputReportDate">請選擇日期 ▼</button>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">業務姓名<span class="required">*</span></label>
+              <input id="inputSalesName" type="text" class="form-control" value="" required />
+            </div>
+
+            <div class="form-group" style="grid-column: span 2;">
+              <label class="form-label">客戶公司名稱<span class="required">*</span></label>
+              <select id="selectCustomer" class="form-control" required>
+                <option value="">-- 請選擇拜訪客戶 (或打字過濾) --</option>
+              </select>
+              <span id="customerAutofillHint" class="autofill-hint hidden">已帶入客戶資料</span>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">客戶統一編號</label>
+              <input id="inputTaxId" type="text" class="form-control" readonly placeholder="選擇客戶後顯示" />
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">拜訪對象 / 聯絡人</label>
+              <input id="inputContactName" type="text" class="form-control" placeholder="例如：陳姿蓉特助" />
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">聯絡電話</label>
+              <input id="inputPhone" type="text" class="form-control" readonly placeholder="選擇客戶後顯示" />
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">拜訪形式<span class="required">*</span></label>
+              <select id="selectVisitType" class="form-control">
+                <option value="實地拜訪">實地到廠拜訪</option>
+                <option value="電話聯繫">電話聯繫 / 專案溝通</option>
+                <option value="視訊會議">線上視訊會議</option>
+                <option value="報價事宜">報價事宜確認</option>
+                <option value="技術支援">技術 FAE 現場支援</option>
+              </select>
+            </div>
+
+            <div class="form-group" style="grid-column: 1 / -1;">
+              <label class="form-label">客戶地址</label>
+              <input id="inputAddress" type="text" class="form-control" readonly placeholder="選擇客戶後顯示" />
+            </div>
+
+            <div class="form-group" style="grid-column: 1 / -1;">
+              <label class="form-label">洽談重點與行程摘要<span class="required">*</span></label>
+              <textarea id="textContentSummary" class="form-control"
+                placeholder="記錄今日拜訪核心重點（例如：洽談本季出貨目標，客戶反映交期問題，評估更換士林變頻器意願）" required></textarea>
+            </div>
+          </div>
+
+          <!-- 子卡片 1：產生新商機 (第二層 CRM 機會層) -->
+          <div class="extension-card">
+            <div class="extension-header" id="headerOppToggle">
+              <label class="extension-checkbox-label">
+                <input id="checkCreateOpp" type="checkbox" />
+                <span>同時建立潛在商機</span>
+              </label>
+              <svg class="icon-svg" style="color:var(--text-tertiary);" viewBox="0 0 24 24">
+                <path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z" />
+              </svg>
+            </div>
+            <div id="bodyOppToggle" class="extension-body">
+              <div class="form-grid">
+                <div class="form-group">
+                  <label class="form-label">產業類別</label>
+                  <select id="inputIndustry" class="form-control">
+                    <option value="自動化設備產業">自動化設備產業 (工具機/輸送/廠房設備)</option>
+                    <option value="電子產業">電子產業 (半導體/PCB/AI)</option>
+                    <option value="節能產業">節能產業 (風車/水泵/空調工程)</option>
+                    <option value="通路商">通路商 (經銷商/二次店/上控)</option>
+                    <option value="盤廠與機械廠">盤廠與機械廠</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">推廣產品系列</label>
+                  <select id="inputProductSeries" class="form-control">
+                    <option value="士林品">士林品 (SE3/SS2 變頻器/AX5S)</option>
+                    <option value="三菱品">三菱品 (FR-A800/E800/iQ-R)</option>
+                    <option value="松下品">松下品 (伺服馬達)</option>
+                    <option value="低壓開關">低壓開關類</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">預計產出季度</label>
+                  <select id="inputEstQuarter" class="form-control">
+                    <option value="Q4">今年 Q4</option>
+                    <option value="Q1">明年 Q1</option>
+                    <option value="Q2">明年 Q2</option>
+                    <option value="Q3">明年 Q3</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">預估潛在規模 (萬元)</label>
+                  <input id="inputEstScale" type="number" class="form-control" value="" placeholder="如：150" min="0"
+                    step="any" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 子卡片 2：建立正式專案案件 (第三層 Deal 標案層) -->
+          <div class="extension-card">
+            <div class="extension-header" id="headerDealToggle">
+              <label class="extension-checkbox-label">
+                <input id="checkCreateDeal" type="checkbox" />
+                <span>同時建立進行中專案案件</span>
+              </label>
+              <svg class="icon-svg" style="color:var(--text-tertiary);" viewBox="0 0 24 24">
+                <path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z" />
+              </svg>
+            </div>
+            <div id="bodyDealToggle" class="extension-body">
+              <div class="form-grid">
+                <div class="form-group" style="grid-column: span 2;">
+                  <label class="form-label">專案案場名稱<span class="required">*</span></label>
+                  <input id="inputProjectName" type="text" class="form-control" placeholder="例如：製袋機 PLC 替代專案" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label">使用業主公司名</label>
+                  <input id="inputEndUserName" type="text" class="form-control" placeholder="經銷出貨時填寫最終設備廠名稱" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label">使用業主產業別</label>
+                  <input id="inputEndUserIndustry" type="text" class="form-control"
+                    placeholder="例如：製袋機 / 包裝機 / 半導體" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label">主要競爭品牌</label>
+                  <select id="inputCompBrand" class="form-control">
+                    <option value="台達">台達 (Delta)</option>
+                    <option value="三菱">日本三菱 (Mitsubishi)</option>
+                    <option value="富士">日本富士 (Fuji)</option>
+                    <option value="歐系">歐系品牌 (西門子/ABB/施耐德)</option>
+                    <option value="其他">其他品牌</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">競爭通路商 / 他牌機型</label>
+                  <input id="inputCompChannel" type="text" class="form-control" placeholder="例如：三菱PLC、普羅菲司人機" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label">使用士林FA產品與年用量(萬)</label>
+                  <div style="display:flex; gap:6px;">
+                    <input id="inputShihlinUsageProd" type="text" class="form-control" placeholder="如：士林PLC、變頻"
+                      style="flex:2;" />
+                    <input id="inputShihlinAnnualWan" type="number" class="form-control" placeholder="萬" min="0"
+                      step="any" style="flex:1;" />
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">使用他牌FA產品年用量(萬)</label>
+                  <input id="inputCompAnnualWan" type="number" class="form-control" placeholder="選填年用量(萬)" min="0"
+                    step="any" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label">預計開立月份 / 成案日</label>
+                  <input id="inputEstDealDate" type="date" class="form-control pyside-hidden-date-input" />
+                  <button type="button" id="btnDate_inputEstDealDate" class="pyside-date-btn form-control"
+                    data-target-input="inputEstDealDate">請選擇日期 ▼</button>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">預估案件總金額 (萬元)</label>
+                  <input id="inputEstDealAmount" type="number" class="form-control" value="" placeholder="如：150" min="0"
+                    step="any" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="daily-report-modal-actions">
+            <button id="btnCancelDailyReportModal" type="button" class="fluent-btn">取消</button>
+            <button id="btnResetForm" type="button" class="fluent-btn">清空重填</button>
+            <button id="btnSubmitDailyReport" type="submit" class="fluent-btn primary">
+              <svg class="icon-svg" viewBox="0 0 24 24">
+                <path
+                  d="M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z" />
+              </svg>
+              儲存日報並連動
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
   <!-- 身分切換輕量通知浮動橫幅 -->
   <div id="authToastBanner" class="auth-toast-banner hidden"></div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261207_v1_1_16"></script>
+  <script src="js/app.js?v=20261208_v1_1_17"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261207_v1_1_16')
+        navigator.serviceWorker.register('./sw.js?v=20261208_v1_1_17')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

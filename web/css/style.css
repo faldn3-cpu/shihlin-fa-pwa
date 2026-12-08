@@ -14013,3 +14013,90 @@ html[data-theme="dark"] #fcFloatingTooltip {
     min-height: 360px;
   }
 }
+
+/* ==========================================================================
+   v1.2.0：即時庫存同步徽章、OGSM 日報明細標籤與 CRM 商機來源識別樣式
+   ========================================================================== */
+.stock-sync-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-subtle, rgba(148, 163, 184, 0.14));
+  border: 1px solid var(--border-color);
+  margin-right: 10px;
+  white-space: nowrap;
+}
+
+.ogsm-detail-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 6px 0 4px;
+}
+
+.ogsm-detail-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  background: var(--bg-subtle, rgba(148, 163, 184, 0.14));
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+}
+
+.ogsm-detail-tag.is-cloud {
+  color: #0369a1;
+  background: rgba(14, 165, 233, 0.12);
+  border-color: rgba(14, 165, 233, 0.3);
+}
+
+html[data-theme="dark"] .ogsm-detail-tag.is-cloud {
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.ogsm-detail-block {
+  margin-top: 6px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  background: var(--bg-subtle, rgba(148, 163, 184, 0.08));
+  border-left: 3px solid var(--color-accent);
+  color: var(--text-secondary);
+}
+
+.ogsm-detail-block.is-suggestion {
+  border-left-color: #d97706;
+}
+
+.crm-source-pill {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: rgba(37, 99, 235, 0.1);
+  color: #1d4ed8;
+  border: 1px solid rgba(37, 99, 235, 0.25);
+  margin-left: 4px;
+}
+
+html[data-theme="dark"] .crm-source-pill {
+  background: rgba(96, 165, 250, 0.16);
+  color: #93c5fd;
+  border-color: rgba(96, 165, 250, 0.35);
+}
+
+.btn-sync-busy {
+  opacity: 0.65;
+  pointer-events: none;
+}

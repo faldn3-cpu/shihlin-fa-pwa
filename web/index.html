@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261208_v1_1_24" />
+  <link rel="stylesheet" href="css/style.css?v=20261208_v1_2_0" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -395,6 +395,7 @@
               <div>
                 <h2 class="card-title">客戶拜訪日報</h2>
               </div>
+              <span id="ogsmSyncStatusBadge" class="status-pill">本機資料</span>
             </div>
             <div class="daily-report-header-actions">
               <div id="dailyReportViewToggle" class="segmented-control" role="tablist" aria-label="日報檢視模式">
@@ -484,7 +485,7 @@
               </svg>
               <h3 class="card-title">進行中專案案件</h3>
             </div>
-            <span class="status-pill success">進行中案件</span>
+            <span id="crmSyncStatusBadge" class="status-pill success">進行中案件</span>
           </div>
           <div class="fluent-table-wrapper">
             <table class="fluent-table">
@@ -725,7 +726,12 @@
             <div class="pyside-top-bar-container quote-desktop-only">
               <!-- 第 1 排：系統級操作按鈕 (靠右對齊) -->
               <div class="pyside-sys-btn-row">
+                <span id="quoteDesktopStockTimeBadge" class="stock-sync-badge">
+                  L廠庫存更新：<span class="stock-update-time-text">尚未同步</span>
+                </span>
                 <div class="pyside-action-btn-group">
+                  <button type="button" id="btnSyncCloudInventory" class="btn-pyside-gray"
+                    title="從雲端重新抓取 L廠成品倉庫存與更新時間">同步庫存</button>
                   <button type="button" id="btnNewQuoteTop" class="btn-pyside-gray"
                     title="清空目前畫面，開始建立一張全新的報價單">新建報價單</button>
                   <button type="button" id="btnSaveQuoteTop" class="btn-pyside-green" title="儲存報價單至資料庫">儲存報價</button>
@@ -751,6 +757,7 @@
                 <div class="mobile-pwa-header-top">
                   <h1>快速報價單擬稿</h1>
                   <div class="mobile-pwa-header-btns">
+                    <button type="button" id="btnMobileSyncCloudInventory" class="btn-mobile-header-reset">同步庫存</button>
                     <button type="button" id="btnMobileResetQuote" class="btn-mobile-header-reset">重設</button>
                   </div>
                 </div>
@@ -4512,10 +4519,26 @@
 
             <div class="form-group" style="grid-column: span 2;">
               <label class="form-label">客戶公司名稱<span class="required">*</span></label>
-              <select id="selectCustomer" class="form-control" required>
-                <option value="">-- 請選擇拜訪客戶 (或打字過濾) --</option>
+              <select id="selectCustomer" class="form-control">
+                <option value="">-- 請選擇既有客戶 --</option>
               </select>
+              <input id="inputManualCustomerName" type="text" class="form-control" style="margin-top:6px;"
+                placeholder="若不在上方名單，請直接輸入客戶名稱" />
               <span id="customerAutofillHint" class="autofill-hint hidden">已帶入客戶資料</span>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">客戶分類</label>
+              <select id="selectClientType" class="form-control">
+                <option value="">-- 請選擇客戶分類 --</option>
+                <option value="(A) 直賣A級">(A) 直賣A級</option>
+                <option value="(B) 直賣B級">(B) 直賣B級</option>
+                <option value="(C) 直賣C級">(C) 直賣C級</option>
+                <option value="(D-A) 經銷A級">(D-A) 經銷A級</option>
+                <option value="(D-B) 經銷B級">(D-B) 經銷B級</option>
+                <option value="(D-C) 經銷C級">(D-C) 經銷C級</option>
+                <option value="其他">其他</option>
+              </select>
             </div>
 
             <div class="form-group">
@@ -4536,11 +4559,13 @@
             <div class="form-group">
               <label class="form-label">拜訪形式<span class="required">*</span></label>
               <select id="selectVisitType" class="form-control">
+                <option value="出差到客戶端拜訪">出差到客戶端拜訪</option>
+                <option value="電話聯繫、報價事宜、其他">電話聯繫、報價事宜、其他</option>
                 <option value="實地拜訪">實地到廠拜訪</option>
-                <option value="電話聯繫">電話聯繫 / 專案溝通</option>
+                <option value="電話聯繫">電話聯繫</option>
                 <option value="視訊會議">線上視訊會議</option>
                 <option value="報價事宜">報價事宜確認</option>
-                <option value="技術支援">技術 FAE 現場支援</option>
+                <option value="技術支援">技術現場支援</option>
               </select>
             </div>
 
@@ -4550,9 +4575,15 @@
             </div>
 
             <div class="form-group" style="grid-column: 1 / -1;">
-              <label class="form-label">洽談重點與行程摘要<span class="required">*</span></label>
+              <label class="form-label">工作內容與洽談重點<span class="required">*</span></label>
               <textarea id="textContentSummary" class="form-control"
-                placeholder="記錄今日拜訪核心重點（例如：洽談本季出貨目標，客戶反映交期問題，評估更換士林變頻器意願）" required></textarea>
+                placeholder="記錄今日拜訪核心重點、拜訪目的或推進專案" required></textarea>
+            </div>
+
+            <div class="form-group" style="grid-column: 1 / -1;">
+              <label class="form-label">實際行程與案件狀況說明</label>
+              <textarea id="textActualResult" class="form-control"
+                placeholder="記錄實際拜訪行程、客戶回饋或目前案件進展"></textarea>
             </div>
           </div>
 
@@ -4561,7 +4592,7 @@
             <div class="extension-header" id="headerOppToggle">
               <label class="extension-checkbox-label">
                 <input id="checkCreateOpp" type="checkbox" />
-                <span>同時建立潛在商機</span>
+                <span>同時建立潛在商機並同步至 CRM 表單</span>
               </label>
               <svg class="icon-svg" style="color:var(--text-tertiary);" viewBox="0 0 24 24">
                 <path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z" />
@@ -4570,37 +4601,99 @@
             <div id="bodyOppToggle" class="extension-body">
               <div class="form-grid">
                 <div class="form-group">
+                  <label class="form-label">通路商</label>
+                  <select id="selectCrmChannel" class="form-control">
+                    <option value="直販">直販</option>
+                    <option value="經銷商">經銷商</option>
+                    <option value="二次店">二次店</option>
+                    <option value="上控廠商">上控廠商</option>
+                    <option value="其他">其他</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">競爭通路</label>
+                  <select id="selectCrmCompChannel" class="form-control">
+                    <option value="無">無</option>
+                    <option value="能麒">能麒</option>
+                    <option value="上菱">上菱</option>
+                    <option value="強力">強力</option>
+                    <option value="日遠">日遠</option>
+                    <option value="耀毅">耀毅</option>
+                    <option value="三菱其他通路(瀚衛、惠控、雙象)">三菱其他通路(瀚衛、惠控、雙象)</option>
+                    <option value="羅昇">羅昇</option>
+                    <option value="友士">友士</option>
+                    <option value="碁電">碁電</option>
+                    <option value="其他">其他</option>
+                  </select>
+                </div>
+                <div class="form-group">
                   <label class="form-label">產業類別</label>
                   <select id="inputIndustry" class="form-control">
-                    <option value="自動化設備產業">自動化設備產業 (工具機/輸送/廠房設備)</option>
-                    <option value="電子產業">電子產業 (半導體/PCB/AI)</option>
-                    <option value="節能產業">節能產業 (風車/水泵/空調工程)</option>
-                    <option value="通路商">通路商 (經銷商/二次店/上控)</option>
-                    <option value="盤廠與機械廠">盤廠與機械廠</option>
+                    <option value="電子產業 (半導體產業 &amp; PCB產業 &amp; AI產業...)">電子產業</option>
+                    <option value="自動化設備產業(工具機 &amp; 輸送設備 &amp; 廠房設備...)">自動化設備產業</option>
+                    <option value="節能產業(風車 &amp; 水泵 &amp; 空調 &amp; 工程案...)">節能產業</option>
+                    <option value="通路商 (經銷商 &amp; 二次店 &amp; 上控...)">通路商</option>
+                    <option value="盤廠 &amp; 機械廠">盤廠與機械廠</option>
+                    <option value="其他">其他</option>
                   </select>
                 </div>
                 <div class="form-group">
                   <label class="form-label">推廣產品系列</label>
                   <select id="inputProductSeries" class="form-control">
-                    <option value="士林品">士林品 (SE3/SS2 變頻器/AX5S)</option>
-                    <option value="三菱品">三菱品 (FR-A800/E800/iQ-R)</option>
-                    <option value="松下品">松下品 (伺服馬達)</option>
-                    <option value="低壓開關">低壓開關類</option>
+                    <option value="士林品">士林品</option>
+                    <option value="三菱品">三菱品</option>
+                    <option value="松下品">松下品</option>
+                    <option value="開關類">開關類</option>
+                    <option value="太陽能">太陽能</option>
+                    <option value="其他">其他</option>
                   </select>
                 </div>
                 <div class="form-group">
-                  <label class="form-label">預計產出季度</label>
+                  <label class="form-label">預計產出時間</label>
                   <select id="inputEstQuarter" class="form-control">
-                    <option value="Q4">今年 Q4</option>
-                    <option value="Q1">明年 Q1</option>
-                    <option value="Q2">明年 Q2</option>
-                    <option value="Q3">明年 Q3</option>
+                    <option value="1月">1月</option>
+                    <option value="2月">2月</option>
+                    <option value="3月">3月</option>
+                    <option value="4月">4月</option>
+                    <option value="5月">5月</option>
+                    <option value="6月">6月</option>
+                    <option value="7月">7月</option>
+                    <option value="8月">8月</option>
+                    <option value="9月">9月</option>
+                    <option value="10月">10月</option>
+                    <option value="11月">11月</option>
+                    <option value="12月">12月</option>
+                    <option value="Q1">Q1</option>
+                    <option value="Q2">Q2</option>
+                    <option value="Q3">Q3</option>
+                    <option value="Q4" selected>Q4</option>
+                    <option value="H1">H1</option>
+                    <option value="H2">H2</option>
                   </select>
                 </div>
                 <div class="form-group">
-                  <label class="form-label">預估潛在規模 (萬元)</label>
+                  <label class="form-label">競爭品牌</label>
+                  <select id="selectCrmCompBrand" class="form-control">
+                    <option value="台灣品牌">台灣品牌</option>
+                    <option value="日系品牌">日系品牌</option>
+                    <option value="歐系品牌">歐系品牌</option>
+                    <option value="其他品牌">其他品牌</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">預估案件總金額 (萬元)</label>
                   <input id="inputEstScale" type="number" class="form-control" value="" placeholder="如：150" min="0"
                     step="any" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label">流失客戶取回</label>
+                  <input id="inputCrmLostRecovery" type="text" class="form-control" value="無"
+                    placeholder="無則填 無" />
+                </div>
+                <div class="form-group" style="grid-column: 1 / -1;">
+                  <label class="form-label">依賴事項</label>
+                  <input id="inputCrmDependencies" type="text" class="form-control"
+                    placeholder="需主管或公司協助支援事項（選填）" />
                 </div>
               </div>
             </div>
@@ -4892,13 +4985,13 @@
   <div id="authToastBanner" class="auth-toast-banner hidden"></div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261208_v1_1_24"></script>
+  <script src="js/app.js?v=20261208_v1_2_0"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261208_v1_1_24')
+        navigator.serviceWorker.register('./sw.js?v=20261208_v1_2_0')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

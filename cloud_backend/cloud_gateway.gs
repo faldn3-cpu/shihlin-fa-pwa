@@ -14,6 +14,10 @@
  *    - ADMIN_EMAILS：管理員 Google 信箱（多位請用半形逗號分隔）
  *    - WHITELIST_SHEET_ID：（選填）既有業務白名單試算表 ID；若留空，系統會自動在雲端硬碟尋找或建立「報價系統業務白名單」
  *    - CLOUD_ROOT_FOLDER_NAME：（選填）預設為「士林FA業務系統_雲端資料庫」
+ *    - INVENTORY_SHEET_ID：（選填）L廠庫存數量報表試算表 ID；若留空，系統會自動搜尋「L廠庫存數量報表」
+ *    - REPORT_SHEET_ID：（選填）業務日報表_資料庫試算表 ID；若留空，系統會自動搜尋「業務日報表_資料庫」
+ *    - CRM_SHEET_ID：（選填）客戶關係表單 (回覆) 試算表 ID；若留空，系統會自動搜尋「客戶關係表單 (回覆)」
+ *    - OGSM_TEST_MODE：（選填）設為 true 時，日報與 CRM 寫入將導向「測試_」分頁，預設 false 寫入正式分頁
  * 3. 先在上方函式選單選擇「authorizeCloudPermissions」執行一次，完成 Google 雲端硬碟與外部驗證連線授權。
  * 4. 點擊右上角「部署」->「新增部署作業」-> 類型選「網頁應用程式」：
  *    - 執行身分：「我」
@@ -28,6 +32,15 @@ var WHITELIST_DEFAULT_FILENAME = "報價系統業務白名單";
 var REGIONAL_SHEET_NAMES = ["北區", "中區", "南區"];
 var REGIONAL_SHEET_HEADERS = ["授權 Email", "業務姓名", "角色權限", "通路", "狀態", "異動日期", "職務"];
 var VALID_CLOUD_DUTIES = ["業務", "主管", "助理", "其他"];
+var INVENTORY_DEFAULT_FILENAME = "L廠庫存數量報表";
+var REPORT_DEFAULT_FILENAME = "業務日報表_資料庫";
+var CRM_DEFAULT_FILENAME = "客戶關係表單 (回覆)";
+var CRM_DEFAULT_SHEET_NAME = "表單回應 1";
+var OGSM_SHEET_HEADERS = [
+  "項次", "日期", "星期", "客戶名稱", "客戶分類", "工作內容", "實際行程", "最後更新時間",
+  "客戶所屬", "產業別", "通路商", "競爭通路", "行動方案", "是否為流失客戶取回",
+  "推廣產品", "案件預計產出日期", "競爭品牌", "案件總金額", "依賴事項", "建議行動方案"
+];
 
 /**
  * 規格化人員職務分類，未填寫或不在白名單內時套用人員預設職務
@@ -223,6 +236,26 @@ function doPost(e) {
 
     if (action === "review_special_price_app") {
       return handleReviewSpecialPriceApp(auth, req);
+    }
+
+    if (action === "get_inventory") {
+      return handleGetInventory(auth, req);
+    }
+
+    if (action === "get_ogsm_daily_reports") {
+      return handleGetOgsmDailyReports(auth, req);
+    }
+
+    if (action === "save_ogsm_daily_report") {
+      return handleSaveOgsmDailyReport(auth, req);
+    }
+
+    if (action === "get_crm_cases") {
+      return handleGetCrmCases(auth, req);
+    }
+
+    if (action === "sync_ogsm_to_crm") {
+      return handleSyncOgsmToCrm(auth, req);
     }
 
     return createJsonOutput({
@@ -2560,6 +2593,826 @@ function handleReviewSpecialPriceApp(auth, req) {
       target_sales: targetSales,
       updated_app: matched,
       special_price_apps: targetBucket.special_price_apps
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ============================================================================
+// 跨系統串接模組：L廠成品倉庫存 (FG-LSMM)、業務日報 OGSM 與 CRM 商機雙向同步
+// ============================================================================
+
+/**
+ * 讀取指令碼屬性設定之試算表，未填寫則依檔名於雲端硬碟自動查找並快取 ID（絕不將 ID 寫死於程式碼）
+ */
+function openConfiguredSpreadsheetByPropOrName(props, propKey, defaultFileName) {
+  var configuredId = String(props.getProperty(propKey) || "").trim();
+  if (configuredId) {
+    try {
+      return { ss: SpreadsheetApp.openById(configuredId), fileId: configuredId };
+    } catch (openErr) {
+      throw new Error("無法開啟指定試算表（" + defaultFileName + "），請確認權限或檢查指令碼屬性設定。");
+    }
+  }
+  var files = DriveApp.getFilesByName(defaultFileName);
+  if (files.hasNext()) {
+    var f = files.next();
+    var fid = f.getId();
+    try {
+      props.setProperty(propKey, fid);
+    } catch (e) {}
+    return { ss: SpreadsheetApp.openById(fid), fileId: fid };
+  }
+  throw new Error("在雲端硬碟找不到名為「" + defaultFileName + "」的試算表，請確認管理員帳號具存取權限。");
+}
+
+/**
+ * 防止試算表公式注入：若文字以 = + - @ 或控制字元開頭，於最前方補單引號確保純文字存放
+ */
+function sanitizeSheetCellValue(val) {
+  if (val === null || val === undefined) return "";
+  var s = String(val);
+  var trimmed = s.replace(/^\s+/, "");
+  if (trimmed && ["=", "+", "-", "@", "\t", "\r"].indexOf(trimmed.charAt(0)) !== -1) {
+    return "'" + s;
+  }
+  return s;
+}
+
+/**
+ * 庫存比對專用型號／料號純化（忽略含中文字之備註括號，保留機能碼與小數點）
+ */
+function normalizeInventoryKeyGas(text) {
+  if (!text) return "";
+  var t = String(text).replace(/（/g, "(").replace(/）/g, ")").trim();
+  t = t.replace(/[\(（][^\)）]*[\u4e00-\u9fa5]+[^\)）]*[\)）]/g, "").trim();
+  t = t.replace(/[\(（][^\)）]*[\u4e00-\u9fa5]+.*$/g, "").trim();
+  t = t.replace(/[^a-zA-Z0-9.]/g, "").toUpperCase();
+  return t;
+}
+
+function formatTwYmdDashGas(val) {
+  if (!val) return "";
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, "Asia/Taipei", "yyyy-MM-dd");
+  }
+  var s = String(val || "").trim();
+  if (!s) return "";
+  var m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (m) {
+    var mm = m[2].length === 1 ? "0" + m[2] : m[2];
+    var dd = m[3].length === 1 ? "0" + m[3] : m[3];
+    return m[1] + "-" + mm + "-" + dd;
+  }
+  var d = new Date(s);
+  if (!isNaN(d.getTime())) {
+    return Utilities.formatDate(d, "Asia/Taipei", "yyyy-MM-dd");
+  }
+  return s;
+}
+
+function formatTwCrmVisitDateGas(val) {
+  if (!val) return "";
+  var ymd = formatTwYmdDashGas(val);
+  var parts = ymd.split("-");
+  if (parts.length === 3) {
+    return parts[0] + "/" + parseInt(parts[1], 10) + "/" + parseInt(parts[2], 10);
+  }
+  return String(val || "").trim();
+}
+
+function formatTwDateTimeGas(val) {
+  if (!val) return "";
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, "Asia/Taipei", "yyyy-MM-dd HH:mm:ss");
+  }
+  var s = String(val || "").trim();
+  if (!s) return "";
+  return s;
+}
+
+function formatTwCrmTimestampGas(dt) {
+  var d = dt instanceof Date ? dt : new Date();
+  var str = Utilities.formatDate(d, "Asia/Taipei", "yyyy/M/d HH:mm:ss");
+  var parts = str.split(" ");
+  var hms = (parts[1] || "00:00:00").split(":");
+  var hr = parseInt(hms[0], 10);
+  var ampm = hr < 12 ? "上午" : "下午";
+  var h12 = hr % 12;
+  if (h12 === 0) h12 = 12;
+  return parts[0] + " " + ampm + " " + h12 + ":" + hms[1] + ":" + hms[2];
+}
+
+function getTwWeekdayLabelGas(ymdStr) {
+  var ymd = formatTwYmdDashGas(ymdStr);
+  var m = ymd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return "";
+  var d = new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10));
+  var map = ["(日)", "(一)", "(二)", "(三)", "(四)", "(五)", "(六)"];
+  return map[d.getDay()] || "";
+}
+
+function isOgsmTestModeEnabled(props) {
+  var flag = String(props.getProperty("OGSM_TEST_MODE") || "").trim().toLowerCase();
+  return flag === "true" || flag === "1";
+}
+
+/**
+ * 嚴格計算跨試算表讀寫授權範圍（一般業務僅限本人，區域主管限所屬區域）
+ */
+function resolveAuthorizedSalesScopeForExternalSheets(auth, req, allowWriteOther) {
+  var props = PropertiesService.getScriptProperties();
+  var folders = ensureCloudFolderStructure();
+  var existingSettings = readJsonFileInFolder(folders.sharedFolder, "system_settings.json", {});
+  var liveRoster = readFullRosterFromRegionalSheets(props, { useCache: true });
+  var sharedSettings = buildSharedSettingsFromRoster(existingSettings, liveRoster);
+  var scope = getUserAuthorizedScope(auth, sharedSettings);
+
+  var reqTarget = String((req && req.target_sales) || "").trim();
+  if (!scope.isAdmin && !scope.isManager) {
+    if (reqTarget && reqTarget !== auth.salesName) {
+      return {
+        ok: false,
+        code: 403,
+        msg: "[存取遭拒] 一般業務僅可存取本人名下的日報與商機資料。"
+      };
+    }
+    var selfSet = {};
+    selfSet[auth.salesName] = true;
+    return { ok: true, targetSales: auth.salesName, allowedNamesMap: selfSet, scope: scope };
+  }
+
+  if (scope.isManager && !scope.isAdmin && reqTarget && reqTarget !== "ALL" && reqTarget !== auth.salesName) {
+    if (getSalespersonRegionInSettings(reqTarget, sharedSettings) !== scope.region) {
+      return {
+        ok: false,
+        code: 403,
+        msg: "[跨區禁止] 區域主管僅可存取「" + scope.region + "」轄區資料。"
+      };
+    }
+  }
+
+  var resolvedTarget = reqTarget || auth.salesName;
+  if (allowWriteOther && resolvedTarget === "ALL") {
+    resolvedTarget = auth.salesName;
+  }
+
+  var allowedNamesMap = {};
+  if (resolvedTarget === "ALL") {
+    if (scope.isAdmin) {
+      allowedNamesMap["*"] = true;
+    } else {
+      allowedNamesMap[auth.salesName] = true;
+      var actArr = Array.isArray(sharedSettings.salespersons_order) ? sharedSettings.salespersons_order : [];
+      for (var i = 0; i < actArr.length; i++) {
+        if (actArr[i] && actArr[i].name && normalizeCloudRegion(actArr[i].region) === scope.region) {
+          allowedNamesMap[String(actArr[i].name).trim()] = true;
+        }
+      }
+      var deactArr = Array.isArray(sharedSettings.deactivated_salespersons) ? sharedSettings.deactivated_salespersons : [];
+      for (var j = 0; j < deactArr.length; j++) {
+        if (deactArr[j] && deactArr[j].name && normalizeCloudRegion(deactArr[j].region) === scope.region) {
+          allowedNamesMap[String(deactArr[j].name).trim()] = true;
+        }
+      }
+    }
+  } else {
+    allowedNamesMap[resolvedTarget] = true;
+  }
+
+  return {
+    ok: true,
+    targetSales: resolvedTarget,
+    allowedNamesMap: allowedNamesMap,
+    scope: scope
+  };
+}
+
+function findOgsmUserSheet(ss, salesName, isTestMode, createIfMissing) {
+  var cleanName = String(salesName || "").trim();
+  if (!cleanName) throw new Error("未提供業務姓名");
+  var sheets = ss.getSheets();
+  var targetSheet = null;
+
+  if (isTestMode) {
+    for (var i = 0; i < sheets.length; i++) {
+      var sn = sheets[i].getName();
+      if (sn.indexOf("測試_") === 0 && (sn === "測試_" + cleanName || sn.indexOf(cleanName) !== -1)) {
+        targetSheet = sheets[i];
+        break;
+      }
+    }
+    if (!targetSheet && createIfMissing) {
+      targetSheet = ss.insertSheet("測試_" + cleanName);
+      targetSheet.appendRow(OGSM_SHEET_HEADERS);
+      targetSheet.setFrozenRows(1);
+    }
+    return targetSheet;
+  }
+
+  for (var i = 0; i < sheets.length; i++) {
+    var snMain = sheets[i].getName();
+    if (snMain.indexOf("測試_") !== 0 && snMain === cleanName) {
+      targetSheet = sheets[i];
+      break;
+    }
+  }
+  if (!targetSheet) {
+    for (var j = 0; j < sheets.length; j++) {
+      var snSub = sheets[j].getName();
+      if (snSub.indexOf("測試_") !== 0 && snSub.slice(-cleanName.length) === cleanName) {
+        targetSheet = sheets[j];
+        break;
+      }
+    }
+  }
+  if (!targetSheet && createIfMissing) {
+    targetSheet = ss.insertSheet(cleanName);
+    targetSheet.appendRow(OGSM_SHEET_HEADERS);
+    targetSheet.setFrozenRows(1);
+  }
+  return targetSheet;
+}
+
+function ensureOgsmSheetHeaders(sheet) {
+  if (!sheet) return;
+  var lastCol = sheet.getLastColumn();
+  if (lastCol < OGSM_SHEET_HEADERS.length) {
+    var startCol = lastCol + 1;
+    var missingHeaders = OGSM_SHEET_HEADERS.slice(startCol - 1);
+    if (missingHeaders.length > 0) {
+      sheet.getRange(1, startCol, 1, missingHeaders.length).setValues([missingHeaders]);
+    }
+  }
+}
+
+/**
+ * 唯讀抓取《L廠庫存數量報表》成品倉 (FG-LSMM) 即時可用庫存
+ */
+function handleGetInventory(auth, req) {
+  var cache = CacheService.getScriptCache();
+  var cacheKey = "inventory_fg_lsmm_v1";
+  var forceRefresh = req && (req.force_refresh === true || req.force_refresh === "true");
+  if (!forceRefresh) {
+    var cached = cache.get(cacheKey);
+    if (cached) {
+      try {
+        var parsedCache = JSON.parse(cached);
+        parsedCache.from_cache = true;
+        return createJsonOutput(parsedCache);
+      } catch (e) {}
+    }
+  }
+
+  var props = PropertiesService.getScriptProperties();
+  var opened = openConfiguredSpreadsheetByPropOrName(props, "INVENTORY_SHEET_ID", INVENTORY_DEFAULT_FILENAME);
+  var sheet = opened.ss.getSheets()[0];
+  var data = sheet.getDataRange().getValues();
+  if (!data || data.length === 0) {
+    return createJsonOutput({
+      status: "ok",
+      count: 0,
+      updated_at_display: "",
+      updated_at_iso: "",
+      by_sku: {},
+      by_spec: {}
+    });
+  }
+
+  var header = data[0];
+  var colSku = -1;
+  var colSpec = -1;
+  var colWh = -1;
+  var colQty = -1;
+  for (var c = 0; c < header.length; c++) {
+    var hText = String(header[c] || "").trim();
+    if (colSku === -1 && hText.indexOf("料號") !== -1) colSku = c;
+    else if (colSpec === -1 && hText.indexOf("規格") !== -1) colSpec = c;
+    else if (colWh === -1 && hText.indexOf("倉庫") !== -1 && hText.indexOf("摘要") === -1) colWh = c;
+    else if (colQty === -1 && hText.indexOf("可用") !== -1) colQty = c;
+  }
+  if (colSku === -1 && header.length >= 2) colSku = 1;
+  if (colSpec === -1 && header.length >= 4) colSpec = 3;
+  if (colWh === -1 && header.length >= 5) colWh = 4;
+  if (colQty === -1 && header.length >= 10) colQty = 9;
+
+  var bySku = {};
+  var bySpec = {};
+  var rowCount = 0;
+
+  for (var r = 1; r < data.length; r++) {
+    var row = data[r];
+    var whVal = String((colWh >= 0 ? row[colWh] : "") || "").trim().toUpperCase();
+    var whFallback = String(row[4] || "").trim().toUpperCase();
+    if (whVal.indexOf("FG-LSMM") === -1 && whFallback.indexOf("FG-LSMM") === -1) {
+      continue;
+    }
+
+    var sku = String((colSku >= 0 ? row[colSku] : "") || "").trim();
+    var spec = String((colSpec >= 0 ? row[colSpec] : "") || "").trim();
+    var rawQty = colQty >= 0 ? row[colQty] : 0;
+    var qtyNum = parseFloat(String(rawQty || "0").replace(/,/g, "").trim());
+    if (isNaN(qtyNum) || !isFinite(qtyNum)) qtyNum = 0;
+    var qtyInt = Math.round(qtyNum);
+
+    if (!sku && !spec) continue;
+    rowCount += 1;
+
+    var normSku = normalizeInventoryKeyGas(sku);
+    var normSpec = normalizeInventoryKeyGas(spec);
+    if (normSku) {
+      if (!bySku[normSku]) {
+        bySku[normSku] = { q: qtyInt, s: sku, sp: spec };
+      } else {
+        bySku[normSku].q += qtyInt;
+      }
+    }
+    if (normSpec) {
+      if (!bySpec[normSpec]) {
+        bySpec[normSpec] = { q: qtyInt, s: sku, sp: spec };
+      } else {
+        bySpec[normSpec].q += qtyInt;
+      }
+    }
+  }
+
+  var updatedAtDisplay = "";
+  var updatedAtIso = "";
+  try {
+    var driveFile = DriveApp.getFileById(opened.fileId);
+    var modDt = driveFile.getLastUpdated();
+    updatedAtDisplay = Utilities.formatDate(modDt, "Asia/Taipei", "MM/dd HH:mm");
+    updatedAtIso = modDt.toISOString();
+  } catch (dtErr) {
+    var nowDt = new Date();
+    updatedAtDisplay = Utilities.formatDate(nowDt, "Asia/Taipei", "MM/dd HH:mm");
+    updatedAtIso = nowDt.toISOString();
+  }
+
+  var result = {
+    status: "ok",
+    count: rowCount,
+    updated_at_display: updatedAtDisplay,
+    updated_at_iso: updatedAtIso,
+    by_sku: bySku,
+    by_spec: bySpec,
+    from_cache: false
+  };
+
+  try {
+    var serialized = JSON.stringify(result);
+    if (serialized.length < 95000) {
+      cache.put(cacheKey, serialized, 300);
+    }
+  } catch (cacheErr) {}
+
+  return createJsonOutput(result);
+}
+
+/**
+ * 唯讀讀取《業務日報表_資料庫》OGSM 日報資料（嚴格依登入身分與轄區隔離）
+ */
+function handleGetOgsmDailyReports(auth, req) {
+  var scopeRes = resolveAuthorizedSalesScopeForExternalSheets(auth, req, false);
+  if (!scopeRes.ok) {
+    return createJsonOutput({ status: "error", code: scopeRes.code, msg: scopeRes.msg });
+  }
+
+  var props = PropertiesService.getScriptProperties();
+  var isTestMode = isOgsmTestModeEnabled(props);
+  var opened = openConfiguredSpreadsheetByPropOrName(props, "REPORT_SHEET_ID", REPORT_DEFAULT_FILENAME);
+  var targetSales = scopeRes.targetSales === "ALL" ? auth.salesName : scopeRes.targetSales;
+  var sheet = findOgsmUserSheet(opened.ss, targetSales, isTestMode, false);
+
+  if (!sheet) {
+    return createJsonOutput({
+      status: "ok",
+      sales_name: targetSales,
+      is_test_mode: isTestMode,
+      records: [],
+      count: 0
+    });
+  }
+
+  var data = sheet.getDataRange().getValues();
+  var limit = Math.min(Math.max(parseInt((req && req.limit) || "300", 10) || 300, 10), 800);
+  var filterYm = String((req && req.year_month) || "").trim();
+  var records = [];
+
+  for (var r = data.length - 1; r >= 1; r--) {
+    var row = data[r];
+    var ymd = formatTwYmdDashGas(row[1]);
+    var clientName = String(row[3] || "").trim();
+    if (!ymd && !clientName) continue;
+    if (filterYm && ymd.indexOf(filterYm) !== 0) continue;
+
+    var amtRaw = row[17];
+    var amtWan = parseFloat(String(amtRaw || "0").replace(/,/g, "").trim());
+    if (isNaN(amtWan) || !isFinite(amtWan) || amtWan < 0) amtWan = 0;
+
+    var actionPlan = String(row[12] || "").trim();
+    records.push({
+      source: "google_ogsm_sheet",
+      cloud_row_index: r + 1,
+      item_no: row[0] || r,
+      report_date: ymd,
+      weekday: String(row[2] || "").trim() || getTwWeekdayLabelGas(ymd),
+      sales_name: targetSales,
+      customer_name: clientName,
+      client_type: String(row[4] || "").trim(),
+      visit_type: actionPlan || "實地拜訪",
+      content_summary: String(row[5] || "").trim(),
+      actual_result: String(row[6] || "").trim(),
+      updated_at: formatTwDateTimeGas(row[7]),
+      client_owner: String(row[8] || "").trim() || targetSales,
+      industry_type: String(row[9] || "").trim(),
+      channel: String(row[10] || "").trim(),
+      comp_channel: String(row[11] || "").trim(),
+      action_plan: actionPlan,
+      is_lost_retrieved: String(row[13] || "").trim(),
+      product_series: String(row[14] || "").trim(),
+      expected_month: String(row[15] || "").trim(),
+      comp_brand: String(row[16] || "").trim(),
+      estimated_amount_wan: amtWan,
+      dependencies: String(row[18] || "").trim(),
+      action_suggestion: String(row[19] || "").trim()
+    });
+    if (records.length >= limit) break;
+  }
+
+  return createJsonOutput({
+    status: "ok",
+    sales_name: targetSales,
+    sheet_name: sheet.getName(),
+    is_test_mode: isTestMode,
+    count: records.length,
+    records: records
+  });
+}
+
+/**
+ * 雙向寫回《業務日報表_資料庫》（採排隊鎖定、防重複送出、防公式注入、僅附加至最末列）
+ */
+function handleSaveOgsmDailyReport(auth, req) {
+  var scopeRes = resolveAuthorizedSalesScopeForExternalSheets(auth, req, true);
+  if (!scopeRes.ok) {
+    return createJsonOutput({ status: "error", code: scopeRes.code, msg: scopeRes.msg });
+  }
+
+  var targetSales = scopeRes.targetSales;
+  var reportDate = formatTwYmdDashGas(req.report_date || req.date || "");
+  var customerName = String(req.customer_name || req.client_name || "").trim();
+  if (!reportDate || !customerName) {
+    return createJsonOutput({
+      status: "error",
+      code: 400,
+      msg: "[資料防呆] 寫入雲端日報時，「拜訪日期」與「客戶名稱」不可空白。"
+    });
+  }
+
+  var clientType = String(req.client_type || req.client_nature || "").trim();
+  var contentSummary = String(req.content_summary || req.content || "").trim();
+  var actualResult = String(req.actual_result || req.result || contentSummary).trim();
+  var clientOwner = String(req.client_owner || targetSales).trim();
+  var industryType = String(req.industry_type || req.industry || "").trim();
+  var channel = String(req.channel || "").trim();
+  var compChannel = String(req.comp_channel || "").trim();
+  var actionPlan = String(req.action_plan || req.visit_type || "實地拜訪").trim();
+  var isLostRetrieved = String(req.is_lost_retrieved || "").trim();
+  if (isLostRetrieved === "無" || isLostRetrieved === "否") isLostRetrieved = "";
+  var productSeries = String(req.product_series || req.promoted_products || "").trim();
+  var expectedMonth = String(req.expected_month || req.est_quarter || "").trim();
+  var compBrand = String(req.comp_brand || req.competing_brand || "").trim();
+  var rawAmtWan = req.estimated_amount_wan !== undefined ? req.estimated_amount_wan : (req.est_scale_wan !== undefined ? req.est_scale_wan : 0);
+  var amtWan = parseFloat(String(rawAmtWan || "0").replace(/,/g, "").trim());
+  if (isNaN(amtWan) || !isFinite(amtWan) || amtWan < 0) amtWan = 0;
+  var dependencies = String(req.dependencies || "").trim();
+
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    return createJsonOutput({
+      status: "error",
+      code: 429,
+      msg: "[系統忙碌] 雲端日報寫入排隊中，請稍候再試。"
+    });
+  }
+
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var isTestMode = isOgsmTestModeEnabled(props);
+    var opened = openConfiguredSpreadsheetByPropOrName(props, "REPORT_SHEET_ID", REPORT_DEFAULT_FILENAME);
+    var sheet = findOgsmUserSheet(opened.ss, targetSales, isTestMode, true);
+    ensureOgsmSheetHeaders(sheet);
+
+    var lastRow = sheet.getLastRow();
+    if (lastRow > 1) {
+      var checkCount = Math.min(10, lastRow - 1);
+      var recentRows = sheet.getRange(lastRow - checkCount + 1, 1, checkCount, 8).getValues();
+      var nowMs = new Date().getTime();
+      for (var i = recentRows.length - 1; i >= 0; i--) {
+        var rr = recentRows[i];
+        var rrDate = formatTwYmdDashGas(rr[1]);
+        var rrCust = String(rr[3] || "").replace(/^'/, "").trim();
+        var rrCont = String(rr[5] || "").replace(/^'/, "").trim();
+        var rrRes = String(rr[6] || "").replace(/^'/, "").trim();
+        var rrTimeMs = rr[7] instanceof Date ? rr[7].getTime() : new Date(String(rr[7] || "").replace(/-/g, "/")).getTime();
+        if (rrDate === reportDate && rrCust === customerName && rrCont === contentSummary && rrRes === actualResult) {
+          if (!isNaN(rrTimeMs) && Math.abs(nowMs - rrTimeMs) <= 60000) {
+            return createJsonOutput({
+              status: "ok",
+              deduplicated: true,
+              row_index: lastRow - checkCount + 1 + i,
+              sheet_name: sheet.getName(),
+              is_test_mode: isTestMode,
+              msg: "雲端日報已存在相同紀錄，已自動略過重複寫入。"
+            });
+          }
+        }
+      }
+    }
+
+    var weekday = getTwWeekdayLabelGas(reportDate);
+    var updatedAt = Utilities.formatDate(new Date(), "Asia/Taipei", "yyyy-MM-dd HH:mm:ss");
+    var itemIndex = Math.max(1, lastRow);
+
+    var newRow = [
+      itemIndex,
+      reportDate,
+      weekday,
+      sanitizeSheetCellValue(customerName),
+      sanitizeSheetCellValue(clientType),
+      sanitizeSheetCellValue(contentSummary),
+      sanitizeSheetCellValue(actualResult),
+      updatedAt,
+      sanitizeSheetCellValue(clientOwner),
+      sanitizeSheetCellValue(industryType),
+      sanitizeSheetCellValue(channel),
+      sanitizeSheetCellValue(compChannel),
+      sanitizeSheetCellValue(actionPlan),
+      sanitizeSheetCellValue(isLostRetrieved),
+      sanitizeSheetCellValue(productSeries),
+      sanitizeSheetCellValue(expectedMonth),
+      sanitizeSheetCellValue(compBrand),
+      amtWan,
+      sanitizeSheetCellValue(dependencies),
+      ""
+    ];
+
+    sheet.appendRow(newRow);
+
+    return createJsonOutput({
+      status: "ok",
+      deduplicated: false,
+      row_index: sheet.getLastRow(),
+      sheet_name: sheet.getName(),
+      is_test_mode: isTestMode,
+      updated_at: updatedAt,
+      msg: "已成功同步寫回 Google 業務日報表"
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 唯讀讀取《客戶關係表單 (回覆)》CRM 商機案件（嚴格依登入者／區域主管隔離）
+ */
+function handleGetCrmCases(auth, req) {
+  var scopeRes = resolveAuthorizedSalesScopeForExternalSheets(auth, req, false);
+  if (!scopeRes.ok) {
+    return createJsonOutput({ status: "error", code: scopeRes.code, msg: scopeRes.msg });
+  }
+
+  var props = PropertiesService.getScriptProperties();
+  var isTestMode = isOgsmTestModeEnabled(props);
+  var opened = openConfiguredSpreadsheetByPropOrName(props, "CRM_SHEET_ID", CRM_DEFAULT_FILENAME);
+  var sheetName = isTestMode ? "測試_CRM表單回應" : CRM_DEFAULT_SHEET_NAME;
+  var sheet = opened.ss.getSheetByName(sheetName);
+  if (!sheet && !isTestMode) {
+    sheet = opened.ss.getSheets()[0];
+  }
+  if (!sheet) {
+    return createJsonOutput({
+      status: "ok",
+      is_test_mode: isTestMode,
+      count: 0,
+      cases: []
+    });
+  }
+
+  var data = sheet.getDataRange().getValues();
+  var allowedMap = scopeRes.allowedNamesMap;
+  var allowAll = allowedMap["*"] === true;
+  var filterClient = String((req && req.client_name) || "").trim().toLowerCase();
+  var filterKw = String((req && req.keyword) || "").trim().toLowerCase();
+  var limit = Math.min(Math.max(parseInt((req && req.limit) || "200", 10) || 200, 10), 500);
+
+  var cases = [];
+  for (var r = data.length - 1; r >= 1; r--) {
+    var row = data[r];
+    var cUser = String(row[1] || "").trim();
+    var cClient = String(row[2] || "").trim();
+    var cOwner = String(row[17] || "").trim();
+    if (!cClient && !cUser) continue;
+
+    if (!allowAll && !allowedMap[cUser] && !allowedMap[cOwner]) {
+      continue;
+    }
+
+    if (filterClient) {
+      var lc = cClient.toLowerCase();
+      if (lc.indexOf(filterClient) === -1 && filterClient.indexOf(lc) === -1) {
+        continue;
+      }
+    }
+
+    var cPurpose = String(row[11] || "").trim();
+    var cProducts = String(row[10] || "").trim();
+    var cStatus = String(row[15] || "").trim();
+    if (filterKw) {
+      var hay = (cClient + " " + cPurpose + " " + cProducts + " " + cStatus + " " + cUser).toLowerCase();
+      if (hay.indexOf(filterKw) === -1) continue;
+    }
+
+    var amtWan = parseFloat(String(row[13] || "0").replace(/,/g, "").trim());
+    if (isNaN(amtWan) || !isFinite(amtWan) || amtWan < 0) amtWan = 0;
+
+    cases.push({
+      source: "google_crm_sheet",
+      row_index: r + 1,
+      created_at: formatTwDateTimeGas(row[0]),
+      sales_name: cUser,
+      customer_name: cClient,
+      channel: String(row[3] || "").trim(),
+      comp_channel: String(row[4] || "").trim(),
+      action_plan: String(row[5] || "").trim(),
+      client_nature: String(row[6] || "").trim(),
+      is_lost_retrieved: String(row[7] || "").trim(),
+      industry_type: String(row[8] || "").trim(),
+      visit_date: formatTwYmdDashGas(row[9]) || String(row[9] || "").trim(),
+      product_series: cProducts,
+      project_name: cPurpose,
+      expected_month: String(row[12] || "").trim(),
+      est_amount_wan: amtWan,
+      est_amount: Math.round(amtWan * 10000),
+      dependencies: String(row[14] || "").trim(),
+      status_description: cStatus,
+      comp_brand: String(row[16] || "").trim(),
+      client_owner: cOwner,
+      follow_up_status: String(row[18] || "").trim(),
+      product_subcategory: String(row[21] || "").trim(),
+      is_kpi_case: String(row[22] || "").trim(),
+      is_closed_order: String(row[23] || "").trim(),
+      is_new_client: String(row[24] || "").trim()
+    });
+    if (cases.length >= limit) break;
+  }
+
+  return createJsonOutput({
+    status: "ok",
+    sheet_name: sheet.getName(),
+    is_test_mode: isTestMode,
+    count: cases.length,
+    cases: cases
+  });
+}
+
+/**
+ * 雙向寫回《客戶關係表單 (回覆)》（採排隊鎖定、防重複送出、防公式注入、僅附加至最末列）
+ */
+function handleSyncOgsmToCrm(auth, req) {
+  var scopeRes = resolveAuthorizedSalesScopeForExternalSheets(auth, req, true);
+  if (!scopeRes.ok) {
+    return createJsonOutput({ status: "error", code: scopeRes.code, msg: scopeRes.msg });
+  }
+
+  var userName = scopeRes.targetSales;
+  var clientName = String(req.customer_name || req.client_name || "").trim();
+  if (!userName || !clientName) {
+    return createJsonOutput({
+      status: "error",
+      code: 400,
+      msg: "[資料防呆] 寫入 CRM 表單時，「業務姓名」與「客戶名稱」為必填欄位。"
+    });
+  }
+
+  var clientOwner = String(req.client_owner || userName).trim();
+  var visitDate = formatTwCrmVisitDateGas(req.visit_date || req.report_date || req.date || new Date());
+  var channel = String(req.channel || "直販").trim();
+  var rawCompChannel = String(req.comp_channel || "").trim();
+  var compChannel = (rawCompChannel === "無" || rawCompChannel === "none") ? "" : rawCompChannel;
+  var actionPlan = String(req.action_plan || "出差到客戶端拜訪").trim();
+  var clientNature = String(req.client_nature || req.client_type || "").trim();
+  var rawLost = String(req.is_lost_retrieved || "").trim();
+  var isLostRetrieved = (rawLost === "無" || rawLost === "none" || rawLost === "否") ? "" : rawLost;
+  var industryType = String(req.industry_type || req.industry || "").trim();
+  var promotedProducts = String(req.promoted_products || req.product_series || "").trim();
+  var purposeOrProject = String(req.purpose_or_project || req.project_name || req.content_summary || "").trim();
+  var expectedMonth = String(req.expected_month || req.est_quarter || "").trim();
+  var rawAmtWan = req.estimated_amount_wan !== undefined ? req.estimated_amount_wan : (req.est_scale_wan !== undefined ? req.est_scale_wan : 0);
+  var amtWan = parseFloat(String(rawAmtWan || "0").replace(/,/g, "").trim());
+  if (isNaN(amtWan) || !isFinite(amtWan) || amtWan < 0) amtWan = 0;
+  var dependencies = String(req.dependencies || "").trim();
+  var statusDescription = String(req.status_description || req.actual_result || req.content_summary || "").trim();
+  var competingBrand = String(req.comp_brand || req.competing_brand || "").trim();
+  var isKpiStr = (req.is_kpi_case === true || req.is_kpi_case === "是" || req.is_kpi_case === "1") ? "是" : "否";
+
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    return createJsonOutput({
+      status: "error",
+      code: 429,
+      msg: "[系統忙碌] CRM 商機寫入排隊中，請稍候再試。"
+    });
+  }
+
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var isTestMode = isOgsmTestModeEnabled(props);
+    var opened = openConfiguredSpreadsheetByPropOrName(props, "CRM_SHEET_ID", CRM_DEFAULT_FILENAME);
+    var sheet = isTestMode ? opened.ss.getSheetByName("測試_CRM表單回應") : opened.ss.getSheetByName(CRM_DEFAULT_SHEET_NAME);
+    if (!sheet && isTestMode) {
+      var prodSheet = opened.ss.getSheetByName(CRM_DEFAULT_SHEET_NAME) || opened.ss.getSheets()[0];
+      sheet = opened.ss.insertSheet("測試_CRM表單回應");
+      var srcHeaders = prodSheet.getLastRow() >= 1 ? prodSheet.getRange(1, 1, 1, Math.max(26, prodSheet.getLastColumn())).getValues()[0] : [];
+      if (srcHeaders.length > 0) {
+        sheet.appendRow(srcHeaders);
+        sheet.setFrozenRows(1);
+      }
+    } else if (!sheet) {
+      sheet = opened.ss.getSheets()[0];
+    }
+
+    var lastRow = sheet.getLastRow();
+    if (lastRow > 1) {
+      var checkCount = Math.min(10, lastRow - 1);
+      var recentRows = sheet.getRange(lastRow - checkCount + 1, 1, checkCount, 12).getValues();
+      var nowMs = new Date().getTime();
+      for (var i = recentRows.length - 1; i >= 0; i--) {
+        var rr = recentRows[i];
+        var rrUser = String(rr[1] || "").replace(/^'/, "").trim();
+        var rrCust = String(rr[2] || "").replace(/^'/, "").trim();
+        var rrVisit = formatTwCrmVisitDateGas(rr[9]);
+        var rrProj = String(rr[11] || "").replace(/^'/, "").trim();
+        var rrTimeMs = rr[0] instanceof Date ? rr[0].getTime() : NaN;
+        if (rrUser === userName && rrCust === clientName && rrVisit === visitDate && rrProj === purposeOrProject) {
+          if (isNaN(rrTimeMs) || Math.abs(nowMs - rrTimeMs) <= 60000) {
+            return createJsonOutput({
+              status: "ok",
+              deduplicated: true,
+              row_index: lastRow - checkCount + 1 + i,
+              sheet_name: sheet.getName(),
+              is_test_mode: isTestMode,
+              msg: "CRM 表單已存在相同商機紀錄，已自動略過重複寫入。"
+            });
+          }
+        }
+      }
+    }
+
+    var timestampStr = formatTwCrmTimestampGas(new Date());
+    var maxCols = Math.max(sheet.getLastColumn(), 26);
+    var newRow = [];
+    for (var k = 0; k < maxCols; k++) newRow.push("");
+
+    newRow[0] = timestampStr;
+    newRow[1] = sanitizeSheetCellValue(userName);
+    newRow[2] = sanitizeSheetCellValue(clientName);
+    newRow[3] = sanitizeSheetCellValue(channel);
+    newRow[4] = sanitizeSheetCellValue(compChannel);
+    newRow[5] = sanitizeSheetCellValue(actionPlan);
+    newRow[6] = sanitizeSheetCellValue(clientNature);
+    newRow[7] = sanitizeSheetCellValue(isLostRetrieved);
+    newRow[8] = sanitizeSheetCellValue(industryType);
+    newRow[9] = visitDate;
+    newRow[10] = sanitizeSheetCellValue(promotedProducts);
+    newRow[11] = sanitizeSheetCellValue(purposeOrProject);
+    newRow[12] = sanitizeSheetCellValue(expectedMonth);
+    newRow[13] = amtWan;
+    newRow[14] = sanitizeSheetCellValue(dependencies);
+    newRow[15] = sanitizeSheetCellValue(statusDescription);
+    newRow[16] = sanitizeSheetCellValue(competingBrand);
+    newRow[17] = sanitizeSheetCellValue(clientOwner);
+    newRow[18] = sanitizeSheetCellValue(req.follow_up_status || "");
+    newRow[19] = sanitizeSheetCellValue(req.no_contact_reason || "");
+    newRow[20] = sanitizeSheetCellValue(req.reassigned_info || "");
+    newRow[21] = sanitizeSheetCellValue(req.product_subcategory || "");
+    newRow[22] = isKpiStr;
+    newRow[23] = sanitizeSheetCellValue(req.is_closed_order || "");
+    newRow[24] = sanitizeSheetCellValue(req.is_new_client || "");
+    newRow[25] = sanitizeSheetCellValue(statusDescription);
+
+    sheet.appendRow(newRow);
+
+    return createJsonOutput({
+      status: "ok",
+      deduplicated: false,
+      mode: "insert",
+      row_index: sheet.getLastRow(),
+      sheet_name: sheet.getName(),
+      is_test_mode: isTestMode,
+      msg: "已成功同步新增至客戶關係表單 (CRM)"
     });
   } finally {
     lock.releaseLock();

@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.1.24";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-08 17:10:00";
-  const SYSTEM_APP_RELEASE_NOTES = "移除簡易填寫預測與下二下三月輸入框之浮水印預填字樣，未填寫欄位與 Excel 總表一致呈現純空白，並於 GEMINI.md 正式確立版號三碼進位準則";
+  const SYSTEM_APP_VERSION = "v1.2.0";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-08 18:00:00";
+  const SYSTEM_APP_RELEASE_NOTES = "跨系統雙向串接工廠成品倉庫存（FG-LSMM）、業務日報表 OGSM（20 欄）與 CRM 客戶關係表單（26 欄），全面支援即時庫存查詢、報價關聯真實商機與安全附加寫回";
 
   // 通行證安全暫存輔助函式：優先使用關閉分頁即清除之 sessionStorage，並自動無痛移轉既有 localStorage 通行證
   function getStoredGoogleAccessToken() {
@@ -485,6 +485,7 @@ document.addEventListener("DOMContentLoaded", () => {
         daily_reports_by_sales: {},
         opportunities_by_sales: {},
         deals_by_sales: {},
+        crm_cases_by_sales: {},
         special_price_apps_by_sales: {},
         sales_forecasts_by_sales: {},
         driver_metrics_by_sales: {},
@@ -553,6 +554,7 @@ document.addEventListener("DOMContentLoaded", () => {
           daily_reports_by_sales: store.daily_reports_by_sales || {},
           opportunities_by_sales: store.opportunities_by_sales || {},
           deals_by_sales: store.deals_by_sales || {},
+          crm_cases_by_sales: store.crm_cases_by_sales || {},
           special_price_apps_by_sales: store.special_price_apps_by_sales || {},
           sales_forecasts_by_sales: store.sales_forecasts_by_sales || {},
           driver_metrics_by_sales: store.driver_metrics_by_sales || {},
@@ -749,6 +751,7 @@ document.addEventListener("DOMContentLoaded", () => {
             "daily_reports_by_sales",
             "opportunities_by_sales",
             "deals_by_sales",
+            "crm_cases_by_sales",
             "special_price_apps_by_sales",
             "sales_forecasts_by_sales",
             "driver_metrics_by_sales",
@@ -806,7 +809,7 @@ document.addEventListener("DOMContentLoaded", () => {
         round_mode: roundMode,
         customer_sort_mode: kv.customer_sort_mode || "常用客戶優先",
         round_summary_text: `捨入：${labelMap[roundFactor] || "百位數"} / ${roundMode}`,
-        stock_updated_at: kv.stock_updated_at || "10/15 10:12",
+        stock_updated_at: kv.stock_updated_at || "尚未同步",
         quote_terms: terms
       };
     }
@@ -3524,6 +3527,157 @@ document.addEventListener("DOMContentLoaded", () => {
       reviewSpecialPriceApp: async (reviewPayload) => {
         return await callCloudGatewayAction("review_special_price_app", reviewPayload || {});
       },
+      getInventory: async (opts = {}) => {
+        return await callCloudGatewayAction("get_inventory", {
+          force_refresh: Boolean(opts && opts.forceRefresh)
+        });
+      },
+      applyCloudInventoryResult: async (invResp) => {
+        if (!invResp || invResp.status !== "ok") return { matchedCount: 0, updatedAt: "" };
+        const store = await ensureSeedLoaded();
+        const bySku = invResp.by_sku && typeof invResp.by_sku === "object" ? invResp.by_sku : {};
+        const bySpec = invResp.by_spec && typeof invResp.by_spec === "object" ? invResp.by_spec : {};
+        const normKey = (text) => {
+          if (!text) return "";
+          let t = String(text).replace(/（/g, "(").replace(/）/g, ")").trim();
+          t = t.replace(/[\(（][^\)）]*[\u4e00-\u9fa5]+[^\)）]*[\)）]/g, "").trim();
+          t = t.replace(/[\(（][^\)）]*[\u4e00-\u9fa5]+.*$/g, "").trim();
+          return t.replace(/[^a-zA-Z0-9.]/g, "").toUpperCase();
+        };
+        const matchEntry = (prod) => {
+          if (!prod || typeof prod !== "object") return null;
+          const nSku = normKey(prod.sku);
+          if (nSku && bySku[nSku]) return bySku[nSku];
+          const nModel = normKey(prod.model_no);
+          if (nModel && bySpec[nModel]) return bySpec[nModel];
+          if (nModel && bySku[nModel]) return bySku[nModel];
+          const nSpec = normKey(prod.spec);
+          if (nSpec && bySpec[nSpec]) return bySpec[nSpec];
+          return null;
+        };
+        let matchedCount = 0;
+        const products = Array.isArray(store.products) ? store.products : [];
+        products.forEach(p => {
+          if (!p) return;
+          const hit = matchEntry(p);
+          if (hit) {
+            p.stock_qty = Number(hit.q) || 0;
+            if (!p.sku && hit.s) p.sku = String(hit.s).trim();
+            matchedCount += 1;
+          } else {
+            p.stock_qty = 0;
+          }
+        });
+        const spMap = store.special_products_by_sales && typeof store.special_products_by_sales === "object"
+          ? store.special_products_by_sales
+          : {};
+        Object.keys(spMap).forEach(owner => {
+          const arr = Array.isArray(spMap[owner]) ? spMap[owner] : [];
+          arr.forEach(sp => {
+            if (!sp) return;
+            const hit = matchEntry(sp);
+            if (hit) {
+              sp.stock_qty = Number(hit.q) || 0;
+              if (!sp.sku && hit.s) sp.sku = String(hit.s).trim();
+            } else {
+              sp.stock_qty = 0;
+            }
+          });
+        });
+        const updatedAt = String(invResp.updated_at_display || "").trim() || "剛剛";
+        if (!store.settings) store.settings = {};
+        store.settings.stock_updated_at = updatedAt;
+        persistLocalDelta(store);
+        return { matchedCount, updatedAt, bySku, bySpec };
+      },
+      getOgsmDailyReports: async (opts = {}) => {
+        return await callCloudGatewayAction("get_ogsm_daily_reports", opts || {});
+      },
+      mergeCloudOgsmReports: async (salesName, cloudRecords) => {
+        const sName = normalizeSales(salesName);
+        if (!sName) return [];
+        const store = await ensureSeedLoaded();
+        if (!store.daily_reports_by_sales) store.daily_reports_by_sales = {};
+        const localArr = Array.isArray(store.daily_reports_by_sales[sName]) ? store.daily_reports_by_sales[sName] : [];
+        const cloudArr = Array.isArray(cloudRecords) ? cloudRecords : [];
+        const makeSig = (r) => {
+          if (!r) return "";
+          const dt = String(r.report_date || "").trim().slice(0, 10);
+          const cust = String(r.customer_name || "").trim();
+          const sum = String(r.content_summary || "").trim();
+          return `${dt}||${cust}||${sum}`;
+        };
+        const cloudSigs = new Set();
+        const normalizedCloud = cloudArr.map((c, idx) => {
+          const sig = makeSig(c);
+          if (sig) cloudSigs.add(sig);
+          return {
+            id: c.id || (100000 + (Number(c.cloud_row_index) || (idx + 1))),
+            source: "google_ogsm_sheet",
+            cloud_row_index: Number(c.cloud_row_index) || 0,
+            sales_name: sName,
+            report_date: String(c.report_date || "").trim(),
+            weekday: String(c.weekday || "").trim(),
+            customer_name: String(c.customer_name || "").trim(),
+            client_type: String(c.client_type || "").trim(),
+            visit_type: String(c.visit_type || c.action_plan || "實地拜訪").trim(),
+            content_summary: String(c.content_summary || "").trim(),
+            actual_result: String(c.actual_result || "").trim(),
+            updated_at: String(c.updated_at || "").trim(),
+            client_owner: String(c.client_owner || sName).trim(),
+            industry_type: String(c.industry_type || "").trim(),
+            channel: String(c.channel || "").trim(),
+            comp_channel: String(c.comp_channel || "").trim(),
+            action_plan: String(c.action_plan || "").trim(),
+            is_lost_retrieved: String(c.is_lost_retrieved || "").trim(),
+            product_series: String(c.product_series || "").trim(),
+            expected_month: String(c.expected_month || "").trim(),
+            comp_brand: String(c.comp_brand || "").trim(),
+            estimated_amount_wan: Number(c.estimated_amount_wan) || 0,
+            dependencies: String(c.dependencies || "").trim(),
+            action_suggestion: String(c.action_suggestion || "").trim()
+          };
+        });
+        const localOnlyUnsynced = localArr.filter(item => {
+          if (!item) return false;
+          if (item.source === "google_ogsm_sheet") return false;
+          const sig = makeSig(item);
+          return sig ? !cloudSigs.has(sig) : true;
+        });
+        const merged = [...localOnlyUnsynced, ...normalizedCloud].sort((a, b) => {
+          const cmp = String(b.report_date || "").localeCompare(String(a.report_date || ""));
+          if (cmp !== 0) return cmp;
+          return (Number(b.cloud_row_index || b.id) || 0) - (Number(a.cloud_row_index || a.id) || 0);
+        });
+        store.daily_reports_by_sales[sName] = merged;
+        persistLocalDelta(store);
+        return merged;
+      },
+      saveOgsmDailyReport: async (payload) => {
+        return await callCloudGatewayAction("save_ogsm_daily_report", payload || {});
+      },
+      getCrmCases: async (opts = {}) => {
+        return await callCloudGatewayAction("get_crm_cases", opts || {});
+      },
+      setCloudCrmCases: async (salesName, cloudCases) => {
+        const sName = normalizeSales(salesName);
+        if (!sName) return [];
+        const store = await ensureSeedLoaded();
+        if (!store.crm_cases_by_sales) store.crm_cases_by_sales = {};
+        const cleanList = (Array.isArray(cloudCases) ? cloudCases : []).filter(Boolean);
+        store.crm_cases_by_sales[sName] = cleanList;
+        persistLocalDelta(store);
+        return cleanList;
+      },
+      getLocalCrmCases: async (salesName) => {
+        const sName = normalizeSales(salesName);
+        const store = await ensureSeedLoaded();
+        if (!sName || !store.crm_cases_by_sales) return [];
+        return Array.isArray(store.crm_cases_by_sales[sName]) ? store.crm_cases_by_sales[sName] : [];
+      },
+      syncOgsmToCrm: async (payload) => {
+        return await callCloudGatewayAction("sync_ogsm_to_crm", payload || {});
+      },
       handoverLocalOfflineData: async (handoverPayload) => {
         const store = await ensureSeedLoaded();
         const srcName = normalizeSales(handoverPayload?.source_sales);
@@ -4488,6 +4642,9 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (typeof window.__shihlinRefreshSpecialPriceModule === "function") {
       window.__shihlinRefreshSpecialPriceModule({ keepFormValues: true });
+    }
+    if (typeof window.__shihlinSyncExternalSheetsBackground === "function") {
+      window.__shihlinSyncExternalSheetsBackground();
     }
   };
 
@@ -7913,8 +8070,10 @@ document.addEventListener("DOMContentLoaded", () => {
     selectCustomer.addEventListener("change", () => {
       const custId = parseInt(selectCustomer.value, 10);
       const selected = customersCache.find(c => c.id === custId);
+      const manualCustInput = document.getElementById("inputManualCustomerName");
 
       if (selected) {
+        if (manualCustInput) manualCustInput.value = "";
         if (inputTaxId) inputTaxId.value = selected.tax_id || "";
         if (inputPhone) inputPhone.value = selected.phone || "";
         if (inputAddress) inputAddress.value = selected.address || "";
@@ -7923,6 +8082,19 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         if (autofillHint) autofillHint.classList.remove("hidden");
       } else {
+        if (inputTaxId) inputTaxId.value = "";
+        if (inputPhone) inputPhone.value = "";
+        if (inputAddress) inputAddress.value = "";
+        if (autofillHint) autofillHint.classList.add("hidden");
+      }
+    });
+  }
+
+  const inputManualCustomerNameEl = document.getElementById("inputManualCustomerName");
+  if (inputManualCustomerNameEl && selectCustomer) {
+    inputManualCustomerNameEl.addEventListener("input", () => {
+      if (inputManualCustomerNameEl.value.trim() && selectCustomer.value) {
+        selectCustomer.value = "";
         if (inputTaxId) inputTaxId.value = "";
         if (inputPhone) inputPhone.value = "";
         if (inputAddress) inputAddress.value = "";
@@ -7962,6 +8134,10 @@ document.addEventListener("DOMContentLoaded", () => {
   const DAILY_REPORT_VIEW_MODE_KEY = "shihlin_daily_report_view_mode";
   const DAILY_CAL_WEEKDAYS_ZH = ["日", "一", "二", "三", "四", "五", "六"];
   let dailyReportsCache = [];
+  let crmCasesCache = [];
+  let isSubmittingDailyReport = false;
+  let isSyncingInventoryNow = false;
+  let isSyncingExternalSheets = false;
   const initTodayDateObj = new Date();
   let dailyCalViewYear = initTodayDateObj.getFullYear();
   let dailyCalViewMonth = initTodayDateObj.getMonth() + 1;
@@ -8067,10 +8243,36 @@ document.addEventListener("DOMContentLoaded", () => {
 
     dailyCalSelectedDayList.innerHTML = dayReports.map(r => {
       const cust = escapeHtml(r.customer_name || "未命名客戶");
-      const vType = escapeHtml(r.visit_type || "實地拜訪");
+      const vType = escapeHtml(r.visit_type || r.action_plan || "實地拜訪");
       const contact = escapeHtml(r.contact_name || "未填寫聯絡人");
       const sales = escapeHtml(r.sales_name || "");
       const summary = escapeHtml(r.content_summary || "");
+      const actualRes = escapeHtml(r.actual_result || "");
+      const clientType = escapeHtml(r.client_type || "");
+      const prodSeries = escapeHtml(r.product_series || "");
+      const estMonth = escapeHtml(r.expected_month || "");
+      const amtWan = Number(r.estimated_amount_wan || 0);
+      const dependencies = escapeHtml(r.dependencies || "");
+      const suggestion = escapeHtml(r.action_suggestion || "");
+      const isCloudOgsm = r.source === "google_ogsm_sheet";
+
+      const tagItems = [];
+      if (isCloudOgsm) tagItems.push(`<span class="ogsm-detail-tag is-cloud">OGSM 試算表</span>`);
+      if (clientType) tagItems.push(`<span class="ogsm-detail-tag">${clientType}</span>`);
+      if (prodSeries) tagItems.push(`<span class="ogsm-detail-tag">產品：${prodSeries}</span>`);
+      if (estMonth) tagItems.push(`<span class="ogsm-detail-tag">預計：${estMonth}</span>`);
+      if (amtWan > 0) tagItems.push(`<span class="ogsm-detail-tag">金額：${amtWan.toLocaleString()} 萬元</span>`);
+
+      const actualHtml = (actualRes && actualRes !== summary)
+        ? `<div class="ogsm-detail-block"><strong>實際行程／案件狀況：</strong>${actualRes}</div>`
+        : "";
+      const depHtml = dependencies
+        ? `<div class="ogsm-detail-block"><strong>依賴事項：</strong>${dependencies}</div>`
+        : "";
+      const sugHtml = suggestion
+        ? `<div class="ogsm-detail-block is-suggestion"><strong>建議行動方案：</strong>${suggestion}</div>`
+        : "";
+
       return `
         <div class="daily-cal-detail-card">
           <div class="daily-cal-detail-card-top">
@@ -8081,7 +8283,11 @@ document.addEventListener("DOMContentLoaded", () => {
             <span>聯絡人：${contact}</span>
             ${sales ? `<span>業務：${sales}</span>` : ""}
           </div>
-          <div class="daily-cal-detail-summary">${summary}</div>
+          ${tagItems.length > 0 ? `<div class="ogsm-detail-tags">${tagItems.join("")}</div>` : ""}
+          <div class="daily-cal-detail-summary">${summary || "(無工作內容摘要)"}</div>
+          ${actualHtml}
+          ${depHtml}
+          ${sugHtml}
         </div>
       `;
     }).join("");
@@ -8177,6 +8383,16 @@ document.addEventListener("DOMContentLoaded", () => {
     if (inputTaxId) inputTaxId.value = "";
     if (inputPhone) inputPhone.value = "";
     if (inputAddress) inputAddress.value = "";
+    const manualCustEl = document.getElementById("inputManualCustomerName");
+    if (manualCustEl) manualCustEl.value = "";
+    const clientTypeEl = document.getElementById("selectClientType");
+    if (clientTypeEl) clientTypeEl.value = "";
+    const actualResEl = document.getElementById("textActualResult");
+    if (actualResEl) actualResEl.value = "";
+    const lostRecEl = document.getElementById("inputCrmLostRecovery");
+    if (lostRecEl) lostRecEl.value = "無";
+    const depEl = document.getElementById("inputCrmDependencies");
+    if (depEl) depEl.value = "";
     if (autofillHint) autofillHint.classList.add("hidden");
     if (checkCreateOpp) checkCreateOpp.checked = false;
     if (bodyOppToggle) bodyOppToggle.classList.remove("expanded");
@@ -8211,6 +8427,11 @@ document.addEventListener("DOMContentLoaded", () => {
   // 切換業務或登出時強制清空日報畫面與填寫草稿，嚴防跨業務機密殘留
   function clearDailyReportsUIState() {
     dailyReportsCache = [];
+    crmCasesCache = [];
+    const ogsmBadge = document.getElementById("ogsmSyncStatusBadge");
+    if (ogsmBadge) ogsmBadge.textContent = "本機資料";
+    const crmBadge = document.getElementById("crmSyncStatusBadge");
+    if (crmBadge) crmBadge.textContent = "進行中案件";
     closeDailyReportModal();
     resetDailyReportFormState(formatYmdDashLocal(new Date()));
     if (dailyReportsTableBody) {
@@ -8219,6 +8440,191 @@ document.addEventListener("DOMContentLoaded", () => {
     renderDailyReportCalendar();
     renderSelectedDateReportDetails();
   }
+
+  // 更新當前畫面上已開啟報價單明細列之即時庫存數值
+  function refreshVisibleQuoteRowsStock(bySku = {}, bySpec = {}) {
+    const normKey = (text) => {
+      if (!text) return "";
+      let t = String(text).replace(/（/g, "(").replace(/）/g, ")").trim();
+      t = t.replace(/[\(（][^\)）]*[\u4e00-\u9fa5]+[^\)）]*[\)）]/g, "").trim();
+      t = t.replace(/[\(（][^\)）]*[\u4e00-\u9fa5]+.*$/g, "").trim();
+      return t.replace(/[^a-zA-Z0-9.]/g, "").toUpperCase();
+    };
+    document.querySelectorAll("#itemsContainer .item-row").forEach(mRow => {
+      const itemId = mRow.id;
+      if (!itemId) return;
+      const modelVal = document.getElementById(`${itemId}-code`)?.value || document.getElementById(`d-${itemId}-model-input`)?.value || "";
+      const skuVal = document.getElementById(`${itemId}-sku`)?.value || "";
+      const specVal = mRow.dataset.spec || document.getElementById(`d-${itemId}-spec`)?.value || "";
+      if (!modelVal && !skuVal) return;
+
+      const hit = (normKey(skuVal) && bySku[normKey(skuVal)])
+        || (normKey(modelVal) && (bySpec[normKey(modelVal)] || bySku[normKey(modelVal)]))
+        || (normKey(specVal) && bySpec[normKey(specVal)])
+        || null;
+      if (!hit) return;
+
+      const qty = Number(hit.q) || 0;
+      mRow.dataset.stock = String(qty);
+      const stockInput = document.getElementById(`${itemId}-stock`);
+      if (stockInput) stockInput.value = `${qty.toLocaleString()} 台`;
+      const dStock = document.getElementById(`d-${itemId}-stock`);
+      if (dStock) dStock.textContent = `${qty.toLocaleString()}`;
+    });
+  }
+
+  // 雲端同步 L廠成品倉庫存 (FG-LSMM)
+  async function syncCloudInventoryNow(options = {}) {
+    const { forceRefresh = false, silent = false } = options || {};
+    if (isSyncingInventoryNow) return null;
+    if (!window.__shihlinDataGateway) return null;
+    const cfg = window.__shihlinDataGateway.getConfig();
+    const token = getStoredGoogleAccessToken();
+    if (cfg.mode !== "cloud_drive" || !cfg.url || !token) {
+      if (!silent) showAuthToast("請先登入 Google 帳號並啟用雲端模式後再同步庫存");
+      return null;
+    }
+
+    const btnDesktop = document.getElementById("btnSyncCloudInventory");
+    const btnMobile = document.getElementById("btnMobileSyncCloudInventory");
+    isSyncingInventoryNow = true;
+    if (btnDesktop) { btnDesktop.classList.add("btn-sync-busy"); btnDesktop.textContent = "同步中..."; }
+    if (btnMobile) { btnMobile.classList.add("btn-sync-busy"); btnMobile.textContent = "同步中..."; }
+
+    try {
+      const invResp = await window.__shihlinDataGateway.getInventory({ forceRefresh });
+      if (!invResp || invResp.status !== "ok") {
+        throw new Error((invResp && invResp.msg) || "庫存查詢失敗");
+      }
+      const applied = await window.__shihlinDataGateway.applyCloudInventoryResult(invResp);
+      const updatedText = applied.updatedAt || "剛剛";
+
+      quoteFinanceSettings.stock_updated_at = updatedText;
+      document.querySelectorAll(".stock-update-time-text").forEach(el => {
+        el.textContent = updatedText;
+      });
+      const stockTime = document.getElementById("quoteSidebarStockTime");
+      if (stockTime) stockTime.textContent = `L廠庫存更新：${updatedText}`;
+
+      if (typeof invalidateDesktopProductsCache === "function") invalidateDesktopProductsCache();
+      quoteProductsCache = [];
+      refreshVisibleQuoteRowsStock(applied.bySku, applied.bySpec);
+
+      if (typeof searchStandardProductsInMgmt === "function") {
+        const panelProducts = document.getElementById("quoteProductsSection");
+        if (panelProducts && !panelProducts.classList.contains("hidden")) {
+          searchStandardProductsInMgmt();
+        }
+      }
+
+      if (!silent) {
+        showAuthToast(`L廠庫存已更新（共比對 ${applied.matchedCount} 項產品，更新時間：${updatedText}）`);
+      }
+      return applied;
+    } catch (err) {
+      const msg = String(err?.message || err || "");
+      if (!silent) {
+        if (msg.indexOf("不支援的雲端操作指令") !== -1) {
+          showAuthToast("雲端守門員尚未更新至最新版，請管理員貼上新程式並重新部署");
+        } else {
+          showAuthToast(`同步庫存失敗：${msg}`);
+        }
+      } else {
+        console.warn("[雲端庫存同步提醒]", msg);
+      }
+      return null;
+    } finally {
+      isSyncingInventoryNow = false;
+      if (btnDesktop) { btnDesktop.classList.remove("btn-sync-busy"); btnDesktop.textContent = "同步庫存"; }
+      if (btnMobile) { btnMobile.classList.remove("btn-sync-busy"); btnMobile.textContent = "同步庫存"; }
+    }
+  }
+
+  // 雲端同步 Google《業務日報表_資料庫》OGSM 紀錄
+  async function syncCloudOgsmDailyReports(targetSales, options = {}) {
+    const { silent = true } = options || {};
+    const sName = (targetSales || "").trim();
+    if (!sName || !window.__shihlinDataGateway) return null;
+    const cfg = window.__shihlinDataGateway.getConfig();
+    const token = getStoredGoogleAccessToken();
+    if (cfg.mode !== "cloud_drive" || !cfg.url || !token) return null;
+
+    try {
+      const res = await window.__shihlinDataGateway.getOgsmDailyReports({ target_sales: sName });
+      if (!res || res.status !== "ok") {
+        throw new Error((res && res.msg) || "讀取雲端日報失敗");
+      }
+      await window.__shihlinDataGateway.mergeCloudOgsmReports(sName, res.records || []);
+      const badge = document.getElementById("ogsmSyncStatusBadge");
+      if (badge) {
+        badge.textContent = res.is_test_mode ? `Google 日報已同步 (測試模式 ${res.count || 0} 筆)` : `Google 日報已同步 (${res.count || 0} 筆)`;
+      }
+      const curActive = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+      if (curActive === sName) {
+        await loadDailyReports();
+      }
+      return res;
+    } catch (err) {
+      const msg = String(err?.message || err || "");
+      if (!silent) {
+        showAuthToast(msg.indexOf("不支援的雲端操作指令") !== -1
+          ? "雲端守門員尚未更新至 v1.2.0，暫顯示本機日報紀錄"
+          : `同步雲端日報失敗：${msg}`);
+      } else {
+        console.warn("[雲端日報同步提醒]", msg);
+      }
+      return null;
+    }
+  }
+
+  // 雲端同步 Google《客戶關係表單 (回覆)》CRM 商機
+  async function syncCloudCrmCases(targetSales, options = {}) {
+    const { silent = true } = options || {};
+    const sName = (targetSales || "").trim();
+    if (!sName || !window.__shihlinDataGateway) return null;
+    const cfg = window.__shihlinDataGateway.getConfig();
+    const token = getStoredGoogleAccessToken();
+    if (cfg.mode !== "cloud_drive" || !cfg.url || !token) return null;
+
+    try {
+      const res = await window.__shihlinDataGateway.getCrmCases({ target_sales: sName });
+      if (!res || res.status !== "ok") {
+        throw new Error((res && res.msg) || "讀取雲端 CRM 失敗");
+      }
+      await window.__shihlinDataGateway.setCloudCrmCases(sName, res.cases || []);
+      const curActive = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+      if (curActive === sName) {
+        await loadDeals();
+      }
+      return res;
+    } catch (err) {
+      const msg = String(err?.message || err || "");
+      if (!silent) {
+        showAuthToast(msg.indexOf("不支援的雲端操作指令") !== -1
+          ? "雲端守門員尚未更新至 v1.2.0，暫顯示本機案件資料"
+          : `同步 CRM 商機失敗：${msg}`);
+      } else {
+        console.warn("[雲端 CRM 同步提醒]", msg);
+      }
+      return null;
+    }
+  }
+
+  window.__shihlinSyncExternalSheetsBackground = async (overrideSales = "") => {
+    if (isSyncingExternalSheets) return;
+    const curSales = (overrideSales || localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+    if (!curSales) return;
+    isSyncingExternalSheets = true;
+    try {
+      await Promise.all([
+        syncCloudInventoryNow({ forceRefresh: false, silent: true }),
+        syncCloudOgsmDailyReports(curSales, { silent: true }),
+        syncCloudCrmCases(curSales, { silent: true })
+      ]);
+    } finally {
+      isSyncingExternalSheets = false;
+    }
+  };
 
   // 綁定行事曆與彈出填寫視窗控制事件
   if (btnDailyViewCalendar) {
@@ -8323,16 +8729,24 @@ document.addEventListener("DOMContentLoaded", () => {
         if (dailyReportsCache.length === 0) {
           dailyReportsTableBody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--text-tertiary); padding:16px;">目前尚無日報紀錄，請點擊「新增拜訪日報」建立。</td></tr>';
         } else {
-          dailyReportsTableBody.innerHTML = dailyReportsCache.map(r => `
+          dailyReportsTableBody.innerHTML = dailyReportsCache.map(r => {
+            const actualNote = (r.actual_result && r.actual_result !== r.content_summary)
+              ? `<div style="font-size:0.78rem; color:var(--text-secondary); margin-top:2px;">實際進度：${escapeHtml(r.actual_result)}</div>`
+              : "";
+            const clsTag = r.client_type
+              ? `<div style="font-size:0.74rem; color:var(--text-tertiary);">${escapeHtml(r.client_type)}</div>`
+              : "";
+            return `
             <tr>
               <td><span style="font-family:monospace; font-weight:600;">${escapeHtml(r.report_date)}</span></td>
               <td>${escapeHtml(r.sales_name)}</td>
-              <td><strong>${escapeHtml(r.customer_name)}</strong></td>
+              <td><strong>${escapeHtml(r.customer_name)}</strong>${clsTag}</td>
               <td>${escapeHtml(r.contact_name || "-")}</td>
-              <td><span class="status-pill">${escapeHtml(r.visit_type)}</span></td>
-              <td>${escapeHtml(r.content_summary)}</td>
+              <td><span class="status-pill">${escapeHtml(r.visit_type || r.action_plan || "實地拜訪")}</span></td>
+              <td>${escapeHtml(r.content_summary)}${actualNote}</td>
             </tr>
-          `).join("");
+          `;
+          }).join("");
         }
       }
 
@@ -8654,10 +9068,37 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  function getCombinedDealsAndCrmList() {
+    const localDeals = (Array.isArray(dealsCache) ? dealsCache : []).map(d => ({
+      ...d,
+      is_crm_case: false,
+      deal_key: `deal_${Number(d.id) || 0}`,
+      display_id: `#${Number(d.id) || ""}`,
+      source_label: "專案案件"
+    }));
+    const crmList = (Array.isArray(crmCasesCache) ? crmCasesCache : []).map(c => ({
+      ...c,
+      id: 0,
+      is_crm_case: true,
+      deal_key: `crm_${Number(c.row_index) || 0}`,
+      display_id: `CRM-${Number(c.row_index) || ""}`,
+      source_label: "CRM 商機",
+      est_deal_date: c.expected_month || c.visit_date || "-",
+      stage: c.follow_up_status || (c.is_kpi_case === "是" ? "KPI 追蹤中" : "CRM 追蹤中")
+    }));
+    return [...localDeals, ...crmList];
+  }
+
+  function findDealOrCrmByKey(dealKey) {
+    const key = String(dealKey || "").trim();
+    if (!key) return null;
+    return getCombinedDealsAndCrmList().find(x => x.deal_key === key) || null;
+  }
+
   function renderHomeQuickDealsPreview() {
     const listEl = document.getElementById("homeQuickDealsList");
     const countBadge = document.getElementById("homeQuickDealsCountBadge");
-    const list = Array.isArray(dealsCache) ? dealsCache : [];
+    const list = getCombinedDealsAndCrmList();
     if (countBadge) {
       countBadge.textContent = `${list.length} 筆`;
     }
@@ -8674,15 +9115,16 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const previewRows = list.slice(0, 5);
     listEl.innerHTML = previewRows.map(d => {
-      const dealId = Number(d.id) || 0;
+      const dealKey = escapeHtml(d.deal_key || "");
       const amtText = formatYuanAsWanText(d.est_amount || 0);
       const dateText = escapeHtml(d.est_deal_date || "未設定日期");
       const endUserHtml = d.end_user_name ? `<span>業主：${escapeHtml(d.end_user_name)}</span>` : "";
+      const sourceTag = d.is_crm_case ? `<span class="crm-source-pill">CRM</span>` : "";
       return `
         <div class="home-quick-deal-row">
           <div class="home-quick-deal-main">
             <div class="home-quick-deal-title-row">
-              <span class="home-quick-deal-customer">${escapeHtml(d.customer_name || "")}</span>
+              <span class="home-quick-deal-customer">${escapeHtml(d.customer_name || "")}${sourceTag}</span>
               <span class="home-quick-deal-project">${escapeHtml(d.project_name || "")}</span>
             </div>
             <div class="home-quick-deal-meta">
@@ -8692,8 +9134,8 @@ document.addEventListener("DOMContentLoaded", () => {
             </div>
           </div>
           <div class="home-quick-deal-actions">
-            <button type="button" class="fluent-btn btn-home-deal-quote" data-deal-id="${dealId}">發起報價</button>
-            <button type="button" class="fluent-btn primary btn-home-deal-special" data-deal-id="${dealId}">申請專案單</button>
+            <button type="button" class="fluent-btn btn-home-deal-quote" data-deal-key="${dealKey}">發起報價</button>
+            <button type="button" class="fluent-btn primary btn-home-deal-special" data-deal-key="${dealKey}">申請專案單</button>
           </div>
         </div>
       `;
@@ -8701,28 +9143,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     listEl.querySelectorAll(".btn-home-deal-quote").forEach(btn => {
       btn.addEventListener("click", () => {
-        const dealId = parseInt(btn.getAttribute("data-deal-id") || "0", 10);
-        const targetDeal = dealsCache.find(x => Number(x.id) === dealId);
+        const targetDeal = findDealOrCrmByKey(btn.getAttribute("data-deal-key"));
         launchQuoteFromDeal(targetDeal);
       });
     });
 
     listEl.querySelectorAll(".btn-home-deal-special").forEach(btn => {
       btn.addEventListener("click", () => {
-        const dealId = parseInt(btn.getAttribute("data-deal-id") || "0", 10);
-        const targetDeal = dealsCache.find(x => Number(x.id) === dealId);
+        const targetDeal = findDealOrCrmByKey(btn.getAttribute("data-deal-key"));
         launchSpecialFromDeal(targetDeal);
       });
     });
   }
 
   async function loadDeals() {
+    const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+    if (window.__shihlinDataGateway && typeof window.__shihlinDataGateway.getLocalCrmCases === "function") {
+      try {
+        crmCasesCache = await window.__shihlinDataGateway.getLocalCrmCases(curSales);
+      } catch (e) {
+        crmCasesCache = [];
+      }
+    }
+    const crmBadge = document.getElementById("crmSyncStatusBadge");
     if (!dealsTableBody) {
       renderHomeQuickDealsPreview();
+      if (crmBadge) {
+        const totalCnt = getCombinedDealsAndCrmList().length;
+        crmBadge.textContent = crmCasesCache.length > 0 ? `進行中 ${totalCnt} 筆 (含 CRM ${crmCasesCache.length})` : "進行中案件";
+      }
       return;
     }
     try {
-      const curSales = localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "";
       const [resp, spResp] = await Promise.all([
         fetch(`/api/deals?sales_name=${encodeURIComponent(curSales)}`),
         fetch(`/api/special-price-apps?sales_name=${encodeURIComponent(curSales)}`).catch(() => null)
@@ -8743,33 +9195,52 @@ document.addEventListener("DOMContentLoaded", () => {
       renderHomeQuickDealsPreview();
       refreshProjectNameSuggestionLists();
 
-      if (dealsCache.length === 0) {
-        dealsTableBody.innerHTML = '<tr><td colspan="8" style="text-align:center; color:var(--text-tertiary); padding:16px;">目前尚無進行中案件，可於上方日報勾選升格為專案案件建立。</td></tr>';
+      const combinedList = getCombinedDealsAndCrmList();
+      if (crmBadge) {
+        crmBadge.textContent = crmCasesCache.length > 0
+          ? `共 ${combinedList.length} 筆 (CRM ${crmCasesCache.length} 筆)`
+          : "進行中案件";
+      }
+
+      if (combinedList.length === 0) {
+        dealsTableBody.innerHTML = '<tr><td colspan="8" style="text-align:center; color:var(--text-tertiary); padding:16px;">目前尚無進行中案件或 CRM 商機，可於上方日報建立或點擊「重新整理」同步。</td></tr>';
         return;
       }
 
-      dealsTableBody.innerHTML = dealsCache.map(d => {
-        const linkedSp = spByDealId.get(Number(d.id)) || spByProjKey.get(normalizeProjectMatchKey(d.project_name)) || null;
+      dealsTableBody.innerHTML = combinedList.map(d => {
+        const linkedSp = (!d.is_crm_case && spByDealId.get(Number(d.id)))
+          || spByProjKey.get(normalizeProjectMatchKey(d.project_name))
+          || null;
         const spBadge = linkedSp
           ? `<div style="margin-top:4px;">專案：${renderSpStatusBadgeHtml(linkedSp.review_status)}</div>`
           : "";
+        const sourcePill = d.is_crm_case
+          ? `<span class="crm-source-pill">CRM 商機</span>`
+          : "";
+        const subInfo = d.end_user_name
+          ? `<div style="font-size:0.78rem; color:var(--text-secondary);">業主：${escapeHtml(d.end_user_name)}</div>`
+          : (d.product_series ? `<div style="font-size:0.78rem; color:var(--text-secondary);">產品：${escapeHtml(d.product_series)}</div>` : "");
+        const dealKey = escapeHtml(d.deal_key || "");
         return `
         <tr>
-          <td style="font-family:monospace;">#${Number(d.id) || ""}</td>
+          <td style="font-family:monospace;">${escapeHtml(d.display_id || "")}</td>
           <td>
-            <strong>${escapeHtml(d.customer_name)}</strong>
-            ${d.end_user_name ? `<div style="font-size:0.78rem; color:var(--text-secondary);">業主：${escapeHtml(d.end_user_name)}</div>` : ""}
+            <strong>${escapeHtml(d.customer_name)}</strong>${sourcePill}
+            ${subInfo}
           </td>
-          <td>${escapeHtml(d.project_name)}</td>
+          <td>
+            <div>${escapeHtml(d.project_name || "(未填案件名稱)")}</div>
+            ${d.status_description ? `<div style="font-size:0.76rem; color:var(--text-secondary); margin-top:2px;">${escapeHtml(d.status_description)}</div>` : ""}
+          </td>
           <td><span class="status-pill warning">${escapeHtml(d.comp_brand || "無")}</span></td>
           <td style="font-family:monospace; font-weight:bold; color:var(--color-accent);">${escapeHtml(formatYuanAsWanText(d.est_amount || 0))}</td>
           <td style="font-family:monospace;">${escapeHtml(d.est_deal_date || "-")}</td>
           <td><span class="status-pill success">${escapeHtml(d.stage || "報價推進中")}</span>${spBadge}</td>
           <td style="text-align:center; white-space:nowrap;">
-            <button type="button" class="fluent-btn btn-deal-launch-quote" data-deal-id="${Number(d.id) || 0}" style="height:28px; min-height:28px; padding:0 8px; font-size:11px; margin-right:4px;">
+            <button type="button" class="fluent-btn btn-deal-launch-quote" data-deal-key="${dealKey}" style="height:28px; min-height:28px; padding:0 8px; font-size:11px; margin-right:4px;">
               發起報價
             </button>
-            <button type="button" class="fluent-btn primary btn-deal-launch-special" data-deal-id="${Number(d.id) || 0}" style="height:28px; min-height:28px; padding:0 8px; font-size:11px;">
+            <button type="button" class="fluent-btn primary btn-deal-launch-special" data-deal-key="${dealKey}" style="height:28px; min-height:28px; padding:0 8px; font-size:11px;">
               申請專案單
             </button>
           </td>
@@ -8779,16 +9250,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
       dealsTableBody.querySelectorAll(".btn-deal-launch-quote").forEach(btn => {
         btn.addEventListener("click", () => {
-          const dealId = parseInt(btn.getAttribute("data-deal-id") || "0", 10);
-          const targetDeal = dealsCache.find(x => Number(x.id) === dealId);
+          const targetDeal = findDealOrCrmByKey(btn.getAttribute("data-deal-key"));
           launchQuoteFromDeal(targetDeal);
         });
       });
 
       dealsTableBody.querySelectorAll(".btn-deal-launch-special").forEach(btn => {
         btn.addEventListener("click", () => {
-          const dealId = parseInt(btn.getAttribute("data-deal-id") || "0", 10);
-          const targetDeal = dealsCache.find(x => Number(x.id) === dealId);
+          const targetDeal = findDealOrCrmByKey(btn.getAttribute("data-deal-key"));
           launchSpecialFromDeal(targetDeal);
         });
       });
@@ -8800,33 +9269,61 @@ document.addEventListener("DOMContentLoaded", () => {
   if (dailyReportForm) {
     dailyReportForm.addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (isSubmittingDailyReport) return;
 
       const selectedCust = customersCache.find(c => c.id === parseInt(selectCustomer.value, 10));
-      const customerName = selectedCust ? selectedCust.name : (selectCustomer.options[selectCustomer.selectedIndex]?.text || "");
+      const manualCustName = String(document.getElementById("inputManualCustomerName")?.value || "").trim();
+      const customerName = selectedCust ? selectedCust.name : manualCustName;
+      if (!customerName) {
+        showAuthToast("請選擇客戶公司名稱或於下方手動輸入新客戶名稱");
+        return;
+      }
+
       const shihlinWanRaw = document.getElementById("inputShihlinAnnualWan")?.value ?? "";
       const compWanRaw = document.getElementById("inputCompAnnualWan")?.value ?? "";
+      const contentSummaryVal = document.getElementById("textContentSummary")?.value.trim() || "";
+      const actualResultVal = document.getElementById("textActualResult")?.value.trim() || contentSummaryVal;
+      const clientTypeVal = document.getElementById("selectClientType")?.value || "";
+      const crmChannelVal = document.getElementById("selectCrmChannel")?.value || "直販";
+      const crmCompChannelVal = document.getElementById("selectCrmCompChannel")?.value || "無";
+      const crmCompBrandVal = document.getElementById("selectCrmCompBrand")?.value || "";
+      const crmDepsVal = document.getElementById("inputCrmDependencies")?.value.trim() || "";
+      const crmLostRecVal = document.getElementById("inputCrmLostRecovery")?.value.trim() || "無";
+      const estScaleRawWan = parseFloat(String(document.getElementById("inputEstScale")?.value || "0").replace(/,/g, "").trim());
+      const estScaleWan = Number.isFinite(estScaleRawWan) && estScaleRawWan > 0 ? estScaleRawWan : 0;
+      const estQuarterVal = document.getElementById("inputEstQuarter")?.value || "";
 
       const payload = {
         report_date: document.getElementById("inputReportDate")?.value,
         sales_name: document.getElementById("inputSalesName")?.value.trim(),
         customer_id: selectedCust ? selectedCust.id : null,
         customer_name: customerName,
+        client_type: clientTypeVal,
         contact_name: inputContactName ? inputContactName.value.trim() : "",
         visit_type: document.getElementById("selectVisitType")?.value,
-        content_summary: document.getElementById("textContentSummary")?.value.trim(),
+        action_plan: document.getElementById("selectVisitType")?.value,
+        content_summary: contentSummaryVal,
+        actual_result: actualResultVal,
 
         create_opportunity: checkCreateOpp ? checkCreateOpp.checked : false,
         industry_type: document.getElementById("inputIndustry")?.value,
         product_series: document.getElementById("inputProductSeries")?.value,
-        est_quarter: document.getElementById("inputEstQuarter")?.value,
-        est_scale: parseWanInputToYuan(document.getElementById("inputEstScale")?.value),
+        est_quarter: estQuarterVal,
+        expected_month: estQuarterVal,
+        est_scale: parseWanInputToYuan(estScaleWan),
+        estimated_amount_wan: estScaleWan,
+        channel: crmChannelVal,
+        comp_channel: crmCompChannelVal,
+        comp_brand: crmCompBrandVal,
+        dependencies: crmDepsVal,
+        is_lost_retrieved: crmLostRecVal,
 
         create_deal: checkCreateDeal ? checkCreateDeal.checked : false,
         project_name: document.getElementById("inputProjectName")?.value.trim(),
         end_user_name: document.getElementById("inputEndUserName")?.value.trim() || "",
         end_user_industry: document.getElementById("inputEndUserIndustry")?.value.trim() || "",
-        comp_brand: document.getElementById("inputCompBrand")?.value,
-        comp_channel: document.getElementById("inputCompChannel")?.value.trim(),
+        comp_brand_deal: document.getElementById("inputCompBrand")?.value,
+        comp_channel_deal: document.getElementById("inputCompChannel")?.value.trim(),
         shihlin_usage_prod: document.getElementById("inputShihlinUsageProd")?.value.trim() || "",
         shihlin_annual_wan: shihlinWanRaw !== "" ? (parseFloat(shihlinWanRaw) || 0) : "",
         comp_annual_wan: compWanRaw !== "" ? (parseFloat(compWanRaw) || 0) : "",
@@ -8837,6 +9334,15 @@ document.addEventListener("DOMContentLoaded", () => {
       if (payload.create_deal && !payload.project_name) {
         showAuthToast("請填寫專案案場名稱");
         return;
+      }
+
+      const submitBtn = document.getElementById("btnSubmitDailyReport");
+      const origBtnHtml = submitBtn ? submitBtn.innerHTML : "";
+      isSubmittingDailyReport = true;
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.classList.add("btn-sync-busy");
+        submitBtn.textContent = "儲存與雲端同步中...";
       }
 
       try {
@@ -8851,7 +9357,65 @@ document.addEventListener("DOMContentLoaded", () => {
           throw new Error(res.detail || res.message || "儲存失敗");
         }
 
-        showAuthToast("已儲存日報與連動案件");
+        let cloudSyncMsg = "";
+        const gwCfg = window.__shihlinDataGateway ? window.__shihlinDataGateway.getConfig() : null;
+        const token = getStoredGoogleAccessToken();
+        if (gwCfg && gwCfg.mode === "cloud_drive" && gwCfg.url && token) {
+          try {
+            const ogsmSaveRes = await window.__shihlinDataGateway.saveOgsmDailyReport({
+              target_sales: payload.sales_name,
+              report_date: payload.report_date,
+              customer_name: payload.customer_name,
+              client_type: payload.client_type,
+              content_summary: payload.content_summary,
+              actual_result: payload.actual_result,
+              client_owner: payload.sales_name,
+              industry_type: payload.industry_type,
+              channel: payload.channel,
+              comp_channel: payload.comp_channel,
+              action_plan: payload.action_plan,
+              is_lost_retrieved: payload.is_lost_retrieved,
+              product_series: payload.product_series,
+              expected_month: payload.expected_month,
+              comp_brand: payload.comp_brand,
+              estimated_amount_wan: payload.estimated_amount_wan,
+              dependencies: payload.dependencies
+            });
+            if (ogsmSaveRes && ogsmSaveRes.status === "ok") {
+              cloudSyncMsg = ogsmSaveRes.is_test_mode ? "已同步寫回 Google 日報(測試分頁)" : "已同步寫回 Google 日報表";
+            }
+            if (payload.create_opportunity) {
+              const crmSaveRes = await window.__shihlinDataGateway.syncOgsmToCrm({
+                target_sales: payload.sales_name,
+                visit_date: payload.report_date,
+                customer_name: payload.customer_name,
+                client_owner: payload.sales_name,
+                channel: payload.channel,
+                comp_channel: payload.comp_channel,
+                action_plan: payload.action_plan,
+                client_nature: payload.client_type,
+                is_lost_retrieved: payload.is_lost_retrieved,
+                industry_type: payload.industry_type,
+                promoted_products: payload.product_series,
+                purpose_or_project: payload.project_name || payload.content_summary,
+                expected_month: payload.expected_month,
+                estimated_amount_wan: payload.estimated_amount_wan,
+                dependencies: payload.dependencies,
+                status_description: payload.actual_result,
+                comp_brand: payload.comp_brand,
+                is_kpi_case: payload.create_deal ? "是" : "否"
+              });
+              if (crmSaveRes && crmSaveRes.status === "ok") {
+                cloudSyncMsg = cloudSyncMsg ? `${cloudSyncMsg}與 CRM 表單` : "已同步寫回 CRM 表單";
+              }
+            }
+          } catch (cloudErr) {
+            console.warn("[雲端日報寫回失敗]", cloudErr?.message || cloudErr);
+            cloudSyncMsg = "（本機已儲存，Google 試算表同步暫未完成）";
+          }
+        }
+
+        showAuthToast(cloudSyncMsg ? `儲存成功：${cloudSyncMsg}` : "已儲存日報與連動案件");
 
         const savedYmd = normalizeDailyReportYmd(payload.report_date);
         if (savedYmd) {
@@ -8864,10 +9428,23 @@ document.addEventListener("DOMContentLoaded", () => {
         closeDailyReportModal();
         resetDailyReportFormState(savedYmd || formatYmdDashLocal(new Date()));
 
-        loadDailyReports();
-        loadDeals();
+        await loadDailyReports();
+        await loadDeals();
+        if (gwCfg && gwCfg.mode === "cloud_drive" && gwCfg.url && token) {
+          syncCloudOgsmDailyReports(payload.sales_name, { silent: true });
+          if (payload.create_opportunity) {
+            syncCloudCrmCases(payload.sales_name, { silent: true });
+          }
+        }
       } catch (err) {
         showAuthToast(`儲存失敗：${err.message}`);
+      } finally {
+        isSubmittingDailyReport = false;
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.classList.remove("btn-sync-busy");
+          submitBtn.innerHTML = origBtnHtml;
+        }
       }
     });
   }
@@ -8879,9 +9456,16 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   if (btnRefreshReports) {
-    btnRefreshReports.addEventListener("click", () => {
-      loadDailyReports();
-      loadDeals();
+    btnRefreshReports.addEventListener("click", async () => {
+      await loadDailyReports();
+      await loadDeals();
+      const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+      if (curSales) {
+        await Promise.all([
+          syncCloudOgsmDailyReports(curSales, { silent: false }),
+          syncCloudCrmCases(curSales, { silent: false })
+        ]);
+      }
     });
   }
 
@@ -9980,7 +10564,7 @@ document.addEventListener("DOMContentLoaded", () => {
     round_unit_label: "百位數",
     round_summary_text: "捨入：百位數 / 無條件捨去",
     tax_rate: 5.0,
-    stock_updated_at: "10/15 10:12",
+    stock_updated_at: "尚未同步",
     default_terms: ""
   };
 
@@ -10238,7 +10822,7 @@ document.addEventListener("DOMContentLoaded", () => {
           ...data
         };
         document.querySelectorAll(".stock-update-time-text").forEach(el => {
-          el.textContent = quoteFinanceSettings.stock_updated_at || "10/15 10:12";
+          el.textContent = quoteFinanceSettings.stock_updated_at || "尚未同步";
         });
         document.querySelectorAll(".rounding-rule-text").forEach(el => {
           el.textContent = quoteFinanceSettings.round_summary_text || "捨入：百位數 / 無條件捨去";
@@ -10246,7 +10830,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const metaInfo = document.getElementById("quoteSidebarMetaInfo");
         if (metaInfo) metaInfo.textContent = quoteFinanceSettings.round_summary_text || "捨入：百位數 / 無條件捨去";
         const stockTime = document.getElementById("quoteSidebarStockTime");
-        if (stockTime) stockTime.textContent = `L廠庫存更新：${quoteFinanceSettings.stock_updated_at || "10/15 10:12"}`;
+        if (stockTime) stockTime.textContent = `L廠庫存更新：${quoteFinanceSettings.stock_updated_at || "尚未同步"}`;
       }
     } catch (err) {
       console.warn("讀取報價單財務與庫存設定失敗，使用預設值:", err);
@@ -11594,22 +12178,48 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     }
 
-    // 5. 電腦端與手機端關聯 CRM 商機按鈕
+    // 5. 電腦端與手機端關聯 CRM 商機按鈕（合併顯示專案案件與 Google CRM 表單商機）
+    function getFilteredCrmCandidatesForQuote() {
+      const allList = getCombinedDealsAndCrmList();
+      const curCust = (document.getElementById("quoteCustomerInput")?.value || document.getElementById("customerName")?.value || "").trim().toLowerCase();
+      if (!curCust) return allList;
+      const matched = allList.filter(d => {
+        const dn = String(d.customer_name || "").trim().toLowerCase();
+        return dn && (dn.includes(curCust) || curCust.includes(dn));
+      });
+      return matched.length > 0 ? matched : allList;
+    }
+
+    const btnSyncInvDesktop = document.getElementById("btnSyncCloudInventory");
+    if (btnSyncInvDesktop) {
+      btnSyncInvDesktop.addEventListener("click", () => {
+        syncCloudInventoryNow({ forceRefresh: true, silent: false });
+      });
+    }
+    const btnSyncInvMobile = document.getElementById("btnMobileSyncCloudInventory");
+    if (btnSyncInvMobile) {
+      btnSyncInvMobile.addEventListener("click", () => {
+        syncCloudInventoryNow({ forceRefresh: true, silent: false });
+      });
+    }
+
     const btnLinkCrm = document.getElementById("btnLinkCrmCase");
     if (btnLinkCrm) {
       btnLinkCrm.addEventListener("click", async () => {
-        if (dealsCache && dealsCache.length > 0) {
-          const names = dealsCache.slice(0, 8).map((d, i) => `${i + 1}. ${d.project_name || d.name} (${d.customer_name})`).join("\n");
+        const candidates = getFilteredCrmCandidatesForQuote();
+        if (candidates.length > 0) {
+          const sliceList = candidates.slice(0, 12);
+          const names = sliceList.map((d, i) => `${i + 1}. [${d.source_label}] ${d.project_name || d.name || "(未命名)"} (${d.customer_name})`).join("\n");
           const choice = await promptFluentInputDialog({
-            title: "關聯商機案件",
-            message: `請輸入商機編號 (1~${Math.min(dealsCache.length, 8)})：\n${names}`,
+            title: "關聯 CRM 商機／專案案件",
+            message: `請輸入編號 (1~${sliceList.length})：\n${names}`,
             defaultValue: "1",
             confirmText: "確定關聯"
           });
           if (choice === null) return;
           const idx = parseInt(choice, 10) - 1;
-          if (dealsCache[idx]) {
-            const selectedDeal = dealsCache[idx];
+          if (sliceList[idx]) {
+            const selectedDeal = sliceList[idx];
             const badge = document.getElementById("linkedDealBadge");
             if (badge) {
               badge.textContent = `已關聯：${selectedDeal.project_name || selectedDeal.name}`;
@@ -11619,7 +12229,7 @@ document.addEventListener("DOMContentLoaded", () => {
             if (projInput && !projInput.value) {
               projInput.value = selectedDeal.project_name || selectedDeal.name || "";
             }
-            showAuthToast(`已關聯案件「${selectedDeal.project_name || selectedDeal.name}」`);
+            showAuthToast(`已關聯「${selectedDeal.project_name || selectedDeal.name}」`);
             if (projInput && projInput.value.trim()) {
               autoMatchAndFillQuoteItemsByProject(projInput.value.trim(), selectedDeal.customer_name || "", { fromLauncher: true });
             }
@@ -11637,14 +12247,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const crmSelect = document.getElementById("crmCaseSelect");
     if (btnMobileLinkCrm && crmWrap && crmSelect) {
       btnMobileLinkCrm.addEventListener("click", async () => {
-        if (!dealsCache || dealsCache.length === 0) {
-          try {
-            const r = await fetch("/api/deals");
-            if (r.ok) dealsCache = await r.json();
-          } catch (e) {}
+        if ((!dealsCache || dealsCache.length === 0) && crmCasesCache.length === 0) {
+          await loadDeals();
         }
+        const candidates = getFilteredCrmCandidatesForQuote();
         crmSelect.innerHTML = '<option value="">-- 不關聯特定 CRM 案件 --</option>' +
-          (dealsCache || []).map(d => `<option value="${escapeHtml(d.project_name || '')}" data-cust="${escapeHtml(d.customer_name || '')}">${escapeHtml(d.customer_name || '')} - ${escapeHtml(d.project_name || '未命名案件')}</option>`).join('');
+          candidates.map(d => `<option value="${escapeHtml(d.project_name || '')}" data-cust="${escapeHtml(d.customer_name || '')}">[${escapeHtml(d.source_label)}] ${escapeHtml(d.customer_name || '')} - ${escapeHtml(d.project_name || '未命名案件')}</option>`).join('');
         crmWrap.classList.toggle("hidden");
       });
       crmSelect.addEventListener("change", () => {
@@ -12456,7 +13064,7 @@ document.addEventListener("DOMContentLoaded", () => {
       : Math.round(finalUnitPriceVal * qtyVal);
     const leadTimeVal = initialData?.note_lead_time || "";
 
-    const stockUpdatedAtText = quoteFinanceSettings.stock_updated_at || "10/15 10:12";
+    const stockUpdatedAtText = quoteFinanceSettings.stock_updated_at || "尚未同步";
     const roundingRuleText = quoteFinanceSettings.round_summary_text || "捨入：百位數 / 無條件捨去";
 
     // 1. 窄螢幕 / 手機端卡片 HTML (100% 還原 _QuotationApp\pwa 規格)
@@ -20628,6 +21236,37 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-08）｜跨系統雙向串接工廠成品倉庫存（FG-LSMM）、業務日報表 OGSM 與 CRM 客戶關係表單（次版號進位）</span>
+        <span class="help-changelog-tag">最新版本・庫存與 OGSM／CRM 雙向整合</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>消除報價單庫存假時間並接通工廠即時可用庫存</strong>：原本網頁版報價單庫存時間僅顯示固定預設值且未連結工廠成品倉；本次正式透過雲端守門員串接公司 Google 雲端試算表「L廠庫存數量報表」（僅篩選 <code>FG-LSMM</code> 成品倉），提供登入自動更新與一鍵手動重新同步。<br>
+          2. <strong>打通舊系統業務日報表 OGSM（20 欄）與 CRM 客戶關係表單（26 欄）雙向同步</strong>：依方案 A 規格實作雙向即時讀寫，讓業務在網頁版可直接看到歷史 OGSM 拜訪紀錄、主管建議行動方案與 CRM 商機案件，報價單也可直接關聯真實 CRM 商機；於網頁填寫拜訪日報或建立商機時，亦同步附加寫回兩張共用試算表最末列，徹底解決兩套系統資料不同步問題。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>cloud_backend/cloud_gateway.gs</code>：新增 <code>openConfiguredSpreadsheetByPropOrName</code>、<code>sanitizeSheetCellValue</code>、<code>normalizeInventoryKeyGas</code>、<code>resolveAuthorizedSalesScopeForExternalSheets</code>、<code>findOgsmUserSheet</code>、<code>ensureOgsmSheetHeaders</code>，並於 <code>doPost</code> 掛載 5 個受 Google 通行證保護之新指令（<code>handleGetInventory</code>、<code>handleGetOgsmDailyReports</code>、<code>handleSaveOgsmDailyReport</code>、<code>handleGetCrmCases</code>、<code>handleSyncOgsmToCrm</code>）。<br>
+          2. <code>web/js/app.js</code>：依三碼進位準則將 <code>SYSTEM_APP_VERSION</code> 由 <code>v1.1.24</code> 進位至 <code>v1.2.0</code>；於 <code>window.__shihlinDataGateway</code> 新增庫存與 OGSM／CRM 存取窗口；實作 <code>syncCloudInventoryNow</code>、<code>refreshVisibleQuoteRowsStock</code>、<code>syncCloudOgsmDailyReports</code>、<code>syncCloudCrmCases</code>、<code>getCombinedDealsAndCrmList</code>，並升級日報表單送出與報價單關聯 CRM 商機流程。<br>
+          3. <code>web/index.html</code> &amp; <code>web/css/style.css</code> &amp; <code>web/sw.js</code>：補齊報價單「同步庫存」工具列與真實更新時間、日報彈窗 OGSM／CRM 欄位（含新客戶手動輸入欄）與明細標籤樣式，同步更新資源參數為 <code>20261208_v1_2_0</code> 與快取名稱 <code>shihlin-fa-pwa-v1.2.0</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>零寫死機密與通行證嚴格隔離</strong>：雲端守門員絕不寫死任何試算表 ID 或私人信箱，一律讀取 Apps Script 指令碼屬性（<code>INVENTORY_SHEET_ID</code>、<code>REPORT_SHEET_ID</code>、<code>CRM_SHEET_ID</code>、<code>OGSM_TEST_MODE</code>，留空時自動依檔名搜尋並快取）；每次存取強制核驗 Google Access Token 與白名單，一般業務僅能讀寫本人分頁與本人商機，跨業務參數篡改一律回傳 <code>403</code>。<br>
+          2. <strong>工廠成品倉精準型號比對與公式注入防護</strong>：庫存嚴格鎖定倉庫含 <code>FG-LSMM</code> 之列並對相同型號／料號加總可用數量；前端以料號優先、次以去除中文備註括號並保留 <code>(C)</code> 與小數點之純化型號比對。所有寫入 Google 試算表的文字欄位先經 <code>sanitizeSheetCellValue</code> 過濾開頭 <code>= + - @</code> 字元，並透過 <code>LockService</code> 排隊鎖定、60 秒防重複比對與 <code>appendRow</code> 附加寫入，確保不覆蓋既有歷史資料。<br>
+          3. <strong>切換身分／登出徹底清場</strong>：切換業務或登出時同步清空 <code>crmCasesCache</code>、<code>dailyReportsCache</code> 與暫存表單，杜絕跨帳號商機外洩。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 每次修改 <code>cloud_backend/cloud_gateway.gs</code> 後，管理員必須到 Google Apps Script 重新貼上並選擇「管理部署作業 → 編輯 → 新版本 → 部署」（沿用既有網頁應用程式網址即可）。<br>
+          2. 如需在不影響正式試算表的情況下驗收寫入功能，可於 Apps Script 指令碼屬性新增 <code>OGSM_TEST_MODE = true</code>，寫入將自動導向「<code>測試_姓名</code>」與「<code>測試_CRM表單回應</code>」分頁；驗收完成後改為 <code>false</code> 或刪除該屬性即切回正式分頁。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
         <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-08）｜簡易填寫未填欄位改為純空白無浮水印、確立版號三碼進位準則</span>
         <span class="help-changelog-tag">最新版本・輸入顯示對齊與版號規範</span>
       </div>
@@ -22551,6 +23190,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // 切換瞬間先清空首頁進行中案件速覽與日報暫存，防止短暫殘留前一位業務的客戶機密
     dealsCache = [];
+    crmCasesCache = [];
     renderHomeQuickDealsPreview();
     if (typeof clearDailyReportsUIState === "function") {
       clearDailyReportsUIState();
@@ -22582,6 +23222,12 @@ document.addEventListener("DOMContentLoaded", () => {
     loadCustomers();
     loadDailyReports();
     loadDeals();
+    if (typeof syncCloudOgsmDailyReports === "function") {
+      syncCloudOgsmDailyReports(targetSales, { silent: true });
+    }
+    if (typeof syncCloudCrmCases === "function") {
+      syncCloudCrmCases(targetSales, { silent: true });
+    }
     // 5. 重新載入報價單模組（獨立客戶、個人牌價表、歷史報價單、手機草稿匣）
     if (typeof onQuotationSalespersonChanged === "function") {
       onQuotationSalespersonChanged(targetSales);
@@ -22978,6 +23624,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     dealsCache = [];
+    crmCasesCache = [];
     customersCache = [];
     renderHomeQuickDealsPreview();
     if (typeof clearDailyReportsUIState === "function") {

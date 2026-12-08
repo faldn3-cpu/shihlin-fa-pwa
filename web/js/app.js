@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.1.22";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-08 16:00:00";
-  const SYSTEM_APP_RELEASE_NOTES = "新增人員職務分類與業績預測依職務篩選、發票實績兩表簡化整合（含年度與上月實績）、注文殘依預定交期拆次月/次次月/後續、簡易填寫刪除與雙模式同步及全域Ctrl+Z復原";
+  const SYSTEM_APP_VERSION = "v1.1.23";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-08 17:00:00";
+  const SYSTEM_APP_RELEASE_NOTES = "新增業績預測草稿存檔提醒與三個月預估送出防呆、預設僅自動帶出在手注文殘客戶、刪除客戶後 Excel 自動向上遞補，以及雙模式依加總後預測業績自動降冪排列";
 
   // 通行證安全暫存輔助函式：優先使用關閉分頁即清除之 sessionStorage，並自動無痛移轉既有 localStorage 通行證
   function getStoredGoogleAccessToken() {
@@ -2197,7 +2197,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const sName = normalizeSales(rawSales);
         const list = Array.isArray(store.sales_forecasts_by_sales[sName]) ? store.sales_forecasts_by_sales[sName] : [];
         const matched = targetMonth ? list.find(x => x && x.target_month === targetMonth) : list[0];
-        return jsonResponse(matched || { sales_name: sName, target_month: targetMonth, cust_forecasts: {}, project_items: [], matrix_sheet: null });
+        return jsonResponse(matched || { sales_name: sName, target_month: targetMonth, status: "draft", submitted_at: "", cust_forecasts: {}, project_items: [], matrix_sheet: null });
       }
 
       if (pathname === "/api/sales-forecasts" && upperMethod === "POST") {
@@ -2208,9 +2208,12 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!Array.isArray(store.sales_forecasts_by_sales[sName])) store.sales_forecasts_by_sales[sName] = [];
         const bucket = store.sales_forecasts_by_sales[sName];
         const idx = bucket.findIndex(x => x && x.target_month === tMonth);
+        const nextStatus = bodyObj?.status === "submitted" ? "submitted" : "draft";
         const record = {
           sales_name: sName,
           target_month: tMonth,
+          status: nextStatus,
+          submitted_at: nextStatus === "submitted" ? String(bodyObj?.submitted_at || new Date().toISOString()) : "",
           cust_forecasts: bodyObj?.cust_forecasts || {},
           project_items: Array.isArray(bodyObj?.project_items) ? bodyObj.project_items : [],
           matrix_sheet: bodyObj?.matrix_sheet || null,
@@ -2220,7 +2223,11 @@ document.addEventListener("DOMContentLoaded", () => {
         else bucket.unshift(record);
         persistLocalDelta(store);
         scheduleCloudSalesSync(sName);
-        return jsonResponse({ status: "success", message: `已儲存 ${sName}（${tMonth}）業績預測` });
+        return jsonResponse({
+          status: "success",
+          forecast_status: nextStatus,
+          message: nextStatus === "submitted" ? `已正式送出 ${sName}（${tMonth}）業績預測` : `已儲存 ${sName}（${tMonth}）業績預測草稿`
+        });
       }
       function createBlankDriverMetricsForSales(salesName) {
         const todayStr = new Date().toISOString().split("T")[0];
@@ -20621,7 +20628,39 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-08）｜職務分類篩選、發票兩表極簡整合、三段注文殘、雙模式刪除與全域 Ctrl+Z 復原</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-08）｜草稿存檔提醒與送出防呆、只自動帶出有注文殘客戶、刪除自動遞補與業績自動排序</span>
+        <span class="help-changelog-tag">最新版本・業績預測體驗與資料準確性升級</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>區分「暫存草稿」與「正式送出」並防漏填下二／下三月</strong>：業務填報時若忘記填寫下二月或下三月預估即送出，將造成整體預估缺漏；本次拆分為「儲存草稿」（隨時可存，若有缺漏月份會明確提醒）與「送出預測」（次月、下二月、下三月皆須填寫，缺一即阻擋送出並引導補填）。<br>
+          2. <strong>預設僅自動帶出有在手注文殘之客戶</strong>：改善原本將整年度曾有零星交易之客戶全數塞滿前 28 列的困擾；改為僅自動帶出真正有「在手注文殘」的客戶（無注文殘之歷史客戶可隨時透過「+ 新增客戶」手動叫回，其上月發票實績仍計入合計列不漏算）。<br>
+          3. <strong>刪除客戶自動遞補填滿 ＋ 依加總後預測業績大小自動排列</strong>：修復刪除客戶後 Excel 總表中途留有空白斷層列的問題；刪除後下方客戶立即往上遞補，且 Excel 前 28 列與簡易模式名單同步依「預測合計（由大到小）→ 次月注文殘 → 總注文殘 → 年度實績」自動降冪排序。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code> &amp; <code>web/css/style.css</code>：業績預測工具列新增狀態標籤 <code>#fcSubmitStatusTag</code> 與「送出預測」鈕 <code>#btnFcSubmitForecast</code>（原存檔鈕改名為「儲存草稿」）；新增送出檢核攔截視窗 <code>#modalForecastSubmitGuard</code> 與補填區高亮樣式 <code>.is-attention-highlight</code>；更新資源參數為 <code>20261208_v1_1_23</code>。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.1.23</code>；擴充 <code>/api/sales-forecasts</code> 儲存 <code>status</code> 與 <code>submitted_at</code>；新增 <code>computeCustSortMetrics</code>、<code>compareCustByForecastRank</code>、<code>getMissingForecastMonths</code>、<code>updateSubmitStatusUI</code>、<code>renderEasySidebarList</code>；強化 <code>buildForecastComputedModel</code>、<code>buildEasyCustomerSummaries</code>、<code>deleteEasyCustomerByName</code>、<code>applyMatrixCellMutation</code>、<code>commitInlineEdit</code>（重排後焦點自動跟隨該客戶）與 <code>saveForecastToServer</code>。<br>
+          3. <code>web/sw.js</code>：同步更新離線快取版本 <code>CACHE_NAME</code> 至 <code>shihlin-fa-pwa-v1.1.23</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>送出三個月必填檢核</strong>：單一業務按「送出預測」時強制檢查 <code>grandEstM1 &gt; 0</code>、<code>grandEstM2 &gt; 0</code>、<code>grandEstM3 &gt; 0</code>；任一月份為 0 皆彈窗攔截並提供一鍵「前往補填」定位；「儲存草稿」永遠允許存檔並給予提示；已送出後若再修改數字，狀態自動轉回「草稿」防誤認已提報。<br>
+          2. <strong>有單才帶出 ＋ 總計零失真保護</strong>：<code>manual_customers</code> 紀錄業務手動加入之無注文殘客戶防止重整後消失；其他無注文殘歷史客戶雖不佔用填報清單，其上月實績依然完整彙總至「其他客戶合計」與合計列，確保帳面與 ERP 發票總表一致。<br>
+          3. <strong>切換身分狀態隔離</strong>：<code>clearForecastUIState</code> 與 <code>reloadAndRenderForecastAll</code> 切換業務或登出時強制重置送出狀態標籤與關閉提醒視窗，杜絕跨業務狀態殘留。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. <code>top28Rows</code> 排序核心集中於 <code>computeCustSortMetrics</code> 與 <code>compareCustByForecastRank</code>，若未來需調整排序權重（例如改依年度實績優先）僅需調整此單一比較函式即可同步影響簡易與 Excel 雙模式。<br>
+          2. 本次未異動 Google 後端 <code>cloud_backend/cloud_gateway.gs</code>，<code>status</code> 與 <code>submitted_at</code> 隨既有 <code>sales_forecasts</code> JSON 陣列自動同步雲端。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.1.22（2026-12-08）｜職務分類篩選、發票兩表極簡整合、三段注文殘、雙模式刪除與全域 Ctrl+Z 復原</span>
         <span class="help-changelog-tag">最新版本・業務名冊與預測架構重大升級</span>
       </div>
       <div class="help-changelog-grid">
@@ -28530,6 +28569,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const easyPane = document.getElementById("fcEasyViewPane");
     const matrixPane = document.getElementById("fcMatrixViewPane");
     const dirtyTag = document.getElementById("fcSaveDirtyTag");
+    const submitStatusTag = document.getElementById("fcSubmitStatusTag");
+    const btnSubmitForecast = document.getElementById("btnFcSubmitForecast");
+    const modalSubmitGuard = document.getElementById("modalForecastSubmitGuard");
+    const elSubmitGuardMsg = document.getElementById("fcSubmitGuardMsg");
+    const btnCloseSubmitGuard = document.getElementById("btnCloseFcSubmitGuardModal");
+    const btnSubmitGuardGoFill = document.getElementById("btnFcSubmitGuardGoFill");
     const summaryQuickActions = document.querySelector(".fc-summary-quick-actions");
     const matrixReadonlyBadge = document.getElementById("fcMatrixReadonlyBadge");
 
@@ -28670,8 +28715,9 @@ document.addEventListener("DOMContentLoaded", () => {
     let fcIsDirty = false;
     let fcErpBaseCache = { updated_at: "", summary: {}, base_by_sales: {} };
     // 當前檢視業務之預測狀態：cust_forecasts["客戶||產品代碼"] = { m1: num|"", m2: num|"", m3: num|"", confirmed?: boolean }
-    let fcUserDraft = { cust_forecasts: {}, project_items: [], matrix_sheet: null };
+    let fcUserDraft = { status: "draft", submitted_at: "", cust_forecasts: {}, project_items: [], matrix_sheet: null };
     let fcAllSalesForecastsMap = {};
+    let lastMissingSubmitMonths = [];
 
     // Excel 總表互動與 Undo/Redo 狀態
     let undoStack = [];
@@ -28697,15 +28743,35 @@ document.addEventListener("DOMContentLoaded", () => {
       return Math.min(FC_MAX_AMOUNT_K, Math.max(0, Math.round(num)));
     }
 
+    function updateSubmitStatusUI() {
+      const scope = getViewingScope();
+      const isReadonlyAll = scope === "ALL";
+      if (btnSubmitForecast) btnSubmitForecast.classList.toggle("hidden", isReadonlyAll);
+      if (submitStatusTag) {
+        submitStatusTag.classList.toggle("hidden", isReadonlyAll);
+        if (!isReadonlyAll) {
+          const isSubmitted = fcUserDraft.status === "submitted" && !fcIsDirty;
+          submitStatusTag.textContent = isSubmitted ? "已送出" : "草稿";
+          submitStatusTag.classList.toggle("is-submitted", isSubmitted);
+        }
+      }
+    }
+
     function setForecastDirty(flag) {
       fcIsDirty = !!flag;
+      if (fcIsDirty && fcUserDraft.status === "submitted") {
+        fcUserDraft.status = "draft";
+      }
       if (dirtyTag) {
         dirtyTag.classList.toggle("hidden", !fcIsDirty);
       }
+      updateSubmitStatusUI();
     }
 
     function cloneFcUserDraftSnapshot() {
       return JSON.parse(JSON.stringify({
+        status: fcUserDraft.status === "submitted" ? "submitted" : "draft",
+        submitted_at: fcUserDraft.submitted_at || "",
         cust_forecasts: fcUserDraft.cust_forecasts || {},
         project_items: Array.isArray(fcUserDraft.project_items) ? fcUserDraft.project_items : [],
         matrix_sheet: fcUserDraft.matrix_sheet || null
@@ -28728,7 +28794,8 @@ document.addEventListener("DOMContentLoaded", () => {
           m2_by_prod: {},
           m3_by_prod: {},
           hidden_customers: [],
-          hidden_prod_keys: []
+          hidden_prod_keys: [],
+          manual_customers: []
         };
       }
       const ms = fcUserDraft.matrix_sheet;
@@ -28756,10 +28823,11 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!ms.m3_by_prod || typeof ms.m3_by_prod !== "object") ms.m3_by_prod = {};
       if (!Array.isArray(ms.hidden_customers)) ms.hidden_customers = [];
       if (!Array.isArray(ms.hidden_prod_keys)) ms.hidden_prod_keys = [];
+      if (!Array.isArray(ms.manual_customers)) ms.manual_customers = [];
       return ms;
     }
 
-    // 確保在「簡易填寫」新增或輸入過金額的客戶，都會同步佔位進主力客戶槽位，切到 Excel 總表立即顯示
+    // 確保在「簡易填寫」手動加入或有填寫預測的客戶，同步佔位進主力客戶槽位
     function reconcileEasyCustomersToMatrixSlots(seedModel = null) {
       if (getViewingScope() === "ALL") return;
       const ms = ensureMatrixSheetDraft(seedModel);
@@ -28772,8 +28840,16 @@ document.addEventListener("DOMContentLoaded", () => {
         ...ms.new5_rows.map(nr => String(nr?.customer_name || "").trim())
       ].filter(Boolean));
 
+      const candidateNames = new Set(ms.manual_customers || []);
       Object.keys(fcUserDraft.cust_forecasts || {}).forEach(k => {
-        const cName = String(k.split("||")[0] || "").trim();
+        const rec = fcUserDraft.cust_forecasts[k];
+        if (rec && (rec.m1 !== "" || rec.m2 !== "" || rec.m3 !== "")) {
+          const cName = String(k.split("||")[0] || "").trim();
+          if (cName) candidateNames.add(cName);
+        }
+      });
+
+      candidateNames.forEach(cName => {
         if (!cName || existingSet.has(cName) || hiddenSet.has(cName)) return;
         const emptyTopIdx = ms.top28_names.findIndex(n => !String(n || "").trim());
         if (emptyTopIdx >= 0) {
@@ -29706,50 +29782,112 @@ document.addEventListener("DOMContentLoaded", () => {
         });
       });
 
-      // 排序既有客戶：依年度交易額排序前 28 大主力客戶（單一業務若已自訂 top28_names 順序則優先依自訂清單）
-      const sortedExistingCusts = Array.from(mergedCustMap.values())
-        .sort((a, b) => (b.annualTotal - a.annualTotal) || a.customerName.localeCompare(b.customerName, "zh-Hant"));
+      // 計算單一客戶之加總後預測業績與注文殘指標，供簡易與 Excel 雙模式統一排序
+      const computeCustSortMetrics = (cEntry) => {
+        let estM1Sum = 0;
+        let bkM1Sum = 0;
+        let bkAllSum = 0;
+        Object.values(cEntry?.byProd || {}).forEach(cell => {
+          estM1Sum += Number(cell?.estM1) || 0;
+          const b1 = Number(cell?.bkM1) || 0;
+          const b2 = Number(cell?.bkM2) || 0;
+          const bf = Number(cell?.bkFuture) || 0;
+          bkM1Sum += b1;
+          bkAllSum += b1 + b2 + bf;
+        });
+        return {
+          estM1Sum,
+          bkM1Sum,
+          bkAllSum,
+          annualTotal: Number(cEntry?.annualTotal) || 0
+        };
+      };
 
-      const customTopNames = scope !== "ALL" && Array.isArray(fcUserDraft.matrix_sheet?.top28_names)
-        ? fcUserDraft.matrix_sheet.top28_names
-        : null;
+      const compareCustByForecastRank = (a, b) =>
+        (b.estM1Sum - a.estM1Sum) ||
+        (b.bkM1Sum - a.bkM1Sum) ||
+        (b.bkAllSum - a.bkAllSum) ||
+        (b.annualTotal - a.annualTotal) ||
+        a.customerName.localeCompare(b.customerName, "zh-Hant");
 
-      const top28Names = new Set();
-      const top28Rows = [];
-      if (customTopNames) {
-        for (let i = 0; i < 28; i++) {
-          const cName = String(customTopNames[i] || "").trim();
-          const cEntry = cName ? mergedCustMap.get(cName) : null;
-          if (cName) top28Names.add(cName);
-          const clonedByProd = {};
-          if (cEntry) {
-            Object.keys(cEntry.byProd).forEach(k => {
-              clonedByProd[k] = { ...cEntry.byProd[k], backlogM1: cEntry.byProd[k].bkM1 };
-            });
+      const manualCustSet = new Set(
+        scope !== "ALL" && Array.isArray(fcUserDraft.matrix_sheet?.manual_customers)
+          ? fcUserDraft.matrix_sheet.manual_customers.map(c => String(c || "").trim()).filter(Boolean)
+          : []
+      );
+      const userFilledCustSet = new Set();
+      if (scope !== "ALL") {
+        Object.keys(fcUserDraft.cust_forecasts || {}).forEach(key => {
+          const rec = fcUserDraft.cust_forecasts[key];
+          if (rec && (rec.m1 !== "" && rec.m1 !== undefined || rec.m2 !== "" && rec.m2 !== undefined || rec.m3 !== "" && rec.m3 !== undefined)) {
+            const c = String(key.split("||")[0] || "").trim();
+            if (c) userFilledCustSet.add(c);
           }
-          top28Rows.push({ customerName: cName, byProd: clonedByProd });
-        }
-      } else {
-        for (let i = 0; i < 28; i++) {
-          if (sortedExistingCusts[i]) {
-            const cName = sortedExistingCusts[i].customerName;
-            top28Names.add(cName);
-            const clonedByProd = {};
-            Object.keys(sortedExistingCusts[i].byProd).forEach(k => {
-              clonedByProd[k] = { ...sortedExistingCusts[i].byProd[k], backlogM1: sortedExistingCusts[i].byProd[k].bkM1 };
-            });
-            top28Rows.push({ customerName: cName, byProd: clonedByProd });
-          } else {
-            top28Rows.push({ customerName: "", byProd: {} });
-          }
-        }
+        });
       }
-
       const new5NamesSet = new Set(
         scope !== "ALL" && Array.isArray(fcUserDraft.matrix_sheet?.new5_rows)
           ? fcUserDraft.matrix_sheet.new5_rows.map(nr => String(nr?.customer_name || "").trim()).filter(Boolean)
           : []
       );
+
+      const allMergedList = Array.from(mergedCustMap.values()).map(cObj => {
+        const sortM = computeCustSortMetrics(cObj);
+        return Object.assign(cObj, sortM);
+      });
+      const sortedExistingCusts = allMergedList.slice().sort(compareCustByForecastRank);
+
+      // 預設僅自動帶出「有在手注文殘」之客戶（另保留業務手動加入或已填寫預測者），並緊密遞補依加總後業績自動排列
+      let eligibleCusts = [];
+      if (scope !== "ALL") {
+        const seenEligible = new Set();
+        allMergedList.forEach(cObj => {
+          const cName = cObj.customerName;
+          if (!cName || hiddenCustSet.has(cName) || new5NamesSet.has(cName)) return;
+          if (cObj.bkAllSum > 0 || manualCustSet.has(cName) || userFilledCustSet.has(cName)) {
+            eligibleCusts.push(cObj);
+            seenEligible.add(cName);
+          }
+        });
+        manualCustSet.forEach(cName => {
+          if (!cName || seenEligible.has(cName) || hiddenCustSet.has(cName) || new5NamesSet.has(cName)) return;
+          eligibleCusts.push({
+            customerName: cName,
+            annualTotal: 0,
+            estM1Sum: 0,
+            bkM1Sum: 0,
+            bkAllSum: 0,
+            byProd: {}
+          });
+          seenEligible.add(cName);
+        });
+      } else {
+        const activeAll = allMergedList.filter(c => c.estM1Sum > 0 || c.bkAllSum > 0);
+        eligibleCusts = activeAll.length > 0 ? activeAll : allMergedList.slice();
+      }
+      eligibleCusts.sort(compareCustByForecastRank);
+
+      const top28Names = new Set();
+      const top28Rows = [];
+      for (let i = 0; i < 28; i++) {
+        const srcCust = eligibleCusts[i];
+        if (srcCust) {
+          const cName = srcCust.customerName;
+          top28Names.add(cName);
+          const clonedByProd = {};
+          Object.keys(srcCust.byProd || {}).forEach(k => {
+            clonedByProd[k] = { ...srcCust.byProd[k], backlogM1: srcCust.byProd[k].bkM1 };
+          });
+          top28Rows.push({ customerName: cName, byProd: clonedByProd });
+        } else {
+          top28Rows.push({ customerName: "", byProd: {} });
+        }
+      }
+
+      if (scope !== "ALL" && fcUserDraft.matrix_sheet && typeof fcUserDraft.matrix_sheet === "object") {
+        fcUserDraft.matrix_sheet.top28_names = top28Rows.map(r => r.customerName);
+      }
+
       const otherRow = { customerName: "其他客戶合計", byProd: {} };
       sortedExistingCusts.forEach(extraCust => {
         if (top28Names.has(extraCust.customerName) || new5NamesSet.has(extraCust.customerName)) return;
@@ -29761,19 +29899,10 @@ document.addEventListener("DOMContentLoaded", () => {
         });
       });
 
-      // 產生單一業務可編輯明細列（含自訂客戶）
+      // 產生單一業務可編輯明細列（僅含符合自動帶出條件或已納入預測名單之客戶）
       if (scope !== "ALL") {
-        const listedCustNames = new Set(sortedExistingCusts.map(c => c.customerName));
-        if (customTopNames) {
-          customTopNames.forEach(cn => {
-            const clean = String(cn || "").trim();
-            if (clean && !listedCustNames.has(clean)) {
-              listedCustNames.add(clean);
-            }
-          });
-        }
-        sortedExistingCusts.forEach(cObj => {
-          Object.keys(cObj.byProd).forEach(pCode => {
+        eligibleCusts.forEach(cObj => {
+          Object.keys(cObj.byProd || {}).forEach(pCode => {
             const d = cObj.byProd[pCode];
             const key = `${cObj.customerName}||${pCode}`;
             const hasUserKey = Object.prototype.hasOwnProperty.call(fcUserDraft.cust_forecasts || {}, key);
@@ -30062,7 +30191,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (matrixReadonlyBadge) matrixReadonlyBadge.classList.toggle("hidden", !isReadonlyAll);
     }
 
-    // 建立「簡易填寫」用之客戶與產品明細清冊（與 Excel 總表共用同一份資料來源）
+    // 建立「簡易填寫」用之客戶與產品明細清冊（僅自動帶出有注文殘／手動加入／已填預測者，並依業績由大到小排列）
     function buildEasyCustomerSummaries(model) {
       const scope = model.scope;
       if (scope === "ALL") return [];
@@ -30076,22 +30205,29 @@ document.addEventListener("DOMContentLoaded", () => {
           .map(k => String(k || "").trim())
           .filter(Boolean)
       );
+      const manualCustSet = new Set(
+        (Array.isArray(fcUserDraft.matrix_sheet?.manual_customers) ? fcUserDraft.matrix_sheet.manual_customers : [])
+          .map(c => String(c || "").trim())
+          .filter(Boolean)
+      );
 
       const custNamesSet = new Set();
-      const sNode = fcErpBaseCache.base_by_sales?.[scope];
-      Object.keys(sNode?.customers || {}).forEach(c => {
+      manualCustSet.forEach(c => {
         if (c && !hiddenCustSet.has(c)) custNamesSet.add(c);
+      });
+      model.mergedCustMap.forEach((cObj, cName) => {
+        if (!cName || hiddenCustSet.has(cName)) return;
+        const bkAll = Number(cObj.bkAllSum) || 0;
+        if (bkAll > 0 || manualCustSet.has(cName)) custNamesSet.add(cName);
       });
       Object.keys(fcUserDraft.cust_forecasts || {}).forEach(k => {
-        const c = k.split("||")[0];
-        if (c && !hiddenCustSet.has(c)) custNamesSet.add(c);
+        const rec = fcUserDraft.cust_forecasts[k];
+        if (rec && (rec.m1 !== "" && rec.m1 !== undefined || rec.m2 !== "" && rec.m2 !== undefined || rec.m3 !== "" && rec.m3 !== undefined)) {
+          const c = String(k.split("||")[0] || "").trim();
+          if (c && !hiddenCustSet.has(c)) custNamesSet.add(c);
+        }
       });
-      if (Array.isArray(fcUserDraft.matrix_sheet?.top28_names)) {
-        fcUserDraft.matrix_sheet.top28_names.forEach(c => {
-          const clean = String(c || "").trim();
-          if (clean && !hiddenCustSet.has(clean)) custNamesSet.add(clean);
-        });
-      }
+
       const new5MapByCust = new Map();
       if (Array.isArray(fcUserDraft.matrix_sheet?.new5_rows)) {
         fcUserDraft.matrix_sheet.new5_rows.forEach((nr, idx) => {
@@ -30139,11 +30275,19 @@ document.addEventListener("DOMContentLoaded", () => {
           }
         });
         const totalEstM1 = rows.reduce((acc, r) => acc + (r.m1Val !== "" ? Number(r.m1Val) || 0 : 0), 0);
+        const totalBkM1 = rows.reduce((acc, r) => acc + (Number(r.bkM1) || 0), 0);
+        const totalBkAll = rows.reduce((acc, r) => acc + (Number(r.bkM1) || 0) + (Number(r.bkM2) || 0) + (Number(r.bkFuture) || 0), 0);
         const isFilled = rows.some(r => r.m1Val !== "" && r.m1Val !== undefined);
-        return { customerName: custName, annualTotal, rows, totalEstM1, isFilled };
+        return { customerName: custName, annualTotal, totalBkM1, totalBkAll, rows, totalEstM1, isFilled };
       });
 
-      list.sort((a, b) => (b.annualTotal - a.annualTotal) || a.customerName.localeCompare(b.customerName, "zh-Hant"));
+      list.sort((a, b) =>
+        (b.totalEstM1 - a.totalEstM1) ||
+        (b.totalBkM1 - a.totalBkM1) ||
+        (b.totalBkAll - a.totalBkAll) ||
+        (b.annualTotal - a.annualTotal) ||
+        a.customerName.localeCompare(b.customerName, "zh-Hant")
+      );
       return list;
     }
 
@@ -30232,7 +30376,9 @@ document.addEventListener("DOMContentLoaded", () => {
         });
       }
       if (Array.isArray(ms.top28_names)) {
-        ms.top28_names = ms.top28_names.map(n => (String(n || "").trim() === custName ? "" : n));
+        const compacted = ms.top28_names.map(n => String(n || "").trim()).filter(n => n && n !== custName);
+        while (compacted.length < 28) compacted.push("");
+        ms.top28_names = compacted.slice(0, 28);
       }
       if (Array.isArray(ms.new5_rows)) {
         ms.new5_rows.forEach(nr => {
@@ -30242,12 +30388,13 @@ document.addEventListener("DOMContentLoaded", () => {
           }
         });
       }
+      ms.manual_customers = (ms.manual_customers || []).filter(m => m !== custName);
       if (!ms.hidden_customers.includes(custName)) {
         ms.hidden_customers.push(custName);
       }
       if (fcEasySelectedCust === custName) fcEasySelectedCust = "";
       refreshAllForecastViews();
-      showAuthToast(`已刪除客戶「${custName}」，可按 Ctrl+Z 復原`);
+      showAuthToast(`已刪除客戶「${custName}」，Excel 已自動向上填滿（可按 Ctrl+Z 復原）`);
     }
 
     function deleteEasyProductRow(custName, prodCode) {
@@ -30271,6 +30418,49 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       refreshAllForecastViews();
       showAuthToast(`已移除「${custName}」的 ${prodCode}，可按 Ctrl+Z 復原`);
+    }
+
+    // 僅重繪左側客戶清單與排序（不觸碰右側輸入欄，避免連續輸入或按 Tab 時失焦）
+    function renderEasySidebarList(model, allCusts = null) {
+      if (!easyCustListEl) return;
+      const summaries = Array.isArray(allCusts) ? allCusts : buildEasyCustomerSummaries(model);
+      const filledCnt = summaries.filter(c => c.isFilled).length;
+      if (easyProgressLine) {
+        easyProgressLine.textContent = `已填 ${filledCnt} / ${summaries.length} 家`;
+      }
+      const kw = String(easySearchCustIn?.value || "").trim().toLowerCase();
+      const visibleCusts = kw
+        ? summaries.filter(c => c.customerName.toLowerCase().includes(kw))
+        : summaries;
+
+      if (!fcEasySelectedCust || !summaries.some(c => c.customerName === fcEasySelectedCust)) {
+        fcEasySelectedCust = visibleCusts[0]?.customerName || summaries[0]?.customerName || "";
+      }
+
+      if (visibleCusts.length === 0) {
+        easyCustListEl.innerHTML = `<div class="fc-easy-empty">目前沒有在手注文殘客戶，請點上方「+ 新增客戶」加入。</div>`;
+      } else {
+        easyCustListEl.innerHTML = visibleCusts.map(c => {
+          const activeCls = c.customerName === fcEasySelectedCust ? "is-active" : "";
+          const statusCls = c.isFilled ? "is-filled" : "";
+          const statusText = c.isFilled ? `${c.totalEstM1.toLocaleString()} 千元` : "未填";
+          return `
+            <button type="button" class="fc-easy-cust-item ${activeCls}" data-easy-cust="${escapeHtml(c.customerName)}">
+              <span class="fc-easy-cust-name" title="${escapeHtml(c.customerName)}">${escapeHtml(c.customerName)}</span>
+              <span class="fc-easy-cust-status ${statusCls}">${escapeHtml(statusText)}</span>
+            </button>
+          `;
+        }).join("");
+
+        easyCustListEl.querySelectorAll(".fc-easy-cust-item[data-easy-cust]").forEach(btn => {
+          btn.addEventListener("click", () => {
+            fcEasySelectedCust = btn.getAttribute("data-easy-cust") || "";
+            if (easyAddProdBox) easyAddProdBox.classList.add("hidden");
+            renderEasyForecastWorkspace(buildForecastComputedModel());
+          });
+        });
+      }
+      return summaries;
     }
 
     function renderEasyForecastWorkspace(model) {
@@ -30298,44 +30488,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (btnEasyZeroCust) btnEasyZeroCust.disabled = false;
       if (btnEasyAddProdBtn) btnEasyAddProdBtn.disabled = false;
 
-      const allCusts = buildEasyCustomerSummaries(model);
-      const filledCnt = allCusts.filter(c => c.isFilled).length;
-      if (easyProgressLine) {
-        easyProgressLine.textContent = `已填 ${filledCnt} / ${allCusts.length} 家`;
-      }
-
-      const kw = String(easySearchCustIn?.value || "").trim().toLowerCase();
-      const visibleCusts = kw
-        ? allCusts.filter(c => c.customerName.toLowerCase().includes(kw))
-        : allCusts;
-
-      if (!fcEasySelectedCust || !allCusts.some(c => c.customerName === fcEasySelectedCust)) {
-        fcEasySelectedCust = visibleCusts[0]?.customerName || allCusts[0]?.customerName || "";
-      }
-
-      if (visibleCusts.length === 0) {
-        easyCustListEl.innerHTML = `<div class="fc-easy-empty">尚無客戶資料，請點上方「+ 新增客戶」建立。</div>`;
-      } else {
-        easyCustListEl.innerHTML = visibleCusts.map(c => {
-          const activeCls = c.customerName === fcEasySelectedCust ? "is-active" : "";
-          const statusCls = c.isFilled ? "is-filled" : "";
-          const statusText = c.isFilled ? `${c.totalEstM1.toLocaleString()} 千元` : "未填";
-          return `
-            <button type="button" class="fc-easy-cust-item ${activeCls}" data-easy-cust="${escapeHtml(c.customerName)}">
-              <span class="fc-easy-cust-name" title="${escapeHtml(c.customerName)}">${escapeHtml(c.customerName)}</span>
-              <span class="fc-easy-cust-status ${statusCls}">${escapeHtml(statusText)}</span>
-            </button>
-          `;
-        }).join("");
-
-        easyCustListEl.querySelectorAll(".fc-easy-cust-item[data-easy-cust]").forEach(btn => {
-          btn.addEventListener("click", () => {
-            fcEasySelectedCust = btn.getAttribute("data-easy-cust") || "";
-            if (easyAddProdBox) easyAddProdBox.classList.add("hidden");
-            renderEasyForecastWorkspace(buildForecastComputedModel());
-          });
-        });
-      }
+      const allCusts = renderEasySidebarList(model) || [];
 
       const curIdx = allCusts.findIndex(c => c.customerName === fcEasySelectedCust);
       const curCustObj = curIdx >= 0 ? allCusts[curIdx] : null;
@@ -30463,6 +30616,16 @@ document.addEventListener("DOMContentLoaded", () => {
               stEl.classList.toggle("is-filled", refreshedCust.isFilled);
               stEl.textContent = refreshedCust.isFilled ? `${refreshedCust.totalEstM1.toLocaleString()} 千元` : "未填";
             }
+          });
+          inp.addEventListener("change", () => {
+            const latestM = latestRenderedModel || buildForecastComputedModel();
+            const sortedAll = renderEasySidebarList(latestM) || [];
+            const newIdx = sortedAll.findIndex(c => c.customerName === fcEasySelectedCust);
+            if (easyCustStepText) {
+              easyCustStepText.textContent = sortedAll.length > 0 && newIdx >= 0 ? `${newIdx + 1} / ${sortedAll.length}` : "0 / 0";
+            }
+            if (btnEasyPrevCust) btnEasyPrevCust.disabled = newIdx <= 0;
+            if (btnEasyNextCust) btnEasyNextCust.disabled = newIdx < 0 || newIdx >= sortedAll.length - 1;
           });
           inp.addEventListener("keydown", (e) => {
             if (e.key === "Enter") {
@@ -30703,6 +30866,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
         if (cleanName) {
           ms.hidden_customers = (ms.hidden_customers || []).filter(h => h !== cleanName);
+          if (r >= 0 && r < 28 && !(ms.manual_customers || []).includes(cleanName)) {
+            ms.manual_customers.push(cleanName);
+          }
           if (oldName && oldName !== cleanName && !stillElsewhere(oldName)) {
             if (fcUserDraft.cust_forecasts) {
               const oldPrefix = `${oldName}||`;
@@ -30717,6 +30883,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 }
               });
             }
+            ms.manual_customers = (ms.manual_customers || []).filter(m => m !== oldName);
             if (!ms.hidden_customers.includes(oldName)) ms.hidden_customers.push(oldName);
             if (fcEasySelectedCust === oldName) fcEasySelectedCust = cleanName;
           }
@@ -30727,6 +30894,7 @@ document.addEventListener("DOMContentLoaded", () => {
               if (k.startsWith(oldPrefix)) delete fcUserDraft.cust_forecasts[k];
             });
           }
+          ms.manual_customers = (ms.manual_customers || []).filter(m => m !== oldName);
           if (!ms.hidden_customers.includes(oldName)) ms.hidden_customers.push(oldName);
           if (fcEasySelectedCust === oldName) fcEasySelectedCust = "";
         }
@@ -30817,9 +30985,23 @@ document.addEventListener("DOMContentLoaded", () => {
         if (c >= 2 && r >= 0 && r < 28 && !String(ensureMatrixSheetDraft(curModel).top28_names[r] || "").trim()) {
           showAuthToast("請先在該列「客戶名稱」欄填入客戶名稱");
         } else {
+          let editedCustName = "";
+          if (r >= 0 && r < 28) {
+            editedCustName = c === 1
+              ? String(nextRaw || "").trim().slice(0, 80)
+              : String(ensureMatrixSheetDraft(curModel).top28_names[r] || "").trim();
+          }
           pushUndoSnapshot();
           if (applyMatrixCellMutation(r, c, nextRaw, curModel)) {
-            refreshAllForecastViews();
+            const nextM = refreshAllForecastViews();
+            if (editedCustName && Array.isArray(nextM?.top28Rows)) {
+              const relocatedR = nextM.top28Rows.findIndex(rowObj => rowObj.customerName === editedCustName);
+              if (relocatedR >= 0) {
+                sheetSel.activeR = relocatedR;
+                sheetSel.anchorR = relocatedR;
+                applySheetSelectionClasses();
+              }
+            }
           }
         }
       }
@@ -31258,16 +31440,74 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     }
 
-    async function saveForecastToServer(silent = false) {
+    function getMissingForecastMonths(model) {
+      const m = model || latestRenderedModel || buildForecastComputedModel();
+      const missing = [];
+      if ((Number(m.grandEstM1) || 0) <= 0) missing.push({ key: "m1", label: `次月 (${m.m1Short})` });
+      if ((Number(m.grandEstM2) || 0) <= 0) missing.push({ key: "m2", label: `下二月 (${m.m2Short})` });
+      if ((Number(m.grandEstM3) || 0) <= 0) missing.push({ key: "m3", label: `下三月 (${m.m3Short})` });
+      return missing;
+    }
+
+    function hideSubmitGuardModal() {
+      modalSubmitGuard?.classList.add("hidden");
+    }
+
+    function navigateToFirstMissingMonth(missingList) {
+      if (!Array.isArray(missingList) || missingList.length === 0) return;
+      const firstKey = missingList[0].key;
+      if (currentViewMode === "easy") {
+        if (firstKey === "m1") {
+          const firstIn = easyProdTableWrap?.querySelector(".fc-easy-input");
+          firstIn?.scrollIntoView({ behavior: "smooth", block: "center" });
+          setTimeout(() => firstIn?.focus(), 180);
+        } else if (easyNextMonthsWrap) {
+          easyNextMonthsWrap.scrollIntoView({ behavior: "smooth", block: "center" });
+          easyNextMonthsWrap.classList.add("is-attention-highlight");
+          setTimeout(() => easyNextMonthsWrap.classList.remove("is-attention-highlight"), 1800);
+          const targetIn = easyNextMonthsBody?.querySelector(`.fc-easy-m23-input[data-m23-key="${firstKey === "m2" ? "m2_by_prod" : "m3_by_prod"}"]`);
+          setTimeout(() => targetIn?.focus(), 200);
+        }
+      } else if (matrixBox) {
+        const targetR = firstKey === "m1" ? 0 : (firstKey === "m2" ? 35 : 36);
+        sheetSel.activeR = targetR;
+        sheetSel.activeC = 2;
+        sheetSel.anchorR = targetR;
+        sheetSel.anchorC = 2;
+        applySheetSelectionClasses();
+        ensureActiveCellVisible();
+        matrixBox.focus({ preventScroll: true });
+      }
+    }
+
+    async function saveForecastToServer(silent = false, options = {}) {
       if (sheetSel.editing) commitInlineEdit(0, 0);
       const scope = getViewingScope();
       if (scope === "ALL") {
         if (!silent) showAuthToast(`目前為${getActiveUserRegionScope()}全體彙整模式，欲儲存個人預測請先選取特定業務`);
         return false;
       }
+      const mode = options?.mode === "submit" ? "submit" : "draft";
       const m1 = inTargetMonth.value || defaultNextMonth;
       const curModel = buildForecastComputedModel();
       const ms = ensureMatrixSheetDraft(curModel);
+      const missing = getMissingForecastMonths(curModel);
+
+      if (mode === "submit" && missing.length > 0) {
+        lastMissingSubmitMonths = missing;
+        if (elSubmitGuardMsg && modalSubmitGuard) {
+          const missingLabels = missing.map(x => x.label).join("、");
+          elSubmitGuardMsg.textContent = `目前「${missingLabels}」業績尚未填寫（合計為 0），請補填完整後再送出預測；若需暫時離開，可先點擊「儲存草稿」。`;
+          modalSubmitGuard.classList.remove("hidden");
+        } else {
+          showAuthToast(`[無法送出] 尚有未填月份：${missing.map(x => x.label).join("、")}`, 5000);
+        }
+        return false;
+      }
+
+      const nextStatus = mode === "submit" ? "submitted" : "draft";
+      const nextSubmittedAt = nextStatus === "submitted" ? new Date().toISOString() : "";
+
       try {
         const r = await fetch("/api/sales-forecasts", {
           method: "POST",
@@ -31275,6 +31515,8 @@ document.addEventListener("DOMContentLoaded", () => {
           body: JSON.stringify({
             sales_name: scope,
             target_month: m1,
+            status: nextStatus,
+            submitted_at: nextSubmittedAt,
             cust_forecasts: fcUserDraft.cust_forecasts || {},
             project_items: fcUserDraft.project_items || [],
             matrix_sheet: ms
@@ -31282,8 +31524,18 @@ document.addEventListener("DOMContentLoaded", () => {
         });
         const res = await r.json();
         if (!r.ok) throw new Error(res.detail || "儲存失敗");
+        fcUserDraft.status = nextStatus;
+        fcUserDraft.submitted_at = nextSubmittedAt;
         setForecastDirty(false);
-        if (!silent) showAuthToast(res.message || "已儲存業績預測");
+        if (!silent) {
+          if (mode === "submit") {
+            showAuthToast(res.message || "已正式送出業績預測");
+          } else if (missing.length > 0) {
+            showAuthToast(`[已儲存草稿] 提醒：${missing.map(x => x.label).join("、")} 尚未填寫，請補齊後再點「送出預測」`, 6000);
+          } else {
+            showAuthToast("已儲存草稿（三個月皆已填寫，確認無誤可點擊「送出預測」）");
+          }
+        }
         return true;
       } catch (err) {
         if (!silent) showAuthToast(`儲存失敗：${err.message}`);
@@ -31293,13 +31545,15 @@ document.addEventListener("DOMContentLoaded", () => {
 
     async function reloadAndRenderForecastAll() {
       cancelInlineEdit();
+      hideSubmitGuardModal();
       refreshManagerVisibilityAndScopeOptions();
       const scope = getViewingScope();
       const m1 = inTargetMonth.value || defaultNextMonth;
 
       // 資安隔離：切換身分或重新載入前先清空記憶體內前一業務的草稿與復原堆疊，避免跨業務資料殘留
-      fcUserDraft = { cust_forecasts: {}, project_items: [], matrix_sheet: null };
+      fcUserDraft = { status: "draft", submitted_at: "", cust_forecasts: {}, project_items: [], matrix_sheet: null };
       fcAllSalesForecastsMap = {};
+      lastMissingSubmitMonths = [];
       undoStack = [];
       redoStack = [];
       setForecastDirty(false);
@@ -31333,6 +31587,8 @@ document.addEventListener("DOMContentLoaded", () => {
             fcAllSalesForecastsMap = fcData?.by_sales || {};
           } else {
             fcUserDraft = {
+              status: fcData?.status === "submitted" ? "submitted" : "draft",
+              submitted_at: String(fcData?.submitted_at || ""),
               cust_forecasts: fcData?.cust_forecasts || {},
               project_items: Array.isArray(fcData?.project_items) ? fcData.project_items : [],
               matrix_sheet: fcData?.matrix_sheet || null
@@ -31340,6 +31596,7 @@ document.addEventListener("DOMContentLoaded", () => {
           }
         }
       } catch (e) {}
+      updateSubmitStatusUI();
 
       // 更新客戶建議清單
       const dl = document.getElementById("fcCustDatalist");
@@ -31414,9 +31671,11 @@ document.addEventListener("DOMContentLoaded", () => {
       cancelInlineEdit();
       hideFcTooltip();
       hideForecastDeleteModal();
+      hideSubmitGuardModal();
       fcErpBaseCache = { updated_at: "", summary: {}, base_by_sales: {} };
-      fcUserDraft = { cust_forecasts: {}, project_items: [], matrix_sheet: null };
+      fcUserDraft = { status: "draft", submitted_at: "", cust_forecasts: {}, project_items: [], matrix_sheet: null };
       fcAllSalesForecastsMap = {};
+      lastMissingSubmitMonths = [];
       undoStack = [];
       redoStack = [];
       lastLoadedForecastScope = "";
@@ -31426,6 +31685,7 @@ document.addEventListener("DOMContentLoaded", () => {
       sheetSel.anchorR = 0;
       sheetSel.anchorC = 1;
       setForecastDirty(false);
+      updateSubmitStatusUI();
       if (adminCard) adminCard.classList.add("hidden");
       if (btnToggleAdmin) btnToggleAdmin.classList.add("hidden");
       if (selMgrScope) selMgrScope.classList.add("hidden");
@@ -31519,6 +31779,9 @@ document.addEventListener("DOMContentLoaded", () => {
       const curM = buildForecastComputedModel();
       const ms = ensureMatrixSheetDraft(curM);
       ms.hidden_customers = (ms.hidden_customers || []).filter(h => h !== cName);
+      if (!(ms.manual_customers || []).includes(cName)) {
+        ms.manual_customers.push(cName);
+      }
       const inTop = ms.top28_names.includes(cName);
       if (!inTop) {
         const emptyTopIdx = ms.top28_names.findIndex(n => !String(n || "").trim());
@@ -31530,8 +31793,10 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       }
       if (!fcUserDraft.cust_forecasts) fcUserDraft.cust_forecasts = {};
+      const curScopeSales = getViewingScope();
+      const hasErpProds = Object.keys(fcErpBaseCache.base_by_sales?.[curScopeSales]?.customers?.[cName]?.by_prod || {}).length > 0;
       const defaultKey = `${cName}||LEB`;
-      if (!fcUserDraft.cust_forecasts[defaultKey]) {
+      if (!hasErpProds && !fcUserDraft.cust_forecasts[defaultKey]) {
         fcUserDraft.cust_forecasts[defaultKey] = { m1: "", m2: "", m3: "", confirmed: false };
       }
       ms.hidden_prod_keys = (ms.hidden_prod_keys || []).filter(hk => hk !== defaultKey);
@@ -31824,13 +32089,23 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     document.getElementById("btnFcSaveForecast")?.addEventListener("click", async () => {
-      await saveForecastToServer(false);
+      await saveForecastToServer(false, { mode: "draft" });
+    });
+
+    btnSubmitForecast?.addEventListener("click", async () => {
+      await saveForecastToServer(false, { mode: "submit" });
+    });
+
+    btnCloseSubmitGuard?.addEventListener("click", hideSubmitGuardModal);
+    btnSubmitGuardGoFill?.addEventListener("click", () => {
+      hideSubmitGuardModal();
+      navigateToFirstMissingMonth(lastMissingSubmitMonths);
     });
 
     async function executeForecastMatrixExcelDownload() {
       const scope = getViewingScope();
-      if (scope !== "ALL") {
-        await saveForecastToServer(true);
+      if (scope !== "ALL" && fcIsDirty) {
+        await saveForecastToServer(true, { mode: "draft" });
       }
       const model = buildForecastComputedModel();
       const xlsxBytes = buildShihlinForecastMatrixXlsxBytes(model);
@@ -31856,8 +32131,16 @@ document.addEventListener("DOMContentLoaded", () => {
       const custSummaries = buildEasyCustomerSummaries(model);
       const doneCnt = custSummaries.filter(g => g.isFilled).length;
       const pendingCnt = Math.max(0, custSummaries.length - doneCnt);
-      const warnHtml = (model.scope !== "ALL" && pendingCnt > 0)
-        ? `<div class="fc-export-warn-box">[提醒] 您尚有 ${pendingCnt} 家客戶尚未填寫預估，匯出時未填欄位將以空白或 0 呈現。</div>`
+      const missingMonths = model.scope !== "ALL" ? getMissingForecastMonths(model) : [];
+      const warnParts = [];
+      if (missingMonths.length > 0) {
+        warnParts.push(`尚有未填月份：${missingMonths.map(x => x.label).join("、")}`);
+      }
+      if (model.scope !== "ALL" && pendingCnt > 0) {
+        warnParts.push(`尚有 ${pendingCnt} 家客戶尚未填寫預估，匯出時未填欄位將以空白或 0 呈現`);
+      }
+      const warnHtml = warnParts.length > 0
+        ? `<div class="fc-export-warn-box">[提醒] ${escapeHtml(warnParts.join("；"))}。</div>`
         : "";
 
       exportSummaryBox.innerHTML = `

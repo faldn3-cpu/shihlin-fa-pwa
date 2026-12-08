@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261208_v1_1_22" />
+  <link rel="stylesheet" href="css/style.css?v=20261208_v1_1_23" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -2244,8 +2244,10 @@
 
             <div class="fc-topbar-actions">
               <span id="fcSaveDirtyTag" class="fc-dirty-tag hidden">尚未儲存</span>
+              <span id="fcSubmitStatusTag" class="fc-submit-status-tag hidden">草稿</span>
               <button type="button" id="btnToggleFcAdminPanel" class="fluent-btn hidden">管理底數資料</button>
-              <button type="button" id="btnFcSaveForecast" class="fluent-btn primary">儲存預測</button>
+              <button type="button" id="btnFcSaveForecast" class="fluent-btn">儲存草稿</button>
+              <button type="button" id="btnFcSubmitForecast" class="fluent-btn primary">送出預測</button>
               <button type="button" id="btnFcExportMatrixXlsx" class="fluent-btn">
                 <svg class="icon-svg" style="width:15px; height:15px;" viewBox="0 0 24 24">
                   <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
@@ -3199,6 +3201,30 @@
             style="display:flex; justify-content:flex-end; gap:8px; border-top:1px solid var(--border-light); padding-top:12px;">
             <button type="button" id="btnCancelDeleteFcItem" class="fluent-btn secondary">取消</button>
             <button type="button" id="btnConfirmDeleteFcItem" class="fluent-btn danger">確認刪除</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 業績預測送出前檢核提醒對話框（未填次月／下二月／下三月時攔截並引導補填） -->
+      <div id="modalForecastSubmitGuard" class="modal-overlay hidden">
+        <div class="fluent-dialog" style="max-width: 440px;">
+          <div class="dialog-header"
+            style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border-light); padding-bottom:10px;">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <svg class="icon-svg" style="width:18px; height:18px; color:#d97706;" viewBox="0 0 24 24">
+                <path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z" />
+              </svg>
+              <h3 style="margin:0; font-size:1.02rem; font-weight:700; color:var(--text-primary);">尚未完成三個月預估</h3>
+            </div>
+            <button type="button" id="btnCloseFcSubmitGuardModal"
+              style="background:none; border:none; font-size:1.2rem; cursor:pointer; color:var(--text-secondary);">&times;</button>
+          </div>
+          <div class="dialog-body" style="padding:14px 0;">
+            <p id="fcSubmitGuardMsg" style="margin:0; font-size:0.9rem; color:var(--text-primary); line-height:1.6;"></p>
+          </div>
+          <div class="dialog-footer"
+            style="display:flex; justify-content:flex-end; gap:8px; border-top:1px solid var(--border-light); padding-top:12px;">
+            <button type="button" id="btnFcSubmitGuardGoFill" class="fluent-btn primary">前往補填</button>
           </div>
         </div>
       </div>
@@ -4866,13 +4892,13 @@
   <div id="authToastBanner" class="auth-toast-banner hidden"></div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261208_v1_1_22"></script>
+  <script src="js/app.js?v=20261208_v1_1_23"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261208_v1_1_22')
+        navigator.serviceWorker.register('./sw.js?v=20261208_v1_1_23')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

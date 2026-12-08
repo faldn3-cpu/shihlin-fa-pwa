@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.1.23";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-08 17:00:00";
-  const SYSTEM_APP_RELEASE_NOTES = "新增業績預測草稿存檔提醒與三個月預估送出防呆、預設僅自動帶出在手注文殘客戶、刪除客戶後 Excel 自動向上遞補，以及雙模式依加總後預測業績自動降冪排列";
+  const SYSTEM_APP_VERSION = "v1.1.24";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-08 17:10:00";
+  const SYSTEM_APP_RELEASE_NOTES = "移除簡易填寫預測與下二下三月輸入框之浮水印預填字樣，未填寫欄位與 Excel 總表一致呈現純空白，並於 GEMINI.md 正式確立版號三碼進位準則";
 
   // 通行證安全暫存輔助函式：優先使用關閉分頁即清除之 sessionStorage，並自動無痛移轉既有 localStorage 通行證
   function getStoredGoogleAccessToken() {
@@ -20628,7 +20628,35 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-08）｜草稿存檔提醒與送出防呆、只自動帶出有注文殘客戶、刪除自動遞補與業績自動排序</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-08）｜簡易填寫未填欄位改為純空白無浮水印、確立版號三碼進位準則</span>
+        <span class="help-changelog-tag">最新版本・輸入顯示對齊與版號規範</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>消除簡易填寫未填輸入框的誤導性浮水印數字</strong>：原本「簡易填寫」產品預測欄在尚未填寫時會將「次月注文殘」或「<code>0</code>」作為灰色提示文字（<code>placeholder</code>）顯示在格子內，使業務誤以為系統已幫忙預填完成，並造成畫面與「Excel 總表」空白格看起來不一致；本次全面改為純空白顯示。<br>
+          2. <strong>正式確立版號三碼進位準則</strong>：將 <code>主版號.次版號.修訂號</code> 三碼進位條件（架構搬遷跳第一碼、新增獨立大模組跳第二碼、細節修正與優化跳第三碼）寫入專案規則文件 <code>GEMINI.md</code>，確保未來長期交接一致執行。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>GEMINI.md</code>：第 0 節新增「【版號三碼進位準則（主版號.次版號.修訂號）】」。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.1.24</code>；修改 <code>renderEasyForecastWorkspace</code>（<code>.fc-easy-input</code> 移除訂單／0 浮水印改為 <code>placeholder=""</code>）與 <code>renderEasyNextMonthsGrid</code>（<code>.fc-easy-m23-input</code> 改為 <code>placeholder=""</code>）。<br>
+          3. <code>web/index.html</code> &amp; <code>web/sw.js</code>：同步資源載入參數為 <code>20261208_v1_1_24</code> 與快取名稱 <code>shihlin-fa-pwa-v1.1.24</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>「有填才有數字、沒填就是純空白」一致標準</strong>：在「簡易填寫」與「Excel 總表」雙模式下，尚未輸入預測之淡藍欄位皆維持真正空白，避免未確認的注文殘數字在畫面上被誤認為已確認預測；若要採用注文殘數字，必須由業務明確輸入或點擊「帶入注文殘」／「本月無單」確認。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 日後升版時請依 <code>GEMINI.md</code> 三碼準則決定跳第幾碼，並同步檢查 <code>SYSTEM_APP_VERSION</code>、<code>index.html</code> 載入參數、<code>sw.js</code> 與本履歷四處一致。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.1.23（2026-12-08）｜草稿存檔提醒與送出防呆、只自動帶出有注文殘客戶、刪除自動遞補與業績自動排序</span>
         <span class="help-changelog-tag">最新版本・業績預測體驗與資料準確性升級</span>
       </div>
       <div class="help-changelog-grid">
@@ -30306,7 +30334,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const tds = FORECAST_PRODUCT_COLS.map(p => {
           const val = clampForecastAmountK(ms[ymKey]?.[p.code]);
           const displayVal = val !== "" ? val : (valuesMap[p.code] || "");
-          return `<td><input type="number" min="0" max="${FC_MAX_AMOUNT_K}" step="1" class="fc-easy-m23-input" data-m23-key="${ymKey}" data-prod="${p.code}" value="${escapeHtml(String(displayVal))}" placeholder="0" /></td>`;
+          return `<td><input type="number" min="0" max="${FC_MAX_AMOUNT_K}" step="1" class="fc-easy-m23-input" data-m23-key="${ymKey}" data-prod="${p.code}" value="${escapeHtml(String(displayVal))}" placeholder="" /></td>`;
         }).join("");
         return `<tr><th style="text-align:left; white-space:nowrap;">${escapeHtml(label)}</th>${tds}</tr>`;
       };
@@ -30543,7 +30571,7 @@ document.addEventListener("DOMContentLoaded", () => {
                       data-prod-code="${escapeHtml(r.prodCode)}"
                       data-new5-idx="${r.new5Idx}"
                       value="${escapeHtml(String(r.m1Val))}"
-                      placeholder="${r.bkM1 > 0 ? r.bkM1 : "0"}" />
+                      placeholder="" />
                   </td>
                   <td class="act-col">
                     <button type="button" class="fc-easy-row-del-btn" data-del-prod="${escapeHtml(r.prodCode)}">刪除</button>

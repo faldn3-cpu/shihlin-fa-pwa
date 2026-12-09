@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261209_v1_2_8" />
+  <link rel="stylesheet" href="css/style.css?v=20261209_v1_2_9" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -1833,14 +1833,12 @@
         <div id="quoteSettingsSection" class="hidden pyside-page-wrapper">
           <div class="pyside-tab-widget">
             <div class="pyside-tab-bar" id="quoteSettingsTabBar">
-              <button type="button" class="pyside-tab-btn active" data-qset-tab="general">一般參數設定</button>
+              <button type="button" class="pyside-tab-btn active" data-qset-tab="general">報價計算與操作</button>
               <button type="button" class="pyside-tab-btn" data-qset-tab="batch">批次資料管理</button>
-              <button type="button" class="pyside-tab-btn" data-qset-tab="archive">資料庫與封存設定</button>
               <button type="button" class="pyside-tab-btn" data-qset-tab="terms">交貨驗收條款</button>
-              <button type="button" class="pyside-tab-btn" data-qset-tab="update">更新檢查</button>
             </div>
 
-            <!-- 子分頁 1：一般參數設定 (附圖 7) -->
+            <!-- 子分頁 1：報價計算與操作 -->
             <div class="pyside-tab-pane" id="qSetPaneGeneral">
               <fieldset class="pyside-groupbox pyside-full-groupbox">
                 <legend class="pyside-groupbox-legend">財務計算設定</legend>
@@ -1869,20 +1867,8 @@
               </fieldset>
 
               <fieldset class="pyside-groupbox pyside-full-groupbox">
-                <legend class="pyside-groupbox-legend">介面顯示設定</legend>
+                <legend class="pyside-groupbox-legend">報價操作偏好</legend>
                 <div class="pyside-settings-form-rows">
-                  <div class="pyside-settings-row">
-                    <label for="qSetFontSize">字型大小:</label>
-                    <input type="number" id="qSetFontSize" class="pyside-input" value="12" min="8" max="24">
-                  </div>
-                  <div class="pyside-settings-row">
-                    <label for="qSetThemeMode">介面主題:</label>
-                    <select id="qSetThemeMode" class="pyside-select">
-                      <option value="light" selected>明亮模式 (Light)</option>
-                      <option value="dark">深色模式 (Dark)</option>
-                      <option value="auto">跟隨系統設定 (Auto)</option>
-                    </select>
-                  </div>
                   <div class="pyside-settings-row">
                     <label for="qSetDefaultRows">新建預設行數:</label>
                     <input type="number" id="qSetDefaultRows" class="pyside-input" value="5" min="1" max="50">
@@ -1921,7 +1907,7 @@
               </fieldset>
 
               <button type="button" id="btnSaveQuoteSettings" class="btn-pyside-green-pill">
-                <span>儲存並立即套用系統設定</span>
+                <span>儲存並立即套用報價設定</span>
               </button>
             </div>
 
@@ -1957,57 +1943,7 @@
               <input type="file" id="inputBatchProdExcelFile" accept=".xlsx,.xlsm,.csv" class="hidden" />
             </div>
 
-            <!-- 子分頁 3：資料庫與封存設定 -->
-            <div class="pyside-tab-pane hidden" id="qSetPaneArchive">
-              <fieldset class="pyside-groupbox pyside-full-groupbox">
-                <legend class="pyside-groupbox-legend">封存顯示與統計設定</legend>
-                <div style="display:flex; flex-direction:column; gap:10px; padding:4px 0;">
-                  <label class="pyside-checkbox-label">
-                    <input type="checkbox" id="chkArchiveShowInP3" checked>
-                    <span>在「報價單管理」中顯示已封存的歷史單據</span>
-                  </label>
-                  <label class="pyside-checkbox-label">
-                    <input type="checkbox" id="chkArchiveIncludeInP4" checked>
-                    <span>在「大數據分析」中納入已封存的歷史單據</span>
-                  </label>
-                  <label class="pyside-checkbox-label">
-                    <input type="checkbox" id="chkArchiveIncludeInP5" checked>
-                    <span>在「歷史單價分析」中納入已封存的歷史單據</span>
-                  </label>
-                </div>
-              </fieldset>
-
-              <fieldset class="pyside-groupbox pyside-full-groupbox">
-                <legend class="pyside-groupbox-legend">封存與備份還原</legend>
-                <div style="font-size:13px; color:#555; line-height:1.6; margin-bottom:10px;">
-                  可將舊報價單封存隱藏，或從備份檔還原歷史紀錄。
-                </div>
-                <div class="pyside-batch-btn-pair">
-                  <button type="button" id="btnSoftArchiveQuotes" class="btn-pyside-orange"
-                    style="flex:1; height:40px; border-radius:20px;">封存歷史單據</button>
-                  <button type="button" id="btnCsvDisasterRecovery" class="btn-pyside-red"
-                    style="flex:1; height:40px; border-radius:20px;">從備份檔還原</button>
-                </div>
-              </fieldset>
-
-              <fieldset class="pyside-groupbox pyside-full-groupbox">
-                <legend class="pyside-groupbox-legend">雲端帳號連結</legend>
-                <div style="font-size:13px; color:#555; margin-bottom:10px;">
-                  連結 Google 帳號以同步手機草稿與雲端備份。
-                </div>
-                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
-                  <span id="lblGoogleDriveLinkStatus" style="font-weight:700; color:#27ae60;">狀態：尚未連結</span>
-                  <button type="button" id="btnUnlinkGoogleDrive" class="btn-pyside-red"
-                    style="width:120px; height:36px;">解除連結</button>
-                </div>
-                <button type="button" id="btnBackupToCloudNow" class="btn-pyside-green"
-                  style="width:100%; height:40px;">
-                  立即同步設定至雲端
-                </button>
-              </fieldset>
-            </div>
-
-            <!-- 子分頁 4：交貨驗收條款 -->
+            <!-- 子分頁 3：交貨驗收條款 -->
             <div class="pyside-tab-pane hidden" id="qSetPaneTerms">
               <div style="font-weight:700; font-size:14px; margin-bottom:8px; color:#1f1f1f;">請編輯 PDF 報價單下方的「說明事項」：
               </div>
@@ -2015,33 +1951,6 @@
               <button type="button" id="btnSaveQuoteTerms" class="btn-pyside-blue-pill" style="margin-top:12px;">
                 <span>儲存條款內容</span>
               </button>
-            </div>
-
-            <!-- 子分頁 5：更新檢查 -->
-            <div class="pyside-tab-pane hidden" id="qSetPaneUpdate">
-              <fieldset class="pyside-groupbox pyside-full-groupbox">
-                <legend class="pyside-groupbox-legend">當前版本資訊</legend>
-                <div style="line-height:1.9; font-size:14px;">
-                  <div id="lblQuoteCurrentVersion" data-version-template="目前版本 : {v}"
-                    style="color:var(--color-accent); font-weight:700; font-size:15px;">目前版本 : v1.0.89</div>
-                  <div id="lblQuoteVersionNotes">更新內容 : 載入中</div>
-                  <div id="lblQuoteVersionDate">發布時間 : --</div>
-                </div>
-              </fieldset>
-
-              <fieldset class="pyside-groupbox pyside-full-groupbox">
-                <legend class="pyside-groupbox-legend">線上更新檢查</legend>
-                <button type="button" id="btnCheckSystemUpdate" class="btn-pyside-blue"
-                  style="width:100%; height:40px; margin-bottom:6px;">立即檢查更新</button>
-                <div id="lblUpdateCheckStatus" style="font-size:13px; color:#7f8c8d;">狀態：等待檢查</div>
-              </fieldset>
-
-              <fieldset class="pyside-groupbox pyside-full-groupbox">
-                <legend class="pyside-groupbox-legend">版本還原</legend>
-                <div style="color:#27ae60; font-weight:700; font-size:13px; margin-bottom:8px;">可還原至先前的系統版本</div>
-                <button type="button" id="btnRollbackVersion" class="btn-pyside-red"
-                  style="width:100%; height:40px;">返回上一版本</button>
-              </fieldset>
             </div>
           </div>
         </div>
@@ -5088,13 +4997,13 @@
   <div id="authToastBanner" class="auth-toast-banner hidden"></div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261209_v1_2_8"></script>
+  <script src="js/app.js?v=20261209_v1_2_9"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261209_v1_2_8')
+        navigator.serviceWorker.register('./sw.js?v=20261209_v1_2_9')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

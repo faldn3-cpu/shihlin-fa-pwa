@@ -14,9 +14,16 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.2.8";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-09 18:08:00";
-  const SYSTEM_APP_RELEASE_NOTES = "新增報價單庫存 0.3 秒懸浮資訊、多料號切換選單與電腦版一致預設料號規則，並移除重複文字收合選單按鈕";
+  const SYSTEM_APP_VERSION = "v1.2.9";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-09 18:45:00";
+  const SYSTEM_APP_RELEASE_NOTES = "精簡報價設定為三大有效分頁、移除與外層重複之外觀欄位及舊電腦版空殼分頁，並修復客戶排序選單空白顯示";
+
+  // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
+  const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
+  function normalizeQuoteCustomerSortMode(rawMode) {
+    const val = String(rawMode || "").trim();
+    return VALID_QUOTE_CUSTOMER_SORT_MODES.includes(val) ? val : "依筆畫/字母排序";
+  }
 
   // 通行證安全暫存輔助函式：優先使用關閉分頁即清除之 sessionStorage，並自動無痛移轉既有 localStorage 通行證
   function getStoredGoogleAccessToken() {
@@ -807,7 +814,7 @@ document.addEventListener("DOMContentLoaded", () => {
         round_factor: roundFactor,
         round_digit_label: labelMap[roundFactor] || "百位數",
         round_mode: roundMode,
-        customer_sort_mode: kv.customer_sort_mode || "常用客戶優先",
+        customer_sort_mode: normalizeQuoteCustomerSortMode(kv.customer_sort_mode),
         round_summary_text: `捨入：${labelMap[roundFactor] || "百位數"} / ${roundMode}`,
         stock_updated_at: kv.stock_updated_at || "尚未同步",
         quote_terms: terms
@@ -22304,9 +22311,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const qSetPaneMap = {
       general: "qSetPaneGeneral",
       batch: "qSetPaneBatch",
-      archive: "qSetPaneArchive",
-      terms: "qSetPaneTerms",
-      update: "qSetPaneUpdate"
+      terms: "qSetPaneTerms"
     };
     if (tabBar) {
       tabBar.querySelectorAll(".pyside-tab-btn").forEach(btn => {
@@ -22344,7 +22349,7 @@ document.addEventListener("DOMContentLoaded", () => {
             tax_rate: quoteFinanceSettings.tax_rate,
             round_digits: quoteFinanceSettings.round_digits,
             round_mode: quoteFinanceSettings.round_mode,
-            customer_sort_mode: document.getElementById("qSetCustSortMode")?.value || quoteFinanceSettings.customer_sort_mode || "常用客戶優先"
+            customer_sort_mode: normalizeQuoteCustomerSortMode(document.getElementById("qSetCustSortMode")?.value || quoteFinanceSettings.customer_sort_mode)
           })
         });
       } catch (e) {}
@@ -22888,20 +22893,6 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       });
     }
-
-    const btnCheckUpd = document.getElementById("btnCheckSystemUpdate");
-    if (btnCheckUpd) {
-      btnCheckUpd.addEventListener("click", () => {
-        const st = document.getElementById("lblUpdateCheckStatus");
-        if (st) st.textContent = `狀態：目前已是最新版本 ${SYSTEM_APP_VERSION} (資料庫連線正常)`;
-      });
-    }
-    const btnRollback = document.getElementById("btnRollbackPreviousVersion");
-    if (btnRollback) {
-      btnRollback.addEventListener("click", () => {
-        showAuthToast("如需退回上一版本，請於終端機執行 git revert");
-      });
-    }
   }
 
   async function loadQuotationSettingsPage() {
@@ -22916,7 +22907,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (taxInput) taxInput.value = String(quoteFinanceSettings.tax_rate ?? 5);
     if (digitsSel) digitsSel.value = String(quoteFinanceSettings.round_digits ?? 1);
     if (modeSel) modeSel.value = quoteFinanceSettings.round_mode || "四捨五入";
-    if (sortSel) sortSel.value = quoteFinanceSettings.customer_sort_mode || "常用客戶優先";
+    if (sortSel) sortSel.value = normalizeQuoteCustomerSortMode(quoteFinanceSettings.customer_sort_mode);
     if (defRowsIn) defRowsIn.value = localStorage.getItem("shihlin_quote_default_rows") || "5";
     if (termsTxt) {
       termsTxt.value = quoteFinanceSettings.quote_terms || DEFAULT_QUOTE_TERMS_8_CLAUSES;
@@ -22931,7 +22922,7 @@ document.addEventListener("DOMContentLoaded", () => {
       tax_rate: parseFloat(document.getElementById("qSetTaxRate")?.value || "5.0"),
       round_digits: parseInt(document.getElementById("qSetRoundDigits")?.value || "1", 10),
       round_mode: document.getElementById("qSetRoundMode")?.value || "四捨五入",
-      customer_sort_mode: document.getElementById("qSetCustSortMode")?.value || "常用客戶優先"
+      customer_sort_mode: normalizeQuoteCustomerSortMode(document.getElementById("qSetCustSortMode")?.value)
     };
     try {
       const r = await fetch("/api/quotation-settings", {
@@ -23234,8 +23225,37 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-09）｜新增報價單庫存 0.3 秒懸浮資訊與多料號切換功能並移除重複文字收合選單按鈕</span>
-        <span class="help-changelog-tag">最新版本・庫存提示與多料號切換對齊電腦版</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-09）｜精簡報價設定為三大有效分頁並修復客戶排序選單空白</span>
+        <span class="help-changelog-tag">最新版本・內外設定分流與空殼清理</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>內外設定重複與空殼干擾</strong>：原先外層左側「設定」與內層「報價設定」同時出現字型大小與介面主題欄位（且內層無作用），並殘留自獨立電腦版移植而來、在網頁端未啟用的「資料庫與封存設定」及「更新檢查」兩個空殼分頁，易讓使用者混淆與誤觸。<br>
+          2. <strong>客戶排序選單空白問題</strong>：舊設定預設字串「常用客戶優先」與 <code>#qSetCustSortMode</code> 下拉選項值不相符，導致開啟報價設定時該欄顯示空白。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：將 <code>#quoteSettingsTabBar</code> 精簡為「報價計算與操作」、「批次資料管理」、「交貨驗收條款」三大有效分頁；移除重複的 <code>#qSetFontSize</code>、<code>#qSetThemeMode</code> 及空殼分頁 <code>#qSetPaneArchive</code>、<code>#qSetPaneUpdate</code>；將按鈕文案正名為「儲存並立即套用報價設定」，並更新 3 處資源載入版號至 <code>?v=20261209_v1_2_9</code>。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.2.9</code>；新增 <code>normalizeQuoteCustomerSortMode</code> 白名單正規化函式，修正內建 <code>/api/quotation-settings</code>、<code>setupQuotationSettingsTabsAndEvents</code>、<code>loadQuotationSettingsPage</code> 與 <code>saveQuotationFinanceSettingsFromUI</code> 的預設排序值與頁籤對照表，並移除無效更新／退版按鈕事件。<br>
+          3. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.2.9</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>設定權責與帳號資訊隔離</strong>：外觀與字級統一由外層左側「設定」管理；帳號、人員權限與雲端連線嚴格集中於管理員／主管授權專區，不在報價設定頁面暴露額外帳號解綁操作。<br>
+          2. <strong>客戶排序選項白名單防呆</strong>：儲存或讀取 <code>customer_sort_mode</code> 時強制通過 <code>VALID_QUOTE_CUSTOMER_SORT_MODES</code> 檢查，任何歷史舊字串或異常值皆自動收斂為「依筆畫/字母排序」。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. <code>syncSystemVersionUI()</code> 與 <code>refreshRoleScopedUI()</code> 內仍保有對 <code>lblQuoteVersionNotes</code>、<code>lblQuoteVersionDate</code>、<code>lblGoogleDriveLinkStatus</code> 的空值檢查（<code>if (el)</code>），屬安全設計；若未來要正式實作歷史報價單軟封存管理 UI，請新建獨立模組並同步串接 <code>cloud_backend/cloud_gateway.gs</code>，切勿還原無後端支援的舊電腦版空殼頁面。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.2.8（2026-12-09）｜新增報價單庫存 0.3 秒懸浮資訊與多料號切換功能並移除重複文字收合選單按鈕</span>
+        <span class="help-changelog-tag">歷史版本・庫存提示與多料號切換對齊電腦版</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

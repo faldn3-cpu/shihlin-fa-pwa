@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.2.1";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-09 09:45:00";
-  const SYSTEM_APP_RELEASE_NOTES = "依據舊報價系統料號規範修正庫存多料號挑選與變頻器標準結尾（如 SS2 系列統一為 K28、SA3/SF3/SE3/SC3/SL3 統一為 K），並對齊客戶管理與客戶停用區雙視圖高度";
+  const SYSTEM_APP_VERSION = "v1.2.3";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-09 15:05:00";
+  const SYSTEM_APP_RELEASE_NOTES = "調整客戶專屬單號簡稱為 100% 固定前綴規則（已填專屬簡稱直接原字帶出不重複加年月；未填者維持前4字加年月）";
 
   // 通行證安全暫存輔助函式：優先使用關閉分頁即清除之 sessionStorage，並自動無痛移轉既有 localStorage 通行證
   function getStoredGoogleAccessToken() {
@@ -1035,6 +1035,10 @@ document.addEventListener("DOMContentLoaded", () => {
         else if (payload.address !== undefined && !options.preserveExistingEmpty) existing.address = String(payload.address || "").trim();
         if (payload.payment_terms !== undefined && String(payload.payment_terms || "").trim()) existing.payment_terms = String(payload.payment_terms || "月結 30 天電匯").trim();
         if (payload.is_favorite !== undefined) existing.is_favorite = payload.is_favorite ? 1 : 0;
+        if (payload.custom_quote_prefix !== undefined) {
+          const nextPrefix = String(payload.custom_quote_prefix || "").trim().replace(/-/g, "_");
+          if (nextPrefix || !options.preserveExistingEmpty) existing.custom_quote_prefix = nextPrefix;
+        }
         if (contactName) {
           if (!Array.isArray(existing.contacts)) existing.contacts = [];
           const hasValidContactIndex =
@@ -1091,6 +1095,7 @@ document.addEventListener("DOMContentLoaded", () => {
         status: payload.status || "active",
         default_discount: 1.0,
         is_favorite: payload.is_favorite ? 1 : 0,
+        custom_quote_prefix: String(payload.custom_quote_prefix || "").trim().replace(/-/g, "_"),
         contacts: contactName ? [{ name: contactName, email: contactEmail, mobile: contactMobile }] : []
       };
       bucket.push(newCust);
@@ -1413,6 +1418,23 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       // 4. 報價單查詢 / 新建 / 狀態 / 軟刪除 / 復原
+      if (pathname === "/api/quotations/next-seq" && upperMethod === "GET") {
+        const rawPrefix = String(params.get("prefix") || "").trim().replace(/-/g, "_");
+        if (!rawPrefix || rawPrefix === "-- 請選擇客戶 --") {
+          return jsonResponse({ prefix: "", next_seq: 1 });
+        }
+        const sName = normalizeSales(params.get("sales_name"));
+        const seqLedger = ensureStoreSeqLedger(store);
+        let nextSeq = (Number(seqLedger.max_seq_by_prefix[rawPrefix]) || 0) + 1;
+        while (
+          seqLedger.seq_owners[`${rawPrefix}-${String(nextSeq).padStart(3, "0")}`] &&
+          seqLedger.seq_owners[`${rawPrefix}-${String(nextSeq).padStart(3, "0")}`] !== sName
+        ) {
+          nextSeq++;
+        }
+        return jsonResponse({ prefix: rawPrefix, next_seq: nextSeq });
+      }
+
       if (pathname === "/api/quotations" && upperMethod === "GET") {
         const rawSales = (params.get("sales_name") || "").trim();
         const kw = (params.get("keyword") || "").trim().toLowerCase();
@@ -10654,6 +10676,8 @@ document.addEventListener("DOMContentLoaded", () => {
   let p3SelectedQuoteNos = new Set();
   let currentBaseQuoteNo = null;
   let currentLoadedDraftId = null;
+  let quoteAutoPrefixManuallyEdited = false;
+  let quoteSeqPreviewReqToken = 0;
 
   // 財務捨入與庫存同步設定 (自 /api/quotation-settings 讀取，預設百位數無條件捨去)
   let quoteFinanceSettings = {
@@ -11856,16 +11880,10 @@ document.addEventListener("DOMContentLoaded", () => {
       };
     }
 
-    // 單號前綴自動計算
-    const prefixInput = document.getElementById("quotePrefixInput");
-    if (prefixInput) {
-      const now = new Date();
-      const yy = String(now.getFullYear()).slice(-2);
-      const mm = String(now.getMonth() + 1).padStart(2, "0");
-      let cleanCust = (cust.short_name || cust.name || "").replace(/有限公司|股份有限公司|企業|實業|科技|工業/g, "").trim();
-      const shortName = cleanCust.slice(0, 4) || "士電";
-      prefixInput.value = `${shortName}${yy}${mm}`;
-    }
+    // 單號前綴自動計算（切換客戶時重置手改鎖定，第一優先依客戶專屬簡稱，第二優先依手動變更）
+    quoteAutoPrefixManuallyEdited = false;
+    const chkRemember = document.getElementById("chkRememberCustPrefix");
+    if (chkRemember) chkRemember.checked = false;
 
     // 2. 手機端客戶詳細資料卡片連動
     const detailCard = document.getElementById("customerDetailCard");
@@ -11902,7 +11920,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
 
-    updateQuoteNoPreview();
+    updateQuoteNoPreview({ forceAuto: true });
   }
 
   // 八大報價子功能頂部橫向頁籤切換邏輯
@@ -11968,8 +11986,44 @@ document.addEventListener("DOMContentLoaded", () => {
     closeDrawer();
   }
 
+  function extractCustomerShortPrefix(prefixText, yymm = "") {
+    // 選項 2：100% 原字保留客戶固定前綴（僅將連字號轉為底線，不再剝離尾端年月或數字）
+    return String(prefixText || "").trim().replace(/-/g, "_");
+  }
+
+  async function refreshQuoteSeqFromPrefix(prefixStr) {
+    const seqInput = document.getElementById("quoteSeqInput");
+    const quoteNoMode = document.getElementById("quoteNoMode");
+    if (!seqInput || currentBaseQuoteNo || (quoteNoMode && quoteNoMode.value === "manual")) return;
+
+    const cleanPrefix = String(prefixStr || "").trim().replace(/-/g, "_");
+    if (!cleanPrefix || cleanPrefix === "-- 請選擇客戶 --") {
+      seqInput.value = "001";
+      const badge = document.getElementById("quoteNoPreviewBadge");
+      if (badge) badge.textContent = "單號預覽：-- 請選擇客戶 --";
+      return;
+    }
+
+    const reqToken = ++quoteSeqPreviewReqToken;
+    try {
+      const salesName = typeof getActiveSalesName === "function" ? getActiveSalesName() : "";
+      const resp = await fetch(`/api/quotations/next-seq?prefix=${encodeURIComponent(cleanPrefix)}&sales_name=${encodeURIComponent(salesName)}`);
+      if (!resp.ok || reqToken !== quoteSeqPreviewReqToken) return;
+      const data = await resp.json();
+      if (reqToken !== quoteSeqPreviewReqToken) return;
+      const seqStr = String(Math.max(1, parseInt(data?.next_seq || "1", 10) || 1)).padStart(3, "0");
+      seqInput.value = seqStr;
+      const revVal = document.getElementById("quoteRevInput")?.value || "00";
+      const badge = document.getElementById("quoteNoPreviewBadge");
+      if (badge && !currentBaseQuoteNo) {
+        badge.textContent = `單號預覽：${cleanPrefix}-${seqStr}-Rev${parseInt(revVal, 10) || 0}`;
+      }
+    } catch (e) {}
+  }
+
   // 更新三段式單號預覽 (Prefix-Seq-Rev)
-  function updateQuoteNoPreview() {
+  function updateQuoteNoPreview(options = {}) {
+    const forceAuto = Boolean(options && options.forceAuto);
     const desktopCustInput = document.getElementById("quoteCustomerInput");
     const custInput = document.getElementById("customerName");
     const custName = (desktopCustInput?.value || custInput?.value || "").trim();
@@ -11980,25 +12034,44 @@ document.addEventListener("DOMContentLoaded", () => {
     const mm = qDate.slice(5, 7);
     const yymm = yy + mm;
 
-    let prefix = "ST";
+    let defaultAutoPrefix = `ST${yymm}`;
     if (custName) {
-      let cleanCust = custName.replace(/有限公司|股份有限公司|企業|實業|科技|工業/g, "").trim();
-      prefix = cleanCust.slice(0, 4) || "ST";
+      const matchedCust = (currentSelectedCustomer && String(currentSelectedCustomer.name || "").trim() === custName)
+        ? currentSelectedCustomer
+        : (customersCache || []).find(c => String(c.name || "").trim() === custName);
+      const customShort = String(matchedCust?.custom_quote_prefix || "").trim().replace(/-/g, "_");
+      if (customShort) {
+        defaultAutoPrefix = customShort;
+      } else {
+        let cleanCust = (matchedCust?.short_name || custName).replace(/有限公司|股份有限公司|企業|實業|科技|工業/g, "").trim();
+        const baseShort = cleanCust.slice(0, 4) || "ST";
+        defaultAutoPrefix = `${baseShort}${yymm}`;
+      }
     }
 
     const quoteNoMode = document.getElementById("quoteNoMode");
     const prefixInput = document.getElementById("quotePrefixInput");
-    if (prefixInput && (!quoteNoMode || quoteNoMode.value === "auto") && !currentBaseQuoteNo) {
-      prefixInput.value = custName ? `${prefix}${yymm}` : "-- 請選擇客戶 --";
+    const isAutoMode = !quoteNoMode || quoteNoMode.value === "auto";
+    if (prefixInput && isAutoMode && !currentBaseQuoteNo && (forceAuto || !quoteAutoPrefixManuallyEdited)) {
+      prefixInput.value = custName ? defaultAutoPrefix : "-- 請選擇客戶 --";
     }
 
-    const badge = document.getElementById("quoteNoPreviewBadge");
-    if (!badge) return;
+    const activePrefix = (prefixInput?.value || "").trim();
+    const effectivePrefix = (activePrefix && activePrefix !== "-- 請選擇客戶 --") ? activePrefix.replace(/-/g, "_") : defaultAutoPrefix;
+    const seqVal = document.getElementById("quoteSeqInput")?.value || "001";
+    const revVal = document.getElementById("quoteRevInput")?.value || "00";
 
-    if (currentBaseQuoteNo) {
-      badge.textContent = `單號預覽：${currentBaseQuoteNo} (增版)`;
-    } else {
-      badge.textContent = `單號預覽：${prefix}${yymm}-001-Rev0`;
+    const badge = document.getElementById("quoteNoPreviewBadge");
+    if (badge) {
+      if (currentBaseQuoteNo) {
+        badge.textContent = `單號預覽：${currentBaseQuoteNo} (增版)`;
+      } else {
+        badge.textContent = `單號預覽：${effectivePrefix}-${seqVal}-Rev${parseInt(revVal, 10) || 0}`;
+      }
+    }
+
+    if (isAutoMode && !currentBaseQuoteNo) {
+      refreshQuoteSeqFromPrefix(activePrefix);
     }
   }
 
@@ -12035,27 +12108,50 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     }
 
-    // 單號模式切換 (自動擷取 vs 自行輸入，對標 gui_page1.py toggle_id_mode)
+    // 單號模式切換 (自動擷取 vs 自行輸入；自動模式下前綴仍可自由編輯，僅鎖定流水號與版次)
     const quoteNoMode = document.getElementById("quoteNoMode");
+    const lblRememberPrefix = document.getElementById("lblRememberCustPrefix");
+    const chkRememberPrefix = document.getElementById("chkRememberCustPrefix");
     if (quoteNoMode) {
       quoteNoMode.addEventListener("change", (e) => {
         const isAuto = e.target.value === "auto";
         const prefixInput = document.getElementById("quotePrefixInput");
         const seqInput = document.getElementById("quoteSeqInput");
         const revInput = document.getElementById("quoteRevInput");
+        if (prefixInput) prefixInput.removeAttribute("readonly");
+        if (lblRememberPrefix) lblRememberPrefix.classList.toggle("hidden", !isAuto);
         if (isAuto) {
-          if (prefixInput) prefixInput.setAttribute("readonly", "readonly");
           if (seqInput) seqInput.setAttribute("readonly", "readonly");
           if (revInput) revInput.setAttribute("readonly", "readonly");
-          if (currentSelectedCustomer) applySelectedCustomerToQuoteUI(currentSelectedCustomer);
-        } else {
-          if (prefixInput) {
-            prefixInput.removeAttribute("readonly");
-            if (prefixInput.value === "-- 請選擇客戶 --") prefixInput.value = "";
+          quoteAutoPrefixManuallyEdited = false;
+          if (currentSelectedCustomer) {
+            applySelectedCustomerToQuoteUI(currentSelectedCustomer);
+          } else {
+            updateQuoteNoPreview({ forceAuto: true });
           }
+        } else {
+          if (chkRememberPrefix) chkRememberPrefix.checked = false;
+          if (prefixInput && prefixInput.value === "-- 請選擇客戶 --") prefixInput.value = "";
           if (seqInput) seqInput.removeAttribute("readonly");
           if (revInput) revInput.removeAttribute("readonly");
         }
+      });
+    }
+
+    const prefixInputEl = document.getElementById("quotePrefixInput");
+    if (prefixInputEl) {
+      prefixInputEl.addEventListener("input", () => {
+        if (!quoteNoMode || quoteNoMode.value === "auto") {
+          quoteAutoPrefixManuallyEdited = true;
+        }
+        updateQuoteNoPreview({ forceAuto: false });
+      });
+    }
+
+    const quoteDateEl = document.getElementById("quoteDate");
+    if (quoteDateEl) {
+      quoteDateEl.addEventListener("change", () => {
+        updateQuoteNoPreview({ forceAuto: false });
       });
     }
 
@@ -12985,6 +13081,9 @@ document.addEventListener("DOMContentLoaded", () => {
     currentBaseQuoteNo = null;
     currentLoadedDraftId = null;
     currentSelectedCustomer = null;
+    quoteAutoPrefixManuallyEdited = false;
+    const chkRemember = document.getElementById("chkRememberCustPrefix");
+    if (chkRemember) chkRemember.checked = false;
     if (typeof window.__closeDesktopCustomerCompleter === "function") {
       window.__closeDesktopCustomerCompleter();
     }
@@ -12997,6 +13096,10 @@ document.addEventListener("DOMContentLoaded", () => {
     if (desktopCustInput) desktopCustInput.value = "";
     const prefixInput = document.getElementById("quotePrefixInput");
     if (prefixInput) prefixInput.value = "-- 請選擇客戶 --";
+    const seqInput = document.getElementById("quoteSeqInput");
+    if (seqInput) seqInput.value = "001";
+    const revInput = document.getElementById("quoteRevInput");
+    if (revInput) revInput.value = "00";
     const taxInput = document.getElementById("quoteTaxId");
     if (taxInput) taxInput.value = "";
     const phoneInput = document.getElementById("quotePhone");
@@ -17036,6 +17139,40 @@ document.addEventListener("DOMContentLoaded", () => {
       const result = await resp.json();
       currentBaseQuoteNo = result.quote_no;
 
+      const quoteNoModeEl = document.getElementById("quoteNoMode");
+      const chkRememberEl = document.getElementById("chkRememberCustPrefix");
+      if ((!quoteNoModeEl || quoteNoModeEl.value === "auto") && chkRememberEl?.checked && payload.customer_name) {
+        try {
+          const yymmStr = `${String(payload.quote_date || "").slice(2, 4)}${String(payload.quote_date || "").slice(5, 7)}`;
+          const shortPrefix = extractCustomerShortPrefix(payload.prefix, yymmStr);
+          if (shortPrefix) {
+            const matchedCust = (customersCache || []).find(c => String(c.name || "").trim() === String(payload.customer_name).trim());
+            await fetch("/api/quotation-customers", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                name: payload.customer_name,
+                owner_sales: payload.sales_name,
+                tax_id: matchedCust?.tax_id || payload.tax_id || "",
+                phone: matchedCust?.phone || payload.phone || "",
+                fax: matchedCust?.fax || payload.fax || "",
+                address: matchedCust?.address || payload.delivery_address || "",
+                payment_terms: matchedCust?.payment_terms || payload.payment_terms || "月結 30 天電匯",
+                status: matchedCust?.status || "active",
+                is_favorite: Boolean(matchedCust?.is_favorite),
+                custom_quote_prefix: shortPrefix,
+                contact_name: ""
+              })
+            });
+            await populateCustomerSelectDropdown(true);
+          }
+        } catch (prefErr) {
+          console.warn("更新客戶專屬單號簡稱失敗:", prefErr);
+        } finally {
+          chkRememberEl.checked = false;
+        }
+      }
+
       // 若此單是由手機草稿匣載入，自動清理該筆已轉正式單的草稿
       if (currentLoadedDraftId) {
         try {
@@ -19352,6 +19489,8 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("qCustFax").value = cust.fax || "";
     document.getElementById("qCustPayment").value = cust.payment_terms || "月結 30 天電匯";
     document.getElementById("qCustAddress").value = cust.address || "";
+    const qPrefixEl = document.getElementById("qCustQuotePrefix");
+    if (qPrefixEl) qPrefixEl.value = cust.custom_quote_prefix || "";
     document.getElementById("qCustFavorite").checked = Number(cust.is_favorite || 0) > 0;
   }
 
@@ -19361,7 +19500,7 @@ document.addEventListener("DOMContentLoaded", () => {
     [
       "qCustEditId", "qCustName", "qCustTax", "qCustContact",
       "qCustMobile", "qCustEmail", "qCustPhone", "qCustFax",
-      "qCustPayment", "qCustAddress"
+      "qCustPayment", "qCustAddress", "qCustQuotePrefix"
     ].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.value = "";
@@ -19412,6 +19551,7 @@ document.addEventListener("DOMContentLoaded", () => {
       fax: document.getElementById("qCustFax")?.value.trim() || "",
       payment_terms: document.getElementById("qCustPayment")?.value.trim() || "月結 30 天電匯",
       address: document.getElementById("qCustAddress")?.value.trim() || "",
+      custom_quote_prefix: String(document.getElementById("qCustQuotePrefix")?.value || "").trim().replace(/-/g, "_"),
       is_favorite: !!document.getElementById("qCustFavorite")?.checked,
       copy_as_new_contact: copyAsNewContact,
       contact_index: editingSameCust ? selectedMgmtContactIdx : null
@@ -21402,8 +21542,68 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-09）｜修正庫存多料號挑選、變頻器標準料號規則與客戶管理雙視圖高度對齊</span>
-        <span class="help-changelog-tag">最新版本・料號精準校正與排版一致性</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-09）｜客戶專屬單號簡稱改為固定前綴不重複附加年月</span>
+        <span class="help-changelog-tag">最新版本・雙端固定前綴規則一致化</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>修正客戶專屬單號簡稱重複加上年月問題</strong>：先前系統在帶入客戶專屬簡稱（如 <code>台瓷1208</code>）後，仍於尾端強制加上報價年月 <code>YYMM</code>（變成 <code>台瓷12082612</code>），導致固定客戶代號無法依原字編碼。<br>
+          2. <strong>採行選項 2 雙端一致規則</strong>：客戶一旦填寫專屬單號簡稱，開單時即 100% 原字作為完整固定前綴；未填寫專屬簡稱的客戶，才維持「簡稱前 4 字＋報價年月」規則。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>data_access.py</code>：於 <code>save_quotation_customer</code> 與雲端同步寫入路徑對 <code>custom_quote_prefix</code> 統一執行 <code>strip().replace("-", "_")</code> 正規化，防止連字號干擾三段式單號切分。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.2.3</code>；調整 <code>extractCustomerShortPrefix</code> 改為原字保留並轉底線、強化 <code>updateQuoteNoPreview</code> 區分已設定固定前綴與預設前 4 字＋年月路徑，並於 <code>saveCustomerScoped</code> 與離線暫存寫入同步正規化。<br>
+          3. <code>web/index.html</code> 與 <code>web/sw.js</code>：更新「記為客戶簡稱」提示與客戶管理欄位說明，並同步更新 <code>v1.2.3</code> 資源與 Service Worker 快取鍵值。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>連字號安全正規化</strong>：三段式單號以 <code>-</code> 分隔「前綴-流水號-版次」，所有寫入入口皆自動將前綴內的 <code>-</code> 轉為 <code>_</code>，避免後續改版增號或版次拆解錯位。<br>
+          2. <strong>流水號歸零差異說明</strong>：使用固定專屬前綴（不含年月）的客戶，其流水號會依該固定前綴跨月連續累加；若需依月歸零，清空專屬簡稱或於前綴自行輸入年月即可。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 桌面端 <code>logic_core.py</code>、<code>gui_page1.py</code>、<code>gui_page4.py</code> 與 <code>services/customer_service.py</code> 已同步實作相同規則，日後調整單號組字規則需確保雙端一致。<br>
+          2. 本次僅調整前端與本機資料正規化，未更動 <code>cloud_backend/cloud_gateway.gs</code>，無須重新部署 Google Apps Script。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.2.2（2026-12-09）｜桌面端 OAuth 雙用戶端放行、自動擷取單號前綴開放手改與客戶專屬單號簡稱</span>
+        <span class="help-changelog-tag">歷史版本・跨端同步與單號前綴彈性化</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>桌面端報價單一鍵直推網頁版雲端</strong>：支援桌面端補齊 <code>userinfo.email</code> 權限後直連 <code>cloud_gateway.gs</code>，以「雲端優先、只補不蓋」安全合併報價單、客戶與差異產品。<br>
+          2. <strong>自動擷取前綴開放手改與客戶專屬簡稱（選項 3A）</strong>：選客戶第一優先帶出專屬簡稱或前 4 字＋年月，第二優先允許使用者直接手改前綴並即時重算流水號，且可顯式勾選「記為客戶簡稱」避免臨時案名誤記憶。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>cloud_backend/cloud_gateway.gs</code>：<code>verifyUserIdentity</code> 支援多組白名單 OAuth 用戶端編號（同時放行網頁版與桌面端），並將 <code>handleSyncSalesData</code> 排隊鎖定放寬至 <code>25000</code> 毫秒。<br>
+          2. <code>data_access.py</code> 與 <code>server.py</code>：<code>customer_master</code> 擴充 <code>custom_quote_prefix</code> 欄位，新增 <code>GET /api/quotations/next-seq</code> 即時流水號查詢並更新 <code>QuotationCustomerSaveRequest</code>。<br>
+          3. <code>web/index.html</code>、<code>web/js/app.js</code>、<code>web/sw.js</code>：解除 <code>#quotePrefixInput</code> 唯讀、新增 <code>#chkRememberCustPrefix</code> 與客戶管理 <code>#qCustQuotePrefix</code>；新增 <code>extractCustomerShortPrefix</code>、<code>refreshQuoteSeqFromPrefix</code>，強化 <code>applySelectedCustomerToQuoteUI</code>、<code>updateQuoteNoPreview</code>、<code>saveFormalQuotation</code> 與 <code>saveCustomerScoped</code>；版本同步升級至 <code>v1.2.2</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>OAuth 雙端白名單把關</strong>：桌面端僅放行預設雙端用戶端編號（或指令碼屬性設定清單），仍強制反查 Google 官方信箱與北中南區白名單並鎖定寫入個人隔離庫。<br>
+          2. <strong>手改鎖定與防誤記保護</strong>：手改前綴後調整報價日期不再覆蓋已改文字；唯有勾選「記為客戶簡稱」並儲存正式報價單時，才剝離尾端 4 碼年月回寫客戶簡稱。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. <code>cloud_backend/cloud_gateway.gs</code> 異動後，需至 Google Apps Script 編輯器點擊「部署 &gt; 管理部署作業 &gt; 編輯 &gt; 新版本」發布，網頁版與桌面端始可互通。<br>
+          2. 若透過 <code>save_quotation_customer</code> 更新客戶非簡稱欄位而未傳入 <code>custom_quote_prefix</code>（維持 <code>None</code>），後端將自動保留既有專屬簡稱不被洗白。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.2.1（2026-12-09）｜修正庫存多料號挑選、變頻器標準料號規則與客戶管理雙視圖高度對齊</span>
+        <span class="help-changelog-tag">料號精準校正與排版一致性</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

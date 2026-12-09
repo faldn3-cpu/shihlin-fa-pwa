@@ -57,6 +57,7 @@ function normalizeCloudDuty(rawDuty, salesName) {
   return "業務";
 }
 var EXPECTED_OAUTH_CLIENT_ID = "668571991428-ffjs6ud0apusi7akb0lmptae24qqtbto.apps.googleusercontent.com";
+var DESKTOP_OAUTH_CLIENT_ID = "668571991428-to1c1mqe0j6lis2nti75j9liff41unh2.apps.googleusercontent.com";
 
 /**
  * 供管理員首次部署前手動執行一次，觸發 Google 官方權限授權視窗
@@ -307,11 +308,19 @@ function verifyUserIdentity(accessToken) {
 
   var tokenInfo = JSON.parse(resp.getContentText("UTF-8") || "{}");
   var props = PropertiesService.getScriptProperties();
-  var expectedCid = String(props.getProperty("OAUTH_CLIENT_ID") || EXPECTED_OAUTH_CLIENT_ID || "").trim();
-  if (expectedCid) {
+  var rawExpectedCids = String(props.getProperty("OAUTH_CLIENT_ID") || EXPECTED_OAUTH_CLIENT_ID || "").trim();
+  var allowedClientIds = rawExpectedCids
+    .split(",")
+    .map(function(s) { return s.trim(); })
+    .filter(function(s) { return s.length > 0; });
+  var disableDesktopClient = String(props.getProperty("DISABLE_DESKTOP_OAUTH_CLIENT") || "").trim().toLowerCase() === "true";
+  if (!disableDesktopClient && DESKTOP_OAUTH_CLIENT_ID && allowedClientIds.indexOf(DESKTOP_OAUTH_CLIENT_ID) === -1) {
+    allowedClientIds.push(DESKTOP_OAUTH_CLIENT_ID);
+  }
+  if (allowedClientIds.length > 0) {
     var tokenAud = String(tokenInfo.aud || "").trim();
     var tokenAzp = String(tokenInfo.azp || "").trim();
-    if (tokenAud !== expectedCid && tokenAzp !== expectedCid) {
+    if (allowedClientIds.indexOf(tokenAud) === -1 && allowedClientIds.indexOf(tokenAzp) === -1) {
       return {
         allowed: false,
         msg: "[驗證失敗] 登入通行證來源與本系統不相符，請透過正式系統頁面重新登入。"
@@ -1282,7 +1291,7 @@ function ensureUniqueQuotesWithCentralLedger(sharedFolder, targetSales, quotesLi
  */
 function handleSyncSalesData(auth, req) {
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(15000)) {
+  if (!lock.tryLock(25000)) {
     return createJsonOutput({
       status: "error",
       code: 429,

@@ -342,6 +342,7 @@ def init_database(db_path: Optional[Path] = None, seed_demo: bool = False) -> No
             status TEXT DEFAULT 'active',
             default_discount REAL DEFAULT 1.0,
             is_favorite INTEGER DEFAULT 0,
+            custom_quote_prefix TEXT DEFAULT '',
             UNIQUE(owner_sales, name)
         );
         """)
@@ -349,6 +350,7 @@ def init_database(db_path: Optional[Path] = None, seed_demo: bool = False) -> No
         _ensure_column(cursor, "customer_master", "status", "TEXT DEFAULT 'active'")
         _ensure_column(cursor, "customer_master", "default_discount", "REAL DEFAULT 1.0")
         _ensure_column(cursor, "customer_master", "is_favorite", "INTEGER DEFAULT 0")
+        _ensure_column(cursor, "customer_master", "custom_quote_prefix", "TEXT DEFAULT ''")
         _migrate_customer_master_unique_constraint(conn, db_path)
 
         # 7b. 客戶聯絡人表 (支援同一客戶多位聯絡窗口)
@@ -887,6 +889,8 @@ def save_quotation_customer(data: Dict[str, Any]) -> Tuple[bool, str, int]:
     payment_terms = str(data.get("payment_terms") or "月結 30 天電匯").strip()
     status = str(data.get("status") or "active").strip()
     is_favorite = 1 if data.get("is_favorite") else 0
+    has_custom_prefix = ("custom_quote_prefix" in data and data.get("custom_quote_prefix") is not None)
+    custom_quote_prefix = str(data.get("custom_quote_prefix") or "").strip().replace("-", "_") if has_custom_prefix else ""
     copy_as_new_contact = bool(data.get("copy_as_new_contact"))
     raw_contact_idx = data.get("contact_index")
     contact_idx: Optional[int] = None
@@ -904,8 +908,8 @@ def save_quotation_customer(data: Dict[str, Any]) -> Tuple[bool, str, int]:
         cursor.execute("""
         INSERT INTO customer_master (
             name, owner_sales, tax_id, default_contact, phone, fax,
-            address, payment_terms, status, is_favorite
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            address, payment_terms, status, is_favorite, custom_quote_prefix
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(owner_sales, name) DO UPDATE SET
             tax_id = excluded.tax_id,
             default_contact = CASE WHEN excluded.default_contact != '' THEN excluded.default_contact ELSE customer_master.default_contact END,
@@ -914,10 +918,12 @@ def save_quotation_customer(data: Dict[str, Any]) -> Tuple[bool, str, int]:
             address = excluded.address,
             payment_terms = excluded.payment_terms,
             status = excluded.status,
-            is_favorite = excluded.is_favorite
+            is_favorite = excluded.is_favorite,
+            custom_quote_prefix = CASE WHEN ? = 1 THEN excluded.custom_quote_prefix ELSE customer_master.custom_quote_prefix END
         """, (
             name, owner_sales, tax_id, contact_name, phone, fax,
-            address, payment_terms, status, is_favorite
+            address, payment_terms, status, is_favorite, custom_quote_prefix,
+            1 if has_custom_prefix else 0
         ))
 
         row = cursor.execute(
@@ -3020,7 +3026,7 @@ def _collect_centralized_snapshot(db_path: Optional[Path] = None) -> Dict[str, A
         for s_name in ordered_sales:
             c_rows = conn.execute(
                 "SELECT id, name, owner_sales, tax_id, default_contact, phone, fax, "
-                "address, payment_terms, status, default_discount, is_favorite "
+                "address, payment_terms, status, default_discount, is_favorite, custom_quote_prefix "
                 "FROM customer_master WHERE owner_sales = ? ORDER BY is_favorite DESC, name ASC",
                 (s_name,)
             ).fetchall()
@@ -3394,8 +3400,8 @@ def import_centralized_sales_folders(
                         cursor.execute("""
                         INSERT INTO customer_master (
                             name, owner_sales, tax_id, default_contact, phone, fax,
-                            address, payment_terms, status, default_discount, is_favorite
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            address, payment_terms, status, default_discount, is_favorite, custom_quote_prefix
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(owner_sales, name) DO UPDATE SET
                             tax_id = excluded.tax_id,
                             default_contact = excluded.default_contact,
@@ -3405,7 +3411,8 @@ def import_centralized_sales_folders(
                             payment_terms = excluded.payment_terms,
                             status = excluded.status,
                             default_discount = excluded.default_discount,
-                            is_favorite = excluded.is_favorite
+                            is_favorite = excluded.is_favorite,
+                            custom_quote_prefix = excluded.custom_quote_prefix
                         """, (
                             c_name,
                             owner,
@@ -3418,6 +3425,7 @@ def import_centralized_sales_folders(
                             str(c.get("status") or "active"),
                             float(c.get("default_discount") or 1.0),
                             int(c.get("is_favorite") or 0),
+                            str(c.get("custom_quote_prefix") or "").strip().replace("-", "_"),
                         ))
                         c_row = cursor.execute(
                             "SELECT id FROM customer_master WHERE owner_sales = ? AND name = ?",

@@ -239,6 +239,7 @@ class QuotationCustomerSaveRequest(BaseModel):
     payment_terms: Optional[str] = "月結 30 天電匯"
     status: Optional[str] = "active"
     is_favorite: Optional[bool] = False
+    custom_quote_prefix: Optional[str] = None
     copy_as_new_contact: Optional[bool] = False
     replace_primary_contact: Optional[bool] = False
     contact_index: Optional[int] = None
@@ -560,6 +561,24 @@ def api_get_quotation(quote_no: str):
     if not quote:
         raise HTTPException(status_code=404, detail="找不到指定的報價單")
     return quote
+
+
+@app.get("/api/quotations/next-seq")
+def api_get_next_quotation_seq(prefix: str = "", sales_name: str = ""):
+    """依前綴計算下一個可用流水號（僅供前端即時預覽，實際配號仍於存檔交易鎖內原子執行）"""
+    clean_prefix = str(prefix or "").strip().replace("-", "_")
+    if not clean_prefix:
+        return {"prefix": "", "next_seq": 1}
+    conn = data_access.get_connection()
+    try:
+        row = conn.execute(
+            "SELECT COALESCE(MAX(sequence), 0) AS max_seq FROM quotation_header WHERE prefix = ? AND COALESCE(is_deleted, 0) = 0",
+            (clean_prefix,),
+        ).fetchone()
+        next_seq = (int(row["max_seq"]) if row else 0) + 1
+        return {"prefix": clean_prefix, "next_seq": next_seq}
+    finally:
+        conn.close()
 
 
 @app.post("/api/quotations")

@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261209_v1_2_1" />
+  <link rel="stylesheet" href="css/style.css?v=20261209_v1_2_3" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -617,14 +617,20 @@
                       <option value="auto" selected>自動擷取</option>
                       <option value="manual">自行輸入</option>
                     </select>
-                    <input type="text" id="quotePrefixInput" class="pyside-input" style="width:125px;"
-                      value="-- 請選擇客戶 --" readonly>
+                    <input type="text" id="quotePrefixInput" class="pyside-input" style="width:135px;"
+                      value="-- 請選擇客戶 --">
                     <span class="quote-id-sep">-</span>
                     <input type="text" id="quoteSeqInput" class="pyside-input text-center" style="width:68px;"
                       value="001" readonly>
                     <span class="quote-id-sep">-</span>
                     <input type="text" id="quoteRevInput" class="pyside-input text-center" style="width:54px;"
                       value="00" readonly>
+                    <label id="lblRememberCustPrefix" class="pyside-remember-prefix-label"
+                      style="display:inline-flex; align-items:center; gap:4px; margin-left:6px; font-size:12px; color:var(--text-secondary); cursor:pointer; white-space:nowrap;"
+                      title="勾選並儲存報價單後，將目前前綴原字記為此客戶往後的固定單號前綴">
+                      <input type="checkbox" id="chkRememberCustPrefix" />
+                      <span>記為客戶簡稱</span>
+                    </label>
                   </div>
                   <div class="grid-cell-label">報價日期:</div>
                   <div class="grid-cell-content">
@@ -1793,6 +1799,10 @@
                   <div class="pyside-form-row">
                     <label>付款方式</label>
                     <input type="text" id="qCustPayment" class="pyside-input" value="">
+                  </div>
+                  <div class="pyside-form-row">
+                    <label>專屬單號簡稱</label>
+                    <input type="text" id="qCustQuotePrefix" class="pyside-input" placeholder="選填，如：台瓷1208（填寫後開單固定原字帶出，不加年月）">
                   </div>
                   <div class="pyside-form-btn-pair" style="margin-top:4px;">
                     <button type="button" id="btnQuoteCustClear" class="btn-pyside-outline"
@@ -4985,13 +4995,13 @@
   <div id="authToastBanner" class="auth-toast-banner hidden"></div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261209_v1_2_1"></script>
+  <script src="js/app.js?v=20261209_v1_2_3"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261209_v1_2_1')
+        navigator.serviceWorker.register('./sw.js?v=20261209_v1_2_3')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.2.7";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-09 17:42:00";
-  const SYSTEM_APP_RELEASE_NOTES = "修復個人牌價表筆數過多導致公司發行牌價表遭截斷只剩 10 筆之查詢問題，讓公用產品獨立完整顯示";
+  const SYSTEM_APP_VERSION = "v1.2.8";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-09 18:08:00";
+  const SYSTEM_APP_RELEASE_NOTES = "新增報價單庫存 0.3 秒懸浮資訊、多料號切換選單與電腦版一致預設料號規則，並移除重複文字收合選單按鈕";
 
   // 通行證安全暫存輔助函式：優先使用關閉分頁即清除之 sessionStorage，並自動無痛移轉既有 localStorage 通行證
   function getStoredGoogleAccessToken() {
@@ -3595,6 +3595,363 @@ document.addEventListener("DOMContentLoaded", () => {
       storeLoadPromise = null;
     }
 
+    const INVENTORY_SNAPSHOT_KEY = "shihlin_inventory_snapshot_v1";
+    const INVENTORY_SNAPSHOT_MAX_ITEMS = 20000;
+    let cachedInventorySnapshot = null;
+
+    function normInventoryKey(text) {
+      if (!text) return "";
+      let t = String(text).replace(/（/g, "(").replace(/）/g, ")").trim();
+      t = t.replace(/[\(（][^\)）]*[\u4e00-\u9fa5]+[^\)）]*[\)）]/g, "").trim();
+      t = t.replace(/[\(（][^\)）]*[\u4e00-\u9fa5]+.*$/g, "").trim();
+      return t.replace(/[^a-zA-Z0-9.]/g, "").toUpperCase();
+    }
+
+    function isSpecialOrCustomSpec(text) {
+      if (!text) return false;
+      return /專用|客製|特定|致茂|盛隆|玖鼎|請改訂|停產|加工|保密|替代|樣品|廢止|訂購品/.test(String(text));
+    }
+
+    function extractLnmPureModel(text) {
+      if (!text) return "";
+      const s = String(text).trim();
+      if (!s) return "";
+      const spaceIdx = s.indexOf(" ");
+      const parenMatch = s.match(/[\(（]/);
+      const parenIdx = parenMatch ? parenMatch.index : -1;
+      let cutIdx = -1;
+      if (spaceIdx !== -1 && parenIdx !== -1) cutIdx = Math.min(spaceIdx, parenIdx);
+      else if (spaceIdx !== -1) cutIdx = spaceIdx;
+      else if (parenIdx !== -1) cutIdx = parenIdx;
+      if (cutIdx > 0) {
+        const pure = s.slice(0, cutIdx).trim();
+        if (pure && pure !== s) return pure;
+      }
+      return "";
+    }
+
+    function extractSpecParenDesc(rawSpec, isStandard) {
+      if (!rawSpec) return isStandard ? "標準品" : "客製品";
+      const s = String(rawSpec).replace(/（/g, "(").replace(/）/g, ")");
+      const matches = [];
+      const reg = /\(([^)]*)\)/g;
+      let m = reg.exec(s);
+      while (m) {
+        const txt = String(m[1] || "").trim();
+        if (txt) matches.push(txt);
+        m = reg.exec(s);
+      }
+      if (matches.length > 0) return matches.join(" / ");
+      return isStandard ? "標準品" : "客製品";
+    }
+
+    function getInverterSeriesAndStd(modelOrSpec, sku) {
+      const mUpper = String(modelOrSpec || "").trim().toUpperCase();
+      const sUpper = String(sku || "").trim().toUpperCase();
+      const seriesList = ["SS2", "SA3", "SF3", "SE3", "SC3", "SL3"];
+      let matchedSeries = "";
+      for (let i = 0; i < seriesList.length; i += 1) {
+        const s = seriesList[i];
+        if (mUpper.startsWith(s) || sUpper.startsWith(`LNK${s}`)) {
+          matchedSeries = s;
+          break;
+        }
+      }
+      if (!matchedSeries) return { series: "", isStandard: true };
+      const mClean = mUpper.replace(/[\(（].*?[\)）]/g, "").trim();
+      let afterK = "";
+      const kIdx = mClean.lastIndexOf("K");
+      if (kIdx !== -1) {
+        afterK = mClean.slice(kIdx + 1).replace(/[-\/\s]/g, "").trim();
+      }
+      const isStd = ["", "T", "F", "G", "S"].includes(afterK)
+        && (sUpper.endsWith("KT") || sUpper.endsWith("K28") || sUpper.endsWith("K") || sUpper.endsWith("T"));
+      return { series: matchedSeries, isStandard: isStd };
+    }
+
+    function getInverterSuffixRank(sku, series, isStandard) {
+      if (!series || !isStandard) return 99;
+      const s = String(sku || "").trim().toUpperCase();
+      if (series === "SS2") {
+        if (s.endsWith("K28")) return 0;
+        if (s.endsWith("KT")) return 1;
+        if (s.endsWith("K")) return 2;
+        if (s.endsWith("T")) return 3;
+        return 10;
+      }
+      if (s.endsWith("K") && !s.endsWith("KT") && !s.endsWith("K28")) return 0;
+      if (s.endsWith("KT")) return 1;
+      if (s.endsWith("K28")) return 2;
+      if (s.endsWith("T")) return 3;
+      return 10;
+    }
+
+    function formatStockModDateTaiwan(isoStr, fallbackDisplay = "") {
+      const rawIso = String(isoStr || "").trim();
+      if (rawIso) {
+        const dt = new Date(rawIso);
+        if (!Number.isNaN(dt.getTime())) {
+          const utcMs = dt.getTime() + (dt.getTimezoneOffset() * 60000);
+          const twDt = new Date(utcMs + (8 * 3600000));
+          const yyyy = twDt.getFullYear();
+          const m = twDt.getMonth() + 1;
+          const d = twDt.getDate();
+          const hr24 = twDt.getHours();
+          const min = String(twDt.getMinutes()).padStart(2, "0");
+          const ampm = hr24 < 12 ? "AM" : "PM";
+          const hr12 = hr24 % 12 === 0 ? 12 : (hr24 % 12);
+          const hh = String(hr12).padStart(2, "0");
+          return `${yyyy}/${m}/${d} ${ampm} ${hh} : ${min}`;
+        }
+      }
+      const fb = String(fallbackDisplay || "").trim();
+      if (fb) return fb;
+      return "-";
+    }
+
+    function compareSkuCandidatesDesktopRule(a, b) {
+      const qA = Number(a?.stock_qty) || 0;
+      const qB = Number(b?.stock_qty) || 0;
+      if (qB !== qA) return qB - qA;
+
+      const stdA = a?.is_standard ? 0 : 1;
+      const stdB = b?.is_standard ? 0 : 1;
+      if (stdA !== stdB) return stdA - stdB;
+
+      const infoA = getInverterSeriesAndStd(a?.raw_spec || a?.sku, a?.sku);
+      const infoB = getInverterSeriesAndStd(b?.raw_spec || b?.sku, b?.sku);
+      const rankA = getInverterSuffixRank(a?.sku, infoA.series, infoA.isStandard);
+      const rankB = getInverterSuffixRank(b?.sku, infoB.series, infoB.isStandard);
+      if (rankA !== rankB) return rankA - rankB;
+
+      return String(a?.raw_spec || "").length - String(b?.raw_spec || "").length;
+    }
+
+    function buildInventoryCandidatesIndex(bySku = {}, bySpec = {}) {
+      const candidatesBySpec = {};
+      const seenPerSpec = {};
+
+      const addEntry = (normSpecKey, entry) => {
+        if (!normSpecKey || !entry || !entry.sku) return;
+        const skuUpper = String(entry.sku).trim().toUpperCase();
+        if (!skuUpper) return;
+        if (!candidatesBySpec[normSpecKey]) {
+          candidatesBySpec[normSpecKey] = [];
+          seenPerSpec[normSpecKey] = new Set();
+        }
+        if (seenPerSpec[normSpecKey].has(skuUpper)) return;
+        seenPerSpec[normSpecKey].add(skuUpper);
+        candidatesBySpec[normSpecKey].push(entry);
+      };
+
+      const skuKeys = Object.keys(bySku || {}).slice(0, INVENTORY_SNAPSHOT_MAX_ITEMS);
+      skuKeys.forEach(k => {
+        const rec = bySku[k];
+        if (!rec || typeof rec !== "object") return;
+        const rawSku = String(rec.s || "").trim().toUpperCase();
+        const rawSpec = String(rec.sp || "").trim();
+        const qty = Math.max(0, Math.round(Number(rec.q) || 0));
+        if (!rawSku || !rawSpec) return;
+
+        const isStd = !isSpecialOrCustomSpec(rawSpec);
+        const entry = {
+          sku: rawSku,
+          raw_spec: rawSpec,
+          desc: extractSpecParenDesc(rawSpec, isStd),
+          is_standard: isStd,
+          stock_qty: qty,
+          in_inventory: true
+        };
+        const nk = normInventoryKey(rawSpec);
+        addEntry(nk, entry);
+
+        if (rawSku.startsWith("LNM")) {
+          const pureLnm = extractLnmPureModel(rawSpec);
+          if (pureLnm) {
+            addEntry(normInventoryKey(pureLnm), {
+              ...entry,
+              raw_spec: pureLnm
+            });
+          }
+        }
+      });
+
+      const specKeys = Object.keys(bySpec || {}).slice(0, INVENTORY_SNAPSHOT_MAX_ITEMS);
+      specKeys.forEach(nk => {
+        const rec = bySpec[nk];
+        if (!rec || typeof rec !== "object") return;
+        const rawSku = String(rec.s || "").trim().toUpperCase();
+        const rawSpec = String(rec.sp || "").trim();
+        const qty = Math.max(0, Math.round(Number(rec.q) || 0));
+        if (!rawSku) return;
+        const isStd = !isSpecialOrCustomSpec(rawSpec);
+        addEntry(nk, {
+          sku: rawSku,
+          raw_spec: rawSpec,
+          desc: extractSpecParenDesc(rawSpec, isStd),
+          is_standard: isStd,
+          stock_qty: qty,
+          in_inventory: true
+        });
+      });
+
+      Object.keys(candidatesBySpec).forEach(nk => {
+        candidatesBySpec[nk].sort(compareSkuCandidatesDesktopRule);
+      });
+      return candidatesBySpec;
+    }
+
+    function loadInventorySnapshot() {
+      if (cachedInventorySnapshot && typeof cachedInventorySnapshot === "object") {
+        return cachedInventorySnapshot;
+      }
+      try {
+        const raw = localStorage.getItem(INVENTORY_SNAPSHOT_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object" || typeof parsed.bySku !== "object") return null;
+        const skuCount = Object.keys(parsed.bySku || {}).length;
+        if (skuCount > INVENTORY_SNAPSHOT_MAX_ITEMS) return null;
+        if (!parsed.candidatesBySpec || typeof parsed.candidatesBySpec !== "object") {
+          parsed.candidatesBySpec = buildInventoryCandidatesIndex(parsed.bySku || {}, parsed.bySpec || {});
+        }
+        cachedInventorySnapshot = parsed;
+        return cachedInventorySnapshot;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function saveInventorySnapshot(snap) {
+      if (!snap || typeof snap !== "object") return;
+      cachedInventorySnapshot = snap;
+      try {
+        localStorage.setItem(INVENTORY_SNAPSHOT_KEY, JSON.stringify(snap));
+      } catch (e) {
+        // 若瀏覽器儲存空間已滿，僅保留記憶體快取不影響使用
+      }
+    }
+
+    function getSkuCandidatesFromSnapshot(snap, modelNo, specText = "", currentSku = "") {
+      const bySku = (snap && snap.bySku) || {};
+      const candidatesBySpec = (snap && snap.candidatesBySpec) || {};
+      const outMap = new Map();
+
+      const addCandidate = (cand) => {
+        if (!cand || !cand.sku) return;
+        const skuKey = String(cand.sku).trim().toUpperCase();
+        if (!skuKey) return;
+        if (!outMap.has(skuKey)) {
+          outMap.set(skuKey, { ...cand, sku: skuKey });
+        } else {
+          const prev = outMap.get(skuKey);
+          if (!prev.in_inventory && cand.in_inventory) {
+            outMap.set(skuKey, { ...cand, sku: skuKey });
+          }
+        }
+      };
+
+      const nModel = normInventoryKey(modelNo);
+      if (nModel && Array.isArray(candidatesBySpec[nModel])) {
+        candidatesBySpec[nModel].forEach(addCandidate);
+      }
+
+      const nSpec = normInventoryKey(specText);
+      if (nSpec && nSpec !== nModel && Array.isArray(candidatesBySpec[nSpec])) {
+        candidatesBySpec[nSpec].forEach(addCandidate);
+      }
+
+      const rawCur = String(currentSku || "").trim().toUpperCase();
+      const normStdFn = window.__shihlinDataGateway?.normalizeStandardSku;
+      const stdCur = (normStdFn && rawCur) ? normStdFn(modelNo, rawCur) : rawCur;
+
+      [rawCur, stdCur].forEach(skuItem => {
+        if (!skuItem) return;
+        const nSku = normInventoryKey(skuItem);
+        const rec = nSku ? bySku[nSku] : null;
+        if (rec && typeof rec === "object") {
+          const sp = String(rec.sp || modelNo || "").trim();
+          const isStd = !isSpecialOrCustomSpec(sp);
+          addCandidate({
+            sku: String(rec.s || skuItem).trim().toUpperCase(),
+            raw_spec: sp,
+            desc: extractSpecParenDesc(sp, isStd),
+            is_standard: isStd,
+            stock_qty: Math.max(0, Math.round(Number(rec.q) || 0)),
+            in_inventory: true
+          });
+        } else if (skuItem === rawCur && rawCur) {
+          const isStd = !isSpecialOrCustomSpec(specText || modelNo);
+          addCandidate({
+            sku: rawCur,
+            raw_spec: String(specText || modelNo || "").trim(),
+            desc: isStd ? "標準品" : "客製品",
+            is_standard: isStd,
+            stock_qty: 0,
+            in_inventory: false
+          });
+        }
+      });
+
+      const list = Array.from(outMap.values());
+      list.sort(compareSkuCandidatesDesktopRule);
+      return list;
+    }
+
+    function getStockInfoFromSnapshot(snap, modelNo, specText = "", partNumber = "") {
+      const bySku = (snap && snap.bySku) || {};
+      const bySpec = (snap && snap.bySpec) || {};
+      const modDate = (snap && snap.formattedModDate)
+        || formatStockModDateTaiwan(snap?.updatedAtIso, snap?.updatedAtDisplay || quoteFinanceSettings?.stock_updated_at || "");
+
+      const targetSku = String(partNumber || "").trim().toUpperCase();
+      if (targetSku) {
+        const nSku = normInventoryKey(targetSku);
+        const rec = nSku ? bySku[nSku] : null;
+        if (rec && typeof rec === "object") {
+          return {
+            sku: String(rec.s || targetSku).trim().toUpperCase(),
+            avail_qty: Math.max(0, Math.round(Number(rec.q) || 0)),
+            has_record: true,
+            matched_spec: String(rec.sp || "-").trim() || "-",
+            mod_date: modDate
+          };
+        }
+      }
+
+      const cands = getSkuCandidatesFromSnapshot(snap, modelNo, specText, targetSku);
+      const bestWithInv = cands.find(c => c.in_inventory);
+      if (bestWithInv) {
+        return {
+          sku: bestWithInv.sku,
+          avail_qty: bestWithInv.stock_qty,
+          has_record: true,
+          matched_spec: bestWithInv.raw_spec || "-",
+          mod_date: modDate
+        };
+      }
+
+      const nModel = normInventoryKey(modelNo);
+      if (nModel && bySpec[nModel]) {
+        const hit = bySpec[nModel];
+        return {
+          sku: targetSku || String(hit.s || "-").trim().toUpperCase(),
+          avail_qty: Math.max(0, Math.round(Number(hit.q) || 0)),
+          has_record: true,
+          matched_spec: String(hit.sp || "-").trim() || "-",
+          mod_date: modDate
+        };
+      }
+
+      return {
+        sku: targetSku || (cands[0]?.sku || "-"),
+        avail_qty: 0,
+        has_record: false,
+        matched_spec: "",
+        mod_date: modDate
+      };
+    }
+
     window.__shihlinDataGateway = {
       getConfig: getGatewayConfig,
       saveConfig: saveGatewayConfig,
@@ -3682,45 +4039,43 @@ document.addEventListener("DOMContentLoaded", () => {
         const store = await ensureSeedLoaded();
         const bySku = invResp.by_sku && typeof invResp.by_sku === "object" ? invResp.by_sku : {};
         const bySpec = invResp.by_spec && typeof invResp.by_spec === "object" ? invResp.by_spec : {};
-        const normalizeSkuFn = window.__shihlinDataGateway.normalizeStandardSku;
-        const normKey = (text) => {
-          if (!text) return "";
-          let t = String(text).replace(/（/g, "(").replace(/）/g, ")").trim();
-          t = t.replace(/[\(（][^\)）]*[\u4e00-\u9fa5]+[^\)）]*[\)）]/g, "").trim();
-          t = t.replace(/[\(（][^\)）]*[\u4e00-\u9fa5]+.*$/g, "").trim();
-          return t.replace(/[^a-zA-Z0-9.]/g, "").toUpperCase();
+        const updatedAt = String(invResp.updated_at_display || "").trim() || "剛剛";
+        const updatedAtIso = String(invResp.updated_at_iso || "").trim();
+        const formattedModDate = formatStockModDateTaiwan(updatedAtIso, updatedAt);
+        const candidatesBySpec = buildInventoryCandidatesIndex(bySku, bySpec);
+        const snap = {
+          bySku,
+          bySpec,
+          candidatesBySpec,
+          updatedAtIso,
+          updatedAtDisplay: updatedAt,
+          formattedModDate
         };
+        saveInventorySnapshot(snap);
+
+        const normalizeSkuFn = window.__shihlinDataGateway.normalizeStandardSku;
         const resolveProdInventoryAndSku = (prod) => {
           if (!prod || typeof prod !== "object") return { hit: null, resolvedSku: "" };
+          const cands = getSkuCandidatesFromSnapshot(snap, prod.model_no, prod.spec, prod.sku);
+          const bestInv = cands.find(c => c.in_inventory);
+          if (bestInv) {
+            return {
+              hit: { q: bestInv.stock_qty, s: bestInv.sku, sp: bestInv.raw_spec },
+              resolvedSku: bestInv.sku
+            };
+          }
+          const nModel = normInventoryKey(prod.model_no);
+          if (nModel && bySpec[nModel]) {
+            const specHit = bySpec[nModel];
+            return { hit: specHit, resolvedSku: normalizeSkuFn(prod.model_no, specHit.s || prod.sku) };
+          }
           const stdOldSku = normalizeSkuFn(prod.model_no, prod.sku);
-          const nStdSku = normKey(stdOldSku);
+          const nStdSku = normInventoryKey(stdOldSku);
           if (nStdSku && bySku[nStdSku]) {
             const hit = bySku[nStdSku];
             return { hit, resolvedSku: normalizeSkuFn(prod.model_no, hit.s || stdOldSku) };
           }
-          const nModel = normKey(prod.model_no);
-          if (nModel && bySpec[nModel]) {
-            const specHit = bySpec[nModel];
-            const preferredSku = normalizeSkuFn(prod.model_no, specHit.s || stdOldSku);
-            const nPrefSku = normKey(preferredSku);
-            const exactSkuHit = (nPrefSku && bySku[nPrefSku]) ? bySku[nPrefSku] : specHit;
-            return { hit: exactSkuHit, resolvedSku: normalizeSkuFn(prod.model_no, exactSkuHit.s || preferredSku) };
-          }
-          if (nModel && bySku[nModel]) {
-            const hit = bySku[nModel];
-            return { hit, resolvedSku: normalizeSkuFn(prod.model_no, hit.s || stdOldSku) };
-          }
-          const nRawSku = normKey(prod.sku);
-          if (nRawSku && bySku[nRawSku]) {
-            const hit = bySku[nRawSku];
-            return { hit, resolvedSku: normalizeSkuFn(prod.model_no, hit.s || prod.sku) };
-          }
-          const nSpec = normKey(prod.spec);
-          if (nSpec && bySpec[nSpec]) {
-            const hit = bySpec[nSpec];
-            return { hit, resolvedSku: normalizeSkuFn(prod.model_no, hit.s || stdOldSku) };
-          }
-          return { hit: null, resolvedSku: stdOldSku };
+          return { hit: null, resolvedSku: cands[0]?.sku || stdOldSku };
         };
         let matchedCount = 0;
         const products = Array.isArray(store.products) ? store.products : [];
@@ -3751,12 +4106,17 @@ document.addEventListener("DOMContentLoaded", () => {
             }
           });
         });
-        const updatedAt = String(invResp.updated_at_display || "").trim() || "剛剛";
         if (!store.settings) store.settings = {};
         store.settings.stock_updated_at = updatedAt;
         persistLocalDelta(store);
         return { matchedCount, updatedAt, bySku, bySpec };
       },
+      getInventorySnapshot: () => loadInventorySnapshot(),
+      getSkuCandidatesForModel: (modelNo, specText = "", currentSku = "") =>
+        getSkuCandidatesFromSnapshot(loadInventorySnapshot(), modelNo, specText, currentSku),
+      getStockInfoForSku: (modelNo, specText = "", partNumber = "") =>
+        getStockInfoFromSnapshot(loadInventorySnapshot(), modelNo, specText, partNumber),
+      formatStockModDateTaiwan,
       getOgsmDailyReports: async (opts = {}) => {
         return await callCloudGatewayAction("get_ogsm_daily_reports", opts || {});
       },
@@ -8610,8 +8970,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // 更新當前畫面上已開啟報價單明細列之即時庫存數值與標準料號
   function refreshVisibleQuoteRowsStock(bySku = {}, bySpec = {}) {
-    const normalizeSkuFn = window.__shihlinDataGateway?.normalizeStandardSku
-      ? window.__shihlinDataGateway.normalizeStandardSku
+    const gw = window.__shihlinDataGateway;
+    const normalizeSkuFn = gw?.normalizeStandardSku
+      ? gw.normalizeStandardSku
       : ((m, s) => String(s || "").trim().toUpperCase());
     const normKey = (text) => {
       if (!text) return "";
@@ -8628,32 +8989,33 @@ document.addEventListener("DOMContentLoaded", () => {
       const specVal = mRow.dataset.spec || document.getElementById(`d-${itemId}-spec`)?.value || "";
       if (!modelVal && !skuVal) return;
 
-      const stdOldSku = normalizeSkuFn(modelVal, skuVal);
-      const nStdSku = normKey(stdOldSku);
-      const nModel = normKey(modelVal);
-      const nRawSku = normKey(skuVal);
-      const nSpec = normKey(specVal);
+      const cands = gw?.getSkuCandidatesForModel ? gw.getSkuCandidatesForModel(modelVal, specVal, skuVal) : [];
+      const customSku = String(mRow.dataset.customSku || "").trim().toUpperCase();
+      let resolvedSku = "";
 
-      let hit = null;
-      if (nStdSku && bySku[nStdSku]) {
-        hit = bySku[nStdSku];
-      } else if (nModel && bySpec[nModel]) {
-        const specHit = bySpec[nModel];
-        const prefSku = normalizeSkuFn(modelVal, specHit.s || stdOldSku);
-        const nPref = normKey(prefSku);
-        hit = (nPref && bySku[nPref]) ? bySku[nPref] : specHit;
-      } else if (nModel && bySku[nModel]) {
-        hit = bySku[nModel];
-      } else if (nRawSku && bySku[nRawSku]) {
-        hit = bySku[nRawSku];
-      } else if (nSpec && bySpec[nSpec]) {
-        hit = bySpec[nSpec];
+      if (customSku && cands.some(c => c.sku === customSku)) {
+        resolvedSku = customSku;
+      } else if (cands.length > 0 && cands.some(c => c.in_inventory)) {
+        resolvedSku = (cands.find(c => c.in_inventory) || cands[0]).sku;
+      } else {
+        const stdOldSku = normalizeSkuFn(modelVal, skuVal);
+        const nStdSku = normKey(stdOldSku);
+        const nModel = normKey(modelVal);
+        const nRawSku = normKey(skuVal);
+        const nSpec = normKey(specVal);
+        let hit = null;
+        if (nStdSku && bySku[nStdSku]) hit = bySku[nStdSku];
+        else if (nModel && bySpec[nModel]) hit = bySpec[nModel];
+        else if (nModel && bySku[nModel]) hit = bySku[nModel];
+        else if (nRawSku && bySku[nRawSku]) hit = bySku[nRawSku];
+        else if (nSpec && bySpec[nSpec]) hit = bySpec[nSpec];
+        resolvedSku = normalizeSkuFn(modelVal, (hit && hit.s) || stdOldSku) || (cands[0]?.sku || "");
       }
 
-      const resolvedSku = normalizeSkuFn(modelVal, (hit && hit.s) || stdOldSku);
       const skuHiddenEl = document.getElementById(`${itemId}-sku`);
       const skuTextEl = document.getElementById(`${itemId}-sku-text`);
       const skuWrapEl = document.getElementById(`${itemId}-sku-wrap`);
+      const mobileSwitchBtn = document.getElementById(`${itemId}-sku-switch-btn`);
       if (skuHiddenEl && resolvedSku) skuHiddenEl.value = resolvedSku;
       if (skuTextEl && skuWrapEl) {
         if (resolvedSku) {
@@ -8663,15 +9025,30 @@ document.addEventListener("DOMContentLoaded", () => {
           skuWrapEl.classList.add("hidden");
         }
       }
+      if (mobileSwitchBtn) {
+        mobileSwitchBtn.classList.toggle("hidden", cands.length <= 1);
+      }
 
-      if (!hit) return;
-
-      const qty = Number(hit.q) || 0;
-      mRow.dataset.stock = String(qty);
-      const stockInput = document.getElementById(`${itemId}-stock`);
-      if (stockInput) stockInput.value = `${qty.toLocaleString()} 台`;
-      const dStock = document.getElementById(`d-${itemId}-stock`);
-      if (dStock) dStock.textContent = `${qty.toLocaleString()}`;
+      const info = gw?.getStockInfoForSku ? gw.getStockInfoForSku(modelVal, specVal, resolvedSku) : null;
+      if (info && info.has_record) {
+        const qty = Number(info.avail_qty) || 0;
+        mRow.dataset.stock = String(qty);
+        const stockInput = document.getElementById(`${itemId}-stock`);
+        if (stockInput) stockInput.value = `${qty.toLocaleString()} 台`;
+        const dStock = document.getElementById(`d-${itemId}-stock`);
+        if (dStock) dStock.textContent = `${qty.toLocaleString()}`;
+      } else {
+        const nTarget = normKey(resolvedSku);
+        const fallbackHit = nTarget ? bySku[nTarget] : null;
+        if (fallbackHit) {
+          const qty = Number(fallbackHit.q) || 0;
+          mRow.dataset.stock = String(qty);
+          const stockInput = document.getElementById(`${itemId}-stock`);
+          if (stockInput) stockInput.value = `${qty.toLocaleString()} 台`;
+          const dStock = document.getElementById(`d-${itemId}-stock`);
+          if (dStock) dStock.textContent = `${qty.toLocaleString()}`;
+        }
+      }
     });
 
     const activeDesktopRow = document.querySelector("#quoteDesktopTableBody tr.active-row");
@@ -13236,6 +13613,193 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  let p1SkuMenuCloseCleanup = null;
+
+  function closeBannerSkuSwitchMenu() {
+    const menu = document.getElementById("p1SkuSwitchMenu");
+    if (menu) {
+      menu.classList.add("hidden");
+      menu.innerHTML = "";
+    }
+    if (typeof p1SkuMenuCloseCleanup === "function") {
+      p1SkuMenuCloseCleanup();
+      p1SkuMenuCloseCleanup = null;
+    }
+  }
+
+  // 切換指定報價列的選定料號，立即複製並連動更新該列可用數量與橫幅
+  function applyChosenSkuToItemRow(itemId, chosenSku, options = {}) {
+    if (!itemId || !chosenSku) return;
+    const cleanSku = String(chosenSku).trim().toUpperCase();
+    const mRow = document.getElementById(itemId);
+    const dRow = document.getElementById(`d-${itemId}`);
+    const model = document.getElementById(`d-${itemId}-model-input`)?.value.trim()
+      || document.getElementById(`${itemId}-code`)?.value.trim() || "";
+    const spec = getCellVal(document.getElementById(`d-${itemId}-spec`)).trim() || mRow?.dataset?.spec || "";
+
+    if (mRow) mRow.dataset.customSku = cleanSku;
+    const skuInput = document.getElementById(`${itemId}-sku`);
+    const skuText = document.getElementById(`${itemId}-sku-text`);
+    const skuWrap = document.getElementById(`${itemId}-sku-wrap`);
+    if (skuInput) skuInput.value = cleanSku;
+    if (skuText) skuText.textContent = cleanSku;
+    if (skuWrap) skuWrap.classList.remove("hidden");
+
+    const info = window.__shihlinDataGateway?.getStockInfoForSku
+      ? window.__shihlinDataGateway.getStockInfoForSku(model, spec, cleanSku)
+      : null;
+    const stockInput = document.getElementById(`${itemId}-stock`);
+    const dStock = document.getElementById(`d-${itemId}-stock`);
+    if (info && info.has_record) {
+      const qty = Math.max(0, Math.round(Number(info.avail_qty) || 0));
+      if (mRow) mRow.dataset.stock = String(qty);
+      if (stockInput) stockInput.value = `${qty.toLocaleString()} 台`;
+      if (dStock) dStock.textContent = `${qty.toLocaleString()}`;
+    } else {
+      if (mRow) mRow.dataset.stock = "";
+      if (stockInput) stockInput.value = "-";
+      if (dStock) dStock.textContent = "-";
+    }
+
+    const tipEl = document.getElementById("p1StockHoverTooltip");
+    if (tipEl) tipEl.classList.add("hidden");
+
+    if (!options.skipClipboard && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(cleanSku).catch(() => {});
+    }
+
+    if (dRow && dRow.classList.contains("active-row")) {
+      updateDesktopBannerForRow(dRow);
+      const copyBtn = document.getElementById("btnBannerCopySku");
+      if (copyBtn) {
+        copyBtn.textContent = `已切換: ${cleanSku}`;
+        setTimeout(() => {
+          const curBtn = document.getElementById("btnBannerCopySku");
+          if (curBtn && document.getElementById(`${itemId}-sku`)?.value === cleanSku) {
+            curBtn.textContent = `料號: ${cleanSku}`;
+          }
+        }, 1500);
+      }
+    }
+  }
+
+  // 展開電腦版橫幅「切換 (N)」多料號下拉選單（對齊電腦版 open_switch_menu）
+  function openBannerSkuSwitchMenu(anchorBtn, rowEl, itemId, candidates, currentSku) {
+    const menu = document.getElementById("p1SkuSwitchMenu");
+    if (!menu || !anchorBtn || !Array.isArray(candidates) || candidates.length === 0) return;
+
+    const wasOpenForBtn = !menu.classList.contains("hidden") && menu.dataset.anchorItem === itemId;
+    closeBannerSkuSwitchMenu();
+    if (wasOpenForBtn) return;
+
+    menu.dataset.anchorItem = itemId;
+    menu.innerHTML = candidates.map(c => {
+      const isSelected = c.sku === currentSku;
+      const stdText = c.is_standard ? "【標準品】" : "【客製/備註】";
+      const stdCls = c.is_standard ? "is-std" : "is-custom";
+      const stockText = c.stock_qty > 0 ? `[現貨: ${Number(c.stock_qty).toLocaleString()}]` : "[無現貨]";
+      const stockCls = c.stock_qty > 0 ? "has-stock" : "no-stock";
+      return `
+        <button type="button" class="p1-sku-switch-item ${isSelected ? "is-selected" : ""}" data-sku="${escapeHtml(c.sku)}" role="menuitem">
+          <span class="p1-sku-switch-left">
+            <span class="p1-sku-check-mark">${isSelected ? "✓" : ""}</span>
+            <span class="p1-sku-code-mono">${escapeHtml(c.sku)}</span>
+            <span class="p1-sku-std-tag ${stdCls}">${stdText}</span>
+            <span class="p1-sku-desc-text" title="${escapeHtml(c.raw_spec || c.desc || "")}">(${escapeHtml(c.desc || "")})</span>
+          </span>
+          <span class="p1-sku-stock-tag ${stockCls}">${stockText}</span>
+        </button>
+      `;
+    }).join("");
+
+    menu.querySelectorAll(".p1-sku-switch-item").forEach(btn => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const chosen = btn.getAttribute("data-sku") || "";
+        closeBannerSkuSwitchMenu();
+        if (chosen) applyChosenSkuToItemRow(itemId, chosen);
+      });
+    });
+
+    menu.classList.remove("hidden");
+    const rect = anchorBtn.getBoundingClientRect();
+    const menuRect = menu.getBoundingClientRect();
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - menuRect.width - 8));
+    let top = rect.bottom + 4;
+    if (top + menuRect.height > window.innerHeight - 8) {
+      top = Math.max(8, rect.top - menuRect.height - 4);
+    }
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+
+    const onOutsideClick = (ev) => {
+      if (!menu.contains(ev.target) && ev.target !== anchorBtn && !anchorBtn.contains(ev.target)) {
+        closeBannerSkuSwitchMenu();
+      }
+    };
+    const onEscKey = (ev) => {
+      if (ev.key === "Escape") closeBannerSkuSwitchMenu();
+    };
+    setTimeout(() => {
+      document.addEventListener("click", onOutsideClick);
+      document.addEventListener("keydown", onEscKey);
+    }, 0);
+    p1SkuMenuCloseCleanup = () => {
+      document.removeEventListener("click", onOutsideClick);
+      document.removeEventListener("keydown", onEscKey);
+    };
+  }
+
+  // 開啟手機端多料號切換視窗 (#skuModal)
+  function openMobileSkuSwitchModal(itemId) {
+    const modal = document.getElementById("skuModal");
+    const titleEl = document.getElementById("skuModalModelTitle");
+    const listEl = document.getElementById("skuModalList");
+    if (!modal || !listEl) return;
+
+    const mRow = document.getElementById(itemId);
+    const model = document.getElementById(`${itemId}-code`)?.value.trim()
+      || document.getElementById(`d-${itemId}-model-input`)?.value.trim() || "";
+    const spec = mRow?.dataset?.spec || getCellVal(document.getElementById(`d-${itemId}-spec`)).trim();
+    const currentSku = document.getElementById(`${itemId}-sku`)?.value.trim().toUpperCase() || "";
+    const cands = window.__shihlinDataGateway?.getSkuCandidatesForModel
+      ? window.__shihlinDataGateway.getSkuCandidatesForModel(model, spec, currentSku)
+      : [];
+
+    if (titleEl) titleEl.textContent = `型號：${model || "-"}`;
+    if (cands.length === 0) {
+      listEl.innerHTML = `<div style="padding:16px; text-align:center; color:var(--text-muted);">查無可切換之關聯料號</div>`;
+    } else {
+      listEl.innerHTML = cands.map(c => {
+        const isSelected = c.sku === currentSku;
+        const stdText = c.is_standard ? "【標準品】" : "【客製/備註】";
+        const stdCls = c.is_standard ? "is-std" : "is-custom";
+        const stockText = c.stock_qty > 0 ? `[現貨: ${Number(c.stock_qty).toLocaleString()}]` : "[無現貨]";
+        const stockCls = c.stock_qty > 0 ? "has-stock" : "no-stock";
+        return `
+          <button type="button" class="p1-sku-switch-item ${isSelected ? "is-selected" : ""}" data-sku="${escapeHtml(c.sku)}" style="border:1px solid var(--border-color);">
+            <span class="p1-sku-switch-left">
+              <span class="p1-sku-check-mark">${isSelected ? "✓" : ""}</span>
+              <span class="p1-sku-code-mono">${escapeHtml(c.sku)}</span>
+              <span class="p1-sku-std-tag ${stdCls}">${stdText}</span>
+              <span class="p1-sku-desc-text">(${escapeHtml(c.desc || "")})</span>
+            </span>
+            <span class="p1-sku-stock-tag ${stockCls}">${stockText}</span>
+          </button>
+        `;
+      }).join("");
+
+      listEl.querySelectorAll(".p1-sku-switch-item").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const chosen = btn.getAttribute("data-sku") || "";
+          modal.classList.add("hidden");
+          if (chosen) applyChosenSkuToItemRow(itemId, chosen);
+        });
+      });
+    }
+    modal.classList.remove("hidden");
+  }
+
   // 更新電腦版第 2 排選取明細橫幅與動作按鈕 (100% 還原 _QuotationApp gui_page1.py update_banner_for_row)
   function updateDesktopBannerForRow(rowEl) {
     const badge = document.getElementById("activeRowBadge");
@@ -13243,6 +13807,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const clearBtn = document.getElementById("btnClearActiveRow");
     const tableBody = document.getElementById("quoteDesktopTableBody");
 
+    closeBannerSkuSwitchMenu();
     if (tableBody) {
       tableBody.querySelectorAll("tr").forEach(tr => tr.classList.remove("active-row"));
     }
@@ -13294,8 +13859,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const itemId = rowEl.getAttribute("data-itemid");
     const model = document.getElementById(`d-${itemId}-model-input`)?.value.trim() || document.getElementById(`${itemId}-code`)?.value.trim() || "";
     const spec = getCellVal(document.getElementById(`d-${itemId}-spec`)).trim();
-    const sku = document.getElementById(`${itemId}-sku`)?.value.trim() || "";
+    const sku = document.getElementById(`${itemId}-sku`)?.value.trim().toUpperCase() || "";
     const isOrder = !document.getElementById(`${itemId}-order-badge`)?.classList.contains("hidden");
+    const candidates = (model && window.__shihlinDataGateway?.getSkuCandidatesForModel)
+      ? window.__shihlinDataGateway.getSkuCandidatesForModel(model, spec, sku)
+      : [];
+    const activeSku = sku || (candidates[0]?.sku || "");
 
     const displayModel = model || "(未填寫型號)";
     const displaySpec = spec && spec !== "-" ? (spec.length > 22 ? spec.slice(0, 22) + "..." : spec) : "(無規格)";
@@ -13310,8 +13879,14 @@ document.addEventListener("DOMContentLoaded", () => {
       if (isOrder) {
         html += `<span class="banner-order-badge">訂購品</span>`;
       }
-      if (sku) {
-        html += `<button type="button" class="banner-sku-copy-btn" id="btnBannerCopySku" title="點擊複製料號: ${escapeHtml(sku)}">料號: ${escapeHtml(sku)}</button>`;
+      if (activeSku) {
+        html += `<button type="button" class="banner-sku-copy-btn" id="btnBannerCopySku" title="點擊複製料號: ${escapeHtml(activeSku)}">料號: ${escapeHtml(activeSku)}</button>`;
+      } else if (model) {
+        html += `<button type="button" class="banner-sku-missing-btn" title="雲端料號對照資料中無此型號的對應料號" disabled>無此料號</button>`;
+      }
+      if (candidates.length > 1) {
+        const swapSvg = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>`;
+        html += `<button type="button" class="banner-sku-switch-btn" id="btnBannerSwitchSku" title="此型號共有 ${candidates.length} 組關聯料號，點擊展開選單切換">${swapSvg}<span>切換 (${candidates.length})</span></button>`;
       }
       html += `<button type="button" class="banner-icon-action-btn" id="btnBannerMoveUpRow" title="將此明細向上移動一列 (亦可直接按住左側項次上下拖曳)">▲ 上移</button>`;
       html += `<button type="button" class="banner-icon-action-btn" id="btnBannerMoveDownRow" title="將此明細向下移動一列 (亦可直接按住左側項次上下拖曳)">▼ 下移</button>`;
@@ -13327,12 +13902,22 @@ document.addEventListener("DOMContentLoaded", () => {
       if (downBtn) downBtn.addEventListener("click", () => moveDesktopItemRow(rowEl, 1));
 
       const copySkuBtn = document.getElementById("btnBannerCopySku");
-      if (copySkuBtn && sku) {
+      if (copySkuBtn && activeSku) {
         copySkuBtn.addEventListener("click", () => {
-          navigator.clipboard.writeText(sku).then(() => {
-            copySkuBtn.textContent = "已複製!";
-            setTimeout(() => { copySkuBtn.textContent = `料號: ${sku}`; }, 1000);
+          const curSku = document.getElementById(`${itemId}-sku`)?.value.trim().toUpperCase() || activeSku;
+          navigator.clipboard.writeText(curSku).then(() => {
+            copySkuBtn.textContent = `已複製: ${curSku}`;
+            setTimeout(() => { copySkuBtn.textContent = `料號: ${curSku}`; }, 1500);
           });
+        });
+      }
+
+      const switchSkuBtn = document.getElementById("btnBannerSwitchSku");
+      if (switchSkuBtn && candidates.length > 1) {
+        switchSkuBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          const curSku = document.getElementById(`${itemId}-sku`)?.value.trim().toUpperCase() || activeSku;
+          openBannerSkuSwitchMenu(switchSkuBtn, rowEl, itemId, candidates, curSku);
         });
       }
 
@@ -13449,6 +14034,7 @@ document.addEventListener("DOMContentLoaded", () => {
               <span>庫存更新時間：<span class="stock-update-time-text">${escapeHtml(stockUpdatedAtText)}</span></span>
               <span id="${itemId}-sku-wrap" class="${skuVal ? '' : 'hidden'}">
                 ｜ 料號：<span id="${itemId}-sku-text" style="font-family:monospace;">${escapeHtml(skuVal)}</span>
+                <button type="button" class="mobile-sku-switch-btn hidden" id="${itemId}-sku-switch-btn">切換</button>
               </span>
             </div>
             <div class="stock-disclaimer-text">[注意] 庫存非即時數量，若庫存數量偏低或屬大手案件，請再次查詢確認實際庫存。</div>
@@ -13693,6 +14279,13 @@ document.addEventListener("DOMContentLoaded", () => {
   function setupItemRowEvents(itemId) {
     // 1. 手機端元件
     const mTitleBtn = document.getElementById(`${itemId}-title`);
+    const mSkuSwitchBtn = document.getElementById(`${itemId}-sku-switch-btn`);
+    if (mSkuSwitchBtn) {
+      mSkuSwitchBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openMobileSkuSwitchModal(itemId);
+      });
+    }
     const mCopyBtn = document.getElementById(`${itemId}-copy-btn`);
     const mRemoveBtn = document.getElementById(`${itemId}-remove`);
     const mDeliveryInput = document.getElementById(`${itemId}-delivery`);
@@ -13748,6 +14341,21 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         const dRow = document.getElementById(`d-${itemId}`);
         if (!kw) {
+          const mRowEmpty = document.getElementById(itemId);
+          if (mRowEmpty) {
+            delete mRowEmpty.dataset.customSku;
+            mRowEmpty.dataset.stock = "";
+          }
+          const skuInpEmpty = document.getElementById(`${itemId}-sku`);
+          if (skuInpEmpty) skuInpEmpty.value = "";
+          const skuWrapEmpty = document.getElementById(`${itemId}-sku-wrap`);
+          if (skuWrapEmpty) skuWrapEmpty.classList.add("hidden");
+          const mobileSwEmpty = document.getElementById(`${itemId}-sku-switch-btn`);
+          if (mobileSwEmpty) mobileSwEmpty.classList.add("hidden");
+          const dStockEmpty = document.getElementById(`d-${itemId}-stock`);
+          if (dStockEmpty) dStockEmpty.textContent = "";
+          const mStockEmpty = document.getElementById(`${itemId}-stock`);
+          if (mStockEmpty) mStockEmpty.value = "-";
           if (dRow) {
             dRow.dataset.catalogModel = "";
             updateDesktopBannerForRow(dRow);
@@ -16631,6 +17239,104 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     bindP3ModalEvents();
+    initQuoteStockHoverTooltip();
+  }
+
+  let p1StockTooltipBound = false;
+
+  // 報價單「可用數量」儲存格 0.3 秒極速黑底白字懸浮提示框（對齊電腦版 Instant ToolTip）
+  function initQuoteStockHoverTooltip() {
+    if (p1StockTooltipBound) return;
+    p1StockTooltipBound = true;
+
+    const tbody = document.getElementById("quoteDesktopTableBody");
+    const tipEl = document.getElementById("p1StockHoverTooltip");
+    const tableWrap = document.getElementById("quoteDesktopTableContainer");
+    if (!tbody || !tipEl) return;
+
+    let hoverTimer = null;
+    let activeCell = null;
+
+    const hideTooltip = () => {
+      if (hoverTimer) {
+        clearTimeout(hoverTimer);
+        hoverTimer = null;
+      }
+      activeCell = null;
+      tipEl.classList.add("hidden");
+    };
+
+    const showTooltipForCell = (td) => {
+      const tr = td.closest("tr.desktop-item-row");
+      if (!tr || tr.classList.contains("subtotal-divider-row")) return;
+      const itemId = tr.getAttribute("data-itemid");
+      if (!itemId) return;
+
+      const model = document.getElementById(`d-${itemId}-model-input`)?.value.trim()
+        || document.getElementById(`${itemId}-code`)?.value.trim() || "";
+      if (!model || model === "[小計]") return;
+
+      const spec = getCellVal(document.getElementById(`d-${itemId}-spec`)).trim()
+        || document.getElementById(itemId)?.dataset?.spec || "";
+      const sku = document.getElementById(`${itemId}-sku`)?.value.trim().toUpperCase() || "";
+
+      const gw = window.__shihlinDataGateway;
+      const info = gw?.getStockInfoForSku ? gw.getStockInfoForSku(model, spec, sku) : null;
+      const pnDisplay = (info && info.sku && info.sku !== "-") ? info.sku : (sku || "-");
+      const modDate = (info && info.mod_date) || (quoteFinanceSettings?.stock_updated_at || "-");
+
+      let tooltipText = "";
+      if (info && info.has_record && Number(info.avail_qty) > 0) {
+        tooltipText = `對應料號：${pnDisplay}\n對應規格：${info.matched_spec || "-"}\n更新日期：${modDate}`;
+      } else if (info && info.has_record && info.matched_spec) {
+        tooltipText = `對應料號：${pnDisplay}\n對應規格：${info.matched_spec}\n庫存狀態：目前數量為 0 或無成品倉庫存\n更新日期：${modDate}`;
+      } else {
+        tooltipText = `對應料號：${pnDisplay}\n目前雲端庫存資料，無此型號/料號\n庫存狀態：無庫存\n更新日期：${modDate}`;
+      }
+
+      tipEl.textContent = tooltipText;
+      tipEl.classList.remove("hidden");
+
+      const cellRect = td.getBoundingClientRect();
+      const tipRect = tipEl.getBoundingClientRect();
+      let left = cellRect.left + 8;
+      if (left + tipRect.width > window.innerWidth - 10) {
+        left = Math.max(10, window.innerWidth - tipRect.width - 10);
+      }
+      let top = cellRect.bottom + 6;
+      if (top + tipRect.height > window.innerHeight - 10) {
+        top = Math.max(10, cellRect.top - tipRect.height - 6);
+      }
+      tipEl.style.left = `${Math.round(left)}px`;
+      tipEl.style.top = `${Math.round(top)}px`;
+    };
+
+    tbody.addEventListener("mouseover", (e) => {
+      const td = e.target.closest(".cell-stock-td");
+      if (!td) return;
+      if (td === activeCell) return;
+      hideTooltip();
+      activeCell = td;
+      hoverTimer = setTimeout(() => {
+        if (activeCell === td) {
+          showTooltipForCell(td);
+        }
+      }, 300);
+    });
+
+    tbody.addEventListener("mouseout", (e) => {
+      const td = e.target.closest(".cell-stock-td");
+      if (!td) return;
+      if (e.relatedTarget && td.contains(e.relatedTarget)) return;
+      hideTooltip();
+    });
+
+    if (tableWrap) {
+      tableWrap.addEventListener("scroll", hideTooltip, { passive: true });
+    }
+    window.addEventListener("scroll", hideTooltip, { passive: true });
+    window.addEventListener("resize", hideTooltip);
+    document.addEventListener("mousedown", hideTooltip);
   }
 
   async function openProductModal() {
@@ -16717,10 +17423,26 @@ document.addEventListener("DOMContentLoaded", () => {
     const price = parseFloat(prod.dealer_price) || 0;
     const spec = prod.spec || prod.series || "";
     const rawSku = prod.sku || "";
-    const sku = window.__shihlinDataGateway?.normalizeStandardSku
-      ? window.__shihlinDataGateway.normalizeStandardSku(model, rawSku)
+    const gw = window.__shihlinDataGateway;
+
+    const mRowPre = document.getElementById(itemId);
+    if (mRowPre) delete mRowPre.dataset.customSku;
+
+    const candidates = (model && gw?.getSkuCandidatesForModel)
+      ? gw.getSkuCandidatesForModel(model, spec, rawSku)
+      : [];
+    const defaultCand = candidates[0] || null;
+    const fallbackSku = gw?.normalizeStandardSku
+      ? gw.normalizeStandardSku(model, rawSku)
       : rawSku;
-    const stockQty = prod.stock_qty !== undefined && prod.stock_qty !== null ? Number(prod.stock_qty) : 0;
+    const sku = defaultCand ? defaultCand.sku : fallbackSku;
+
+    const stockInfo = (model && gw?.getStockInfoForSku)
+      ? gw.getStockInfoForSku(model, spec, sku)
+      : null;
+    const stockQty = (stockInfo && stockInfo.has_record)
+      ? Math.max(0, Math.round(Number(stockInfo.avail_qty) || 0))
+      : (prod.stock_qty !== undefined && prod.stock_qty !== null ? Number(prod.stock_qty) : 0);
     const isOrder = Boolean(prod.is_order_item);
     const isSpecial = Boolean(prod.is_special);
 
@@ -16730,6 +17452,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const skuInput = document.getElementById(`${itemId}-sku`);
     const skuWrap = document.getElementById(`${itemId}-sku-wrap`);
     const skuText = document.getElementById(`${itemId}-sku-text`);
+    const mobileSwitchBtn = document.getElementById(`${itemId}-sku-switch-btn`);
     const stockInput = document.getElementById(`${itemId}-stock`);
     const dealerPriceInput = document.getElementById(`${itemId}-dealer-price`);
     const copyBtn = document.getElementById(`${itemId}-copy-btn`);
@@ -16765,6 +17488,9 @@ document.addEventListener("DOMContentLoaded", () => {
       } else {
         skuWrap.classList.add("hidden");
       }
+    }
+    if (mobileSwitchBtn) {
+      mobileSwitchBtn.classList.toggle("hidden", candidates.length <= 1);
     }
     if (stockInput) stockInput.value = `${stockQty.toLocaleString()} 台`;
     if (dealerPriceInput) dealerPriceInput.value = price > 0 ? `$${price.toLocaleString()}` : "-";
@@ -22508,8 +23234,37 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-09）｜修復個人牌價表過多導致公司發行牌價表遭截斷只剩 10 筆之問題</span>
-        <span class="help-changelog-tag">最新版本・公用牌價表獨立查詢修正</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-09）｜新增報價單庫存 0.3 秒懸浮資訊與多料號切換功能並移除重複文字收合選單按鈕</span>
+        <span class="help-changelog-tag">最新版本・庫存提示與多料號切換對齊電腦版</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>庫存懸浮資訊與多料號切換對齊電腦版</strong>：網頁版原先滑鼠停在「可用數量」欄位不會顯示對應料號、規格與更新日期，且同型號共用多組料號時缺少切換選單；部分多料號型號預設挑選順序亦未套用電腦版「現貨最多 ➔ 標準品 ➔ 系列標準後綴」規則。<br>
+          2. <strong>精簡重複收合選單按鈕</strong>：頂部標題列與報價各子頁原本並存多顆文字「收合選單」按鈕，保留最左側四方格純圖示按鈕後移除重複文字鈕以釋放版面空間。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.2.8</code>；於 <code>window.__shihlinDataGateway</code> 新增庫存明細快照與電腦版一致候選排序函式（<code>compareSkuCandidatesDesktopRule</code>、<code>getSkuCandidatesForModel</code>、<code>getStockInfoForSku</code>、<code>formatStockModDateTaiwan</code>）；新增 <code>initQuoteStockHoverTooltip</code>（0.3 秒黑底白字懸浮框）、<code>applyChosenSkuToItemRow</code>、<code>openBannerSkuSwitchMenu</code> 與 <code>openMobileSkuSwitchModal</code>；更新 <code>updateDesktopBannerForRow</code> 顯示紅框 <code>切換 (N)</code> 按鈕與即時連動庫存。<br>
+          2. <code>web/index.html</code>：移除頂部與報價子頁重複文字「收合選單」按鈕（完整保留 <code>#btnAppLauncher</code>、「收合抬頭」與「所屬業務」標籤），新增 <code>#p1StockHoverTooltip</code> 與 <code>#p1SkuSwitchMenu</code> 容器，並同步資源參數至 <code>?v=20261209_v1_2_8</code>。<br>
+          3. <code>web/css/style.css</code> 與 <code>web/sw.js</code>：新增黑底白字懸浮提示、<code>切換 (N)</code> 粉底紅框鈕與多料號選單之深淺雙模樣式，並更新 <code>CACHE_NAME</code> 至 <code>shihlin-fa-pwa-v1.2.8</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>防 XSS 與敏感欄位隔離</strong>：庫存懸浮資訊僅顯示成品倉庫存數、料號、規格與更新時間，嚴格排除經銷價、底價、成本與毛利；文字均經 <code>textContent</code> 或 <code>escapeHtml</code> 跳脫。<br>
+          2. <strong>本機快照安全上限與換品隔離</strong>：本機庫存快照（<code>shihlin_inventory_snapshot_v1</code>）限制上限 <code>20000</code> 筆防卡死；同一報價列更換型號時自動清除前品項的自選料號標記，防止舊料號殘留。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 目前網頁版多料號清單來自雲端 <code>L廠庫存數量報表</code>（<code>FG-LSMM</code>）與產品主檔；若未來需連同僅存在電腦版 <code>料號對照表.xlsx</code> 的零庫存備用料號一併納入，可於 <code>cloud_backend/cloud_gateway.gs</code> 擴充對照表讀取路由後串接至 <code>buildInventoryCandidatesIndex</code>。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.2.7（2026-12-09）｜修復個人牌價表過多導致公司發行牌價表遭截斷只剩 10 筆之問題</span>
+        <span class="help-changelog-tag">歷史版本・公用牌價表獨立查詢修正</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">
@@ -26664,6 +27419,13 @@ document.addEventListener("DOMContentLoaded", () => {
       const mCode = document.getElementById(`${itemId}-code`);
       const dCode = document.getElementById(`d-${itemId}-code`);
       const mTitleBtn = document.getElementById(`${itemId}-title`);
+    const mSkuSwitchBtn = document.getElementById(`${itemId}-sku-switch-btn`);
+    if (mSkuSwitchBtn) {
+      mSkuSwitchBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openMobileSkuSwitchModal(itemId);
+      });
+    }
       if (mCode) mCode.value = cleanVal;
       if (dCode) dCode.value = cleanVal;
       if (mTitleBtn) {

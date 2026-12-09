@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261209_v1_2_7" />
+  <link rel="stylesheet" href="css/style.css?v=20261209_v1_2_8" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -28,17 +28,10 @@
   <header class="office-title-bar">
     <div class="brand-wrapper">
       <!-- 微軟四方格應用程式啟動按鈕 (App Launcher Button) -->
-      <button id="btnAppLauncher" class="launcher-btn" type="button" title="開啟系統功能選單" aria-label="系統功能選單">
+      <button id="btnAppLauncher" class="launcher-btn" type="button" title="展開或收合左側功能選單" aria-label="展開或收合左側功能選單">
         <svg class="icon-svg" style="width:20px; height:20px;" viewBox="0 0 24 24">
           <path d="M4 4h7v7H4V4zm9 0h7v7h-7V4zm-9 9h7v7H4v-7zm9 0h7v7h-7v-7z" />
         </svg>
-      </button>
-      <button id="btnToggleMainSidebar" class="desktop-sidebar-toggle-btn" type="button" title="展開或收合左側功能選單"
-        aria-label="展開或收合左側功能選單">
-        <svg class="icon-svg" style="width:16px; height:16px;" viewBox="0 0 24 24">
-          <path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z" />
-        </svg>
-        <span id="lblToggleMainSidebar">收合選單</span>
       </button>
       <span class="brand-title">士林電機 FA 業務系統</span>
     </div>
@@ -591,12 +584,9 @@
         <div id="quoteDraftSection" class="quote-draft-container">
           <form id="draftForm" onsubmit="return false;">
 
-            <!-- 電腦端 _QuotationApp 頂部 45px 工具列 (對齊 1050px：左側收合選單 / 右側收合抬頭) -->
+            <!-- 電腦端 _QuotationApp 頂部工具列 (右側收合抬頭) -->
             <div class="pyside-top-toggle-bar quote-desktop-only">
               <div class="pyside-top-toggle-inner">
-                <button type="button" id="btnToggleSidebar" class="btn-pyside-subtle" title="展開或收合左側功能選單">
-                  <span>收合選單</span>
-                </button>
                 <button type="button" id="btnToggleHeaderCompact" class="btn-pyside-subtle" title="展開或收合報價單基本資料">
                   <span id="headerToggleIcon"></span>
                   <span id="headerToggleLabel">收合抬頭</span>
@@ -968,12 +958,6 @@
            子分頁 B：報價單管理 (100% 還原 _QuotationApp gui_page3.py 與附圖 3)
            ==================================================================== -->
         <div id="quoteHistorySection" class="hidden pyside-page-wrapper">
-          <div class="pyside-top-toggle-bar">
-            <button type="button" class="btn-pyside-subtle btn-toggle-sidebar-any" title="展開或收合左側功能選單">
-              <span>收合選單</span>
-            </button>
-          </div>
-
           <!-- 第一列：搜尋列 (關鍵字、報價日期區間、顯示全部、搜尋、清除) -->
           <div class="pyside-p3-search-bar">
             <label for="inputSearchQuoteHistory" class="pyside-p3-label">關鍵字:</label>
@@ -1077,12 +1061,6 @@
            子分頁 C：手機報價 / 手機草稿覆核區 (100% 還原 _QuotationApp gui_page8_drafts.py 與附圖 2)
            ==================================================================== -->
         <div id="quoteDraftsInboxSection" class="hidden pyside-page-wrapper">
-          <div class="pyside-top-toggle-bar">
-            <button type="button" class="btn-pyside-subtle btn-toggle-sidebar-any" title="展開或收合左側功能選單">
-              <span>收合選單</span>
-            </button>
-          </div>
-
           <!-- 標題列：左側手機草稿覆核區 / 右側最後同步時間 + 重新整理按鈕 -->
           <div class="pyside-p2-header-bar">
             <div class="pyside-p2-title">
@@ -1144,12 +1122,6 @@
            子分頁 D：歷史單價分析 (100% 還原 _QuotationApp gui_page2.py 與附圖 5)
            ==================================================================== -->
         <div id="quoteAnalysisSection" class="hidden pyside-page-wrapper">
-          <div class="pyside-top-toggle-bar">
-            <button type="button" class="btn-pyside-subtle btn-toggle-sidebar-any" title="展開或收合左側功能選單">
-              <span>收合選單</span>
-            </button>
-          </div>
-
           <!-- 上半部 GroupBox：產品歷史報價查詢 -->
           <fieldset class="pyside-groupbox pyside-full-groupbox">
             <legend class="pyside-groupbox-legend">產品歷史報價查詢</legend>
@@ -1225,9 +1197,6 @@
            ==================================================================== -->
         <div id="quoteSpecialProductsSection" class="hidden pyside-page-wrapper">
           <div class="pyside-top-toggle-bar">
-            <button type="button" class="btn-pyside-subtle btn-toggle-sidebar-any" title="展開或收合左側功能選單">
-              <span>收合選單</span>
-            </button>
             <span id="specialProductOwnerBadge" class="traffic-light-badge"
               style="font-size:12px; padding:3px 10px;">所屬業務：-</span>
           </div>
@@ -1380,12 +1349,6 @@
            子分頁 F：大數據分析 (100% 還原 _QuotationApp gui_dashboard.py 與附圖 4)
            ==================================================================== -->
         <div id="quoteDashboardSection" class="hidden pyside-page-wrapper">
-          <div class="pyside-top-toggle-bar">
-            <button type="button" class="btn-pyside-subtle btn-toggle-sidebar-any" title="展開或收合左側功能選單">
-              <span>收合選單</span>
-            </button>
-          </div>
-
           <!-- 1. 頂部青藍漸層橫幅：企業營運戰略駕駛艙 -->
           <div class="pyside-dash-banner">
             <span class="dash-banner-title">▌ 企業營運戰略駕駛艙</span>
@@ -1665,12 +1628,6 @@
            子分頁 G：客戶管理 (100% 還原 _QuotationApp gui_page4.py 與附圖 11)
            ==================================================================== -->
         <div id="quoteCustomersSection" class="hidden pyside-page-wrapper">
-          <div class="pyside-top-toggle-bar">
-            <button type="button" class="btn-pyside-subtle btn-toggle-sidebar-any" title="展開或收合左側功能選單">
-              <span>收合選單</span>
-            </button>
-          </div>
-
           <div class="pyside-p6-splitter">
             <!-- 左側：公司資料列表 (850 寬度比例) -->
             <div class="pyside-p6-left-pane">
@@ -1874,12 +1831,6 @@
            子分頁 H：系統設定 (100% 還原 _QuotationApp gui_page6.py 5 大子分頁與附圖 7, 8, 9, 10, 12)
            ==================================================================== -->
         <div id="quoteSettingsSection" class="hidden pyside-page-wrapper">
-          <div class="pyside-top-toggle-bar">
-            <button type="button" class="btn-pyside-subtle btn-toggle-sidebar-any" title="展開或收合左側功能選單">
-              <span>收合選單</span>
-            </button>
-          </div>
-
           <div class="pyside-tab-widget">
             <div class="pyside-tab-bar" id="quoteSettingsTabBar">
               <button type="button" class="pyside-tab-btn active" data-qset-tab="general">一般參數設定</button>
@@ -5129,17 +5080,21 @@
     </div>
   </div>
 
+  <!-- 報價單庫存極速懸浮資訊框與多料號切換選單 (v1.2.8) -->
+  <div id="p1StockHoverTooltip" class="p1-stock-hover-tooltip hidden" role="tooltip"></div>
+  <div id="p1SkuSwitchMenu" class="p1-sku-switch-menu hidden" role="menu"></div>
+
   <!-- 身分切換輕量通知浮動橫幅 -->
   <div id="authToastBanner" class="auth-toast-banner hidden"></div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261209_v1_2_7"></script>
+  <script src="js/app.js?v=20261209_v1_2_8"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261209_v1_2_7')
+        navigator.serviceWorker.register('./sw.js?v=20261209_v1_2_8')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

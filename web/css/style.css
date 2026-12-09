@@ -14762,3 +14762,231 @@ html[data-theme="dark"] .p3-status-total-won {
 .p3-detail-table td.is-center {
   text-align: center;
 }
+
+/* ==========================================================================
+   v1.2.8：庫存 0.3 秒黑底白字懸浮提示框、多料號切換按鈕與選單樣式
+   ========================================================================== */
+.pyside-top-toggle-inner {
+  justify-content: flex-end;
+}
+
+.p1-stock-hover-tooltip {
+  position: fixed;
+  z-index: 100020;
+  pointer-events: none;
+  max-width: 360px;
+  padding: 9px 12px;
+  border-radius: 6px;
+  background: #1e1e1e;
+  color: #ffffff;
+  border: 1px solid #3f3f46;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.38);
+  font-size: 0.84rem;
+  line-height: 1.55;
+  white-space: pre-line;
+  word-break: break-word;
+  font-variant-numeric: tabular-nums;
+}
+
+.p1-stock-hover-tooltip.hidden {
+  display: none !important;
+}
+
+.banner-sku-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #fff1f0;
+  border: 1px solid #ff7875;
+  border-radius: 4px;
+  padding: 4px 9px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #cf1322;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.banner-sku-switch-btn:hover {
+  background: #ffccc7;
+}
+
+.banner-sku-switch-btn svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+html[data-theme="dark"] .banner-sku-switch-btn {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(248, 113, 113, 0.65);
+  color: #fca5a5;
+}
+
+html[data-theme="dark"] .banner-sku-switch-btn:hover {
+  background: rgba(239, 68, 68, 0.3);
+}
+
+.banner-sku-missing-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--bg-subtle, #f5f5f5);
+  border: 1px solid var(--border-color, #d9d9d9);
+  border-radius: 4px;
+  padding: 4px 9px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-muted, #8c8c8c);
+  cursor: default;
+  flex-shrink: 0;
+}
+
+.p1-sku-switch-menu {
+  position: fixed;
+  z-index: 100018;
+  min-width: 320px;
+  max-width: min(520px, 94vw);
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--bg-card, #ffffff);
+  border: 1px solid var(--border-color, #d9d9d9);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+}
+
+.p1-sku-switch-menu.hidden {
+  display: none !important;
+}
+
+.p1-sku-switch-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 12px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-primary, #1f2328);
+  font-size: 0.84rem;
+  text-align: left;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.p1-sku-switch-item:hover {
+  background: rgba(24, 144, 255, 0.1);
+  color: var(--color-accent, #0067c0);
+}
+
+.p1-sku-switch-item.is-selected {
+  font-weight: 700;
+  background: rgba(0, 103, 192, 0.08);
+}
+
+html[data-theme="dark"] .p1-sku-switch-item.is-selected {
+  background: rgba(56, 189, 248, 0.16);
+}
+
+.p1-sku-switch-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.p1-sku-check-mark {
+  width: 14px;
+  text-align: center;
+  font-weight: 800;
+  color: var(--color-accent, #0067c0);
+  flex-shrink: 0;
+}
+
+.p1-sku-code-mono {
+  font-family: Consolas, monospace;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.p1-sku-std-tag {
+  font-size: 0.76rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.p1-sku-std-tag.is-std {
+  color: #0284c7;
+}
+
+.p1-sku-std-tag.is-custom {
+  color: #d97706;
+}
+
+html[data-theme="dark"] .p1-sku-std-tag.is-std {
+  color: #38bdf8;
+}
+
+html[data-theme="dark"] .p1-sku-std-tag.is-custom {
+  color: #fbbf24;
+}
+
+.p1-sku-desc-text {
+  color: var(--text-secondary, #57606a);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.p1-sku-stock-tag {
+  font-size: 0.78rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.p1-sku-stock-tag.has-stock {
+  color: #16a34a;
+}
+
+.p1-sku-stock-tag.no-stock {
+  color: var(--text-muted, #6e7781);
+}
+
+html[data-theme="dark"] .p1-sku-stock-tag.has-stock {
+  color: #4ade80;
+}
+
+.mobile-sku-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid #ff7875;
+  background: #fff1f0;
+  color: #cf1322;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mobile-sku-switch-btn.hidden {
+  display: none !important;
+}
+
+html[data-theme="dark"] .mobile-sku-switch-btn {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(248, 113, 113, 0.65);
+  color: #fca5a5;
+}

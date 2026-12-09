@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.2.6";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-09 17:18:00";
-  const SYSTEM_APP_RELEASE_NOTES = "報價單狀態追蹤與明細檢視表格支援自由拖曳調整欄寬、雙擊自動適配與本機記憶，並修復品項型號欄寬遭擠壓問題";
+  const SYSTEM_APP_VERSION = "v1.2.7";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-09 17:42:00";
+  const SYSTEM_APP_RELEASE_NOTES = "修復個人牌價表筆數過多導致公司發行牌價表遭截斷只剩 10 筆之查詢問題，讓公用產品獨立完整顯示";
 
   // 通行證安全暫存輔助函式：優先使用關閉分頁即清除之 sessionStorage，並自動無痛移轉既有 localStorage 通行證
   function getStoredGoogleAccessToken() {
@@ -1112,8 +1112,33 @@ document.addEventListener("DOMContentLoaded", () => {
       // 1. 產品搜尋（個人牌價表優先置頂；同型號不同價允許與公司發行牌價表並存）
       if (pathname === "/api/products" && upperMethod === "GET") {
         const qClean = (params.get("q") || "").trim().toLowerCase();
-        const limit = parseInt(params.get("limit") || "80", 10) || 80;
+        const rawLimit = parseInt(params.get("limit") || "80", 10);
+        const limit = Number.isFinite(rawLimit) ? Math.min(50000, Math.max(1, rawLimit)) : 80;
+        const onlyStandard = params.get("only_standard") === "true";
         const targetSales = normalizeSales(params.get("sales_name"));
+
+        let stdMatches = store.products;
+        if (qClean) {
+          stdMatches = store.products.filter(p =>
+            [p.model_no, p.spec, p.sku].some(v => String(v || "").toLowerCase().includes(qClean))
+          ).sort((a, b) => {
+            const am = String(a.model_no || "").toLowerCase();
+            const bm = String(b.model_no || "").toLowerCase();
+            const aRank = am === qClean ? 0 : (am.startsWith(qClean) ? 1 : 2);
+            const bRank = bm === qClean ? 0 : (bm.startsWith(qClean) ? 1 : 2);
+            if (aRank !== bRank) return aRank - bRank;
+            return am.localeCompare(bm);
+          });
+        } else {
+          stdMatches = [...store.products].sort((a, b) => (Number(b.stock_qty) || 0) - (Number(a.stock_qty) || 0));
+        }
+
+        // 產品管理頁僅查詢公用「公司發行牌價表」時，獨立回傳不受個人牌價表筆數扣除影響
+        if (onlyStandard) {
+          const stdOnlyRes = stdMatches.slice(0, limit).map(p => ({ ...p, is_special: 0, source_label: "公司發行牌價表" }));
+          return jsonResponse(stdOnlyRes);
+        }
+
         const stdPriceMap = new Map();
         const stdSpecMap = new Map();
         store.products.forEach(p => {
@@ -1148,23 +1173,8 @@ document.addEventListener("DOMContentLoaded", () => {
             is_order_item: Number(sp.is_order_item) ? 1 : 0
           }));
 
-        let stdMatches = store.products;
-        if (qClean) {
-          stdMatches = store.products.filter(p =>
-            [p.model_no, p.spec, p.sku].some(v => String(v || "").toLowerCase().includes(qClean))
-          ).sort((a, b) => {
-            const am = String(a.model_no || "").toLowerCase();
-            const bm = String(b.model_no || "").toLowerCase();
-            const aRank = am === qClean ? 0 : (am.startsWith(qClean) ? 1 : 2);
-            const bRank = bm === qClean ? 0 : (bm.startsWith(qClean) ? 1 : 2);
-            if (aRank !== bRank) return aRank - bRank;
-            return am.localeCompare(bm);
-          });
-        } else {
-          stdMatches = [...store.products].sort((a, b) => (Number(b.stock_qty) || 0) - (Number(a.stock_qty) || 0));
-        }
-        // 整庫預載快取時同步回傳完整公司標準牌價表與全部個人牌價表，不再以 50 筆截斷
-        const remLimit = (!qClean && limit >= 1000) ? limit : Math.max(10, limit - spList.length);
+        // 確保個人牌價表筆數較多時，公用產品仍保留至少 80 筆（不再被壓成 10 筆）
+        const remLimit = (!qClean && limit >= 1000) ? limit : Math.max(Math.min(limit, 80), limit - spList.length);
         const stdRes = stdMatches.slice(0, remLimit).map(p => ({ ...p, is_special: 0, source_label: "公司發行牌價表" }));
         return jsonResponse([...spList, ...stdRes]);
       }
@@ -20965,7 +20975,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     try {
       const [rProds, rSpecial, rDeact] = await Promise.all([
-        fetch(`/api/products?q=${encodeURIComponent(q)}&limit=500&sales_name=${encodeURIComponent(activeSales)}`),
+        fetch(`/api/products?q=${encodeURIComponent(q)}&limit=20000&only_standard=true&sales_name=${encodeURIComponent(activeSales)}`),
         fetch(`/api/special-products?sales_name=${encodeURIComponent(activeSales)}&include_archived=false`),
         fetch(`/api/deactivated-special-products?sales_name=${encodeURIComponent(activeSales)}`)
       ]);
@@ -22498,8 +22508,35 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-09）｜報價單狀態追蹤與明細檢視表格支援自由拖曳調整欄寬與雙擊自動適配</span>
-        <span class="help-changelog-tag">最新版本・彈窗表格欄寬可調與本機記憶</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-09）｜修復個人牌價表過多導致公司發行牌價表遭截斷只剩 10 筆之問題</span>
+        <span class="help-changelog-tag">最新版本・公用牌價表獨立查詢修正</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>修復公用產品只剩 10 筆之 Bug</strong>：產品管理頁原以 <code>limit=500</code> 呼叫合併查詢 <code>/api/products</code> 後再濾掉個人牌價表，而查詢底層優先扣除個人牌價表筆數並僅保底 <code>10</code> 筆公用產品。當帳號擁有超過 500 筆個人差異品項時，公用「公司發行牌價表」額度會被完全吃光而只顯示 10 筆。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.2.7</code>；於內建 <code>/api/products</code> 攔截路由新增 <code>only_standard=true</code> 獨立公用產品查詢分支與 <code>limit</code> 安全上限攔截（<code>1 ~ 50000</code>），並將一般搜尋公用產品保底額度提升至最多 <code>80</code> 筆；更新 <code>searchStandardProductsInMgmt</code> 改以 <code>only_standard=true&amp;limit=20000</code> 獨立載入全部公用產品。<br>
+          2. <code>web/index.html</code> 與 <code>web/sw.js</code>：同步資源與 Service Worker 快取版號至 <code>v1.2.7</code>（<code>?v=20261209_v1_2_7</code>）。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>業務資料隔離與分頁保護</strong>：<code>only_standard=true</code> 僅回傳公司共用標準牌價表，絕不跨帳號洩漏個人牌價表；查詢筆數強制受 <code>1 ~ 50000</code> 上下限保護，前端表格維持每頁 50 筆分頁渲染。<br>
+          2. <strong>差異比對與上傳規則不變</strong>：既有的 <code>importProductsBatchScoped</code> 與電腦版 <code>dialog_pwa_cloud_sync.py</code> 僅將差異品項匯入個人牌價表之邏輯完全維持原狀。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 產品管理頁下方「公司發行牌價表」專責讀取公用標準品，未來若調整該頁查詢接口請務必保留 <code>only_standard=true</code> 參數以免再次受個人牌價筆數排擠。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.2.6（2026-12-09）｜報價單狀態追蹤與明細檢視表格支援自由拖曳調整欄寬與雙擊自動適配</span>
+        <span class="help-changelog-tag">歷史版本・彈窗表格欄寬可調與本機記憶</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

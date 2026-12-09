@@ -8312,6 +8312,7 @@ html[data-theme="dark"] .pyside-p5-chart-box {
   grid-template-columns: 1.75fr 1fr;
   gap: 14px;
   flex: 1;
+  align-items: stretch;
 }
 
 .pyside-p7-splitter {
@@ -8335,6 +8336,17 @@ html[data-theme="dark"] .pyside-p5-chart-box {
   flex-direction: column;
   gap: 6px;
   min-width: 0;
+  min-height: 0;
+}
+
+.pyside-p6-right-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pyside-p6-right-pane > .pyside-full-groupbox:last-child {
+  margin-bottom: 0;
 }
 
 .pyside-pane-section-title {

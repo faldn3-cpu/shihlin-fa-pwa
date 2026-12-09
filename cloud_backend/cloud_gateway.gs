@@ -2652,6 +2652,83 @@ function normalizeInventoryKeyGas(text) {
   return t;
 }
 
+function isCustomOrOrderSpecGas(text) {
+  if (!text) return false;
+  return /專用|客製|特定|致茂|盛隆|玖鼎|請改訂|停產|加工|保密|替代|樣品|廢止|訂購品/.test(String(text));
+}
+
+function extractLnmPureModelGas(text) {
+  if (!text) return "";
+  var s = String(text).trim();
+  var spaceIdx = s.indexOf(" ");
+  var parenMatch = s.match(/[\(（]/);
+  var parenIdx = parenMatch ? parenMatch.index : -1;
+  var cutIdx = -1;
+  if (spaceIdx !== -1 && parenIdx !== -1) {
+    cutIdx = Math.min(spaceIdx, parenIdx);
+  } else if (spaceIdx !== -1) {
+    cutIdx = spaceIdx;
+  } else if (parenIdx !== -1) {
+    cutIdx = parenIdx;
+  }
+  if (cutIdx > 0) {
+    var pure = s.slice(0, cutIdx).trim();
+    if (pure && pure !== s) return pure;
+  }
+  return "";
+}
+
+function getInverterSeriesAndStdFlagGas(specText, skuText) {
+  var specUpper = String(specText || "").trim().toUpperCase();
+  var skuUpper = String(skuText || "").trim().toUpperCase();
+  var seriesList = ["SS2", "SA3", "SF3", "SE3", "SC3", "SL3"];
+  var matched = "";
+  for (var i = 0; i < seriesList.length; i++) {
+    var s = seriesList[i];
+    if (specUpper.indexOf(s) === 0 || skuUpper.indexOf("LNK" + s) === 0) {
+      matched = s;
+      break;
+    }
+  }
+  if (!matched) return { series: "", isStandard: false };
+  var mClean = specUpper.replace(/[\(（].*?[\)）]/g, "").trim();
+  var afterK = "";
+  var kIdx = mClean.lastIndexOf("K");
+  if (kIdx !== -1) {
+    afterK = mClean.slice(kIdx + 1).replace(/[-\/\s]/g, "").trim();
+  }
+  var isStd = (afterK === "" || afterK === "T" || afterK === "F" || afterK === "G" || afterK === "S");
+  return { series: matched, isStandard: isStd };
+}
+
+function getInverterSuffixRankGas(skuUpper, series, isStandard) {
+  if (!isStandard || !series) return 0;
+  var s = String(skuUpper || "").trim().toUpperCase();
+  if (series === "SS2") {
+    if (s.slice(-3) === "K28") return 0;
+    if (s.slice(-2) === "KT" || s.slice(-1) === "K") return 1;
+    return 2;
+  }
+  if (s.slice(-1) === "K" && s.slice(-2) !== "KT" && s.slice(-3) !== "K28") return 0;
+  if (s.slice(-2) === "KT" || s.slice(-3) === "K28") return 1;
+  return 2;
+}
+
+function compareInventoryCandidatesGas(a, b) {
+  var customA = isCustomOrOrderSpecGas(a.sp) ? 1 : 0;
+  var customB = isCustomOrOrderSpecGas(b.sp) ? 1 : 0;
+  if (customA !== customB) return customA - customB;
+
+  var infoA = getInverterSeriesAndStdFlagGas(a.sp, a.s);
+  var infoB = getInverterSeriesAndStdFlagGas(b.sp, b.s);
+  var rankA = getInverterSuffixRankGas(a.s, infoA.series, infoA.isStandard);
+  var rankB = getInverterSuffixRankGas(b.s, infoB.series, infoB.isStandard);
+  if (rankA !== rankB) return rankA - rankB;
+
+  if ((b.q || 0) !== (a.q || 0)) return (b.q || 0) - (a.q || 0);
+  return String(a.sp || "").length - String(b.sp || "").length;
+}
+
 function formatTwYmdDashGas(val) {
   if (!val) return "";
   if (val instanceof Date) {
@@ -2852,7 +2929,7 @@ function ensureOgsmSheetHeaders(sheet) {
  */
 function handleGetInventory(auth, req) {
   var cache = CacheService.getScriptCache();
-  var cacheKey = "inventory_fg_lsmm_v1";
+  var cacheKey = "inventory_fg_lsmm_v2";
   var forceRefresh = req && (req.force_refresh === true || req.force_refresh === "true");
   if (!forceRefresh) {
     var cached = cache.get(cacheKey);
@@ -2898,8 +2975,18 @@ function handleGetInventory(auth, req) {
   if (colQty === -1 && header.length >= 10) colQty = 9;
 
   var bySku = {};
-  var bySpec = {};
+  var specCandidates = {};
   var rowCount = 0;
+
+  var registerCandidate = function(normKey, candKey, qtyInt, sku, spec) {
+    if (!normKey) return;
+    if (!specCandidates[normKey]) specCandidates[normKey] = {};
+    if (!specCandidates[normKey][candKey]) {
+      specCandidates[normKey][candKey] = { q: qtyInt, s: sku, sp: spec };
+    } else {
+      specCandidates[normKey][candKey].q += qtyInt;
+    }
+  };
 
   for (var r = 1; r < data.length; r++) {
     var row = data[r];
@@ -2928,12 +3015,31 @@ function handleGetInventory(auth, req) {
         bySku[normSku].q += qtyInt;
       }
     }
-    if (normSpec) {
-      if (!bySpec[normSpec]) {
-        bySpec[normSpec] = { q: qtyInt, s: sku, sp: spec };
-      } else {
-        bySpec[normSpec].q += qtyInt;
+
+    var candKey = normSku || ("_NOSKU_" + r);
+    registerCandidate(normSpec, candKey, qtyInt, sku, spec);
+
+    if (sku.toUpperCase().indexOf("LNM") === 0) {
+      var pureLnm = extractLnmPureModelGas(spec);
+      if (pureLnm) {
+        registerCandidate(normalizeInventoryKeyGas(pureLnm), candKey, qtyInt, sku, pureLnm);
       }
+    }
+  }
+
+  var bySpec = {};
+  for (var nk in specCandidates) {
+    if (!Object.prototype.hasOwnProperty.call(specCandidates, nk)) continue;
+    var bucket = specCandidates[nk];
+    var list = [];
+    for (var ck in bucket) {
+      if (Object.prototype.hasOwnProperty.call(bucket, ck)) {
+        list.push(bucket[ck]);
+      }
+    }
+    if (list.length > 0) {
+      list.sort(compareInventoryCandidatesGas);
+      bySpec[nk] = list[0];
     }
   }
 

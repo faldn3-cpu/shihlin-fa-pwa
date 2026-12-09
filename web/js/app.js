@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.2.0";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-08 18:00:00";
-  const SYSTEM_APP_RELEASE_NOTES = "跨系統雙向串接工廠成品倉庫存（FG-LSMM）、業務日報表 OGSM（20 欄）與 CRM 客戶關係表單（26 欄），全面支援即時庫存查詢、報價關聯真實商機與安全附加寫回";
+  const SYSTEM_APP_VERSION = "v1.2.1";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-09 09:45:00";
+  const SYSTEM_APP_RELEASE_NOTES = "依據舊報價系統料號規範修正庫存多料號挑選與變頻器標準結尾（如 SS2 系列統一為 K28、SA3/SF3/SE3/SC3/SL3 統一為 K），並對齊客戶管理與客戶停用區雙視圖高度";
 
   // 通行證安全暫存輔助函式：優先使用關閉分頁即清除之 sessionStorage，並自動無痛移轉既有 localStorage 通行證
   function getStoredGoogleAccessToken() {
@@ -3532,11 +3532,49 @@ document.addEventListener("DOMContentLoaded", () => {
           force_refresh: Boolean(opts && opts.forceRefresh)
         });
       },
+      normalizeStandardSku: (modelNo, rawSku) => {
+        const skuOrig = String(rawSku || "").trim().toUpperCase();
+        if (!skuOrig) return "";
+        const mUpper = String(modelNo || "").trim().toUpperCase();
+        const seriesList = ["SS2", "SA3", "SF3", "SE3", "SC3", "SL3"];
+        let matchedSeries = "";
+        for (let i = 0; i < seriesList.length; i += 1) {
+          const s = seriesList[i];
+          if (mUpper.startsWith(s) || skuOrig.startsWith(`LNK${s}`)) {
+            matchedSeries = s;
+            break;
+          }
+        }
+        if (!matchedSeries) return skuOrig;
+
+        const mClean = mUpper.replace(/[\(（].*?[\)）]/g, "").trim();
+        let afterK = "";
+        const kIdx = mClean.lastIndexOf("K");
+        if (kIdx !== -1) {
+          afterK = mClean.slice(kIdx + 1).replace(/[-\/\s]/g, "").trim();
+        }
+        const isStandard = ["", "T", "F", "G", "S"].includes(afterK)
+          && (skuOrig.endsWith("KT") || skuOrig.endsWith("K28") || skuOrig.endsWith("K") || skuOrig.endsWith("T"));
+        if (!isStandard) return skuOrig;
+
+        if (matchedSeries === "SS2") {
+          if (skuOrig.endsWith("K28")) return skuOrig;
+          if (skuOrig.endsWith("KT")) return `${skuOrig.slice(0, -2)}K28`;
+          if (skuOrig.endsWith("K")) return `${skuOrig}28`;
+          if (skuOrig.endsWith("T")) return `${skuOrig.slice(0, -1)}K28`;
+          return `${skuOrig}K28`;
+        }
+        if (skuOrig.endsWith("KT")) return `${skuOrig.slice(0, -2)}K`;
+        if (skuOrig.endsWith("K28")) return `${skuOrig.slice(0, -3)}K`;
+        if (skuOrig.endsWith("T") && !skuOrig.endsWith("KT")) return `${skuOrig.slice(0, -1)}K`;
+        return skuOrig;
+      },
       applyCloudInventoryResult: async (invResp) => {
         if (!invResp || invResp.status !== "ok") return { matchedCount: 0, updatedAt: "" };
         const store = await ensureSeedLoaded();
         const bySku = invResp.by_sku && typeof invResp.by_sku === "object" ? invResp.by_sku : {};
         const bySpec = invResp.by_spec && typeof invResp.by_spec === "object" ? invResp.by_spec : {};
+        const normalizeSkuFn = window.__shihlinDataGateway.normalizeStandardSku;
         const normKey = (text) => {
           if (!text) return "";
           let t = String(text).replace(/（/g, "(").replace(/）/g, ")").trim();
@@ -3544,25 +3582,46 @@ document.addEventListener("DOMContentLoaded", () => {
           t = t.replace(/[\(（][^\)）]*[\u4e00-\u9fa5]+.*$/g, "").trim();
           return t.replace(/[^a-zA-Z0-9.]/g, "").toUpperCase();
         };
-        const matchEntry = (prod) => {
-          if (!prod || typeof prod !== "object") return null;
-          const nSku = normKey(prod.sku);
-          if (nSku && bySku[nSku]) return bySku[nSku];
+        const resolveProdInventoryAndSku = (prod) => {
+          if (!prod || typeof prod !== "object") return { hit: null, resolvedSku: "" };
+          const stdOldSku = normalizeSkuFn(prod.model_no, prod.sku);
+          const nStdSku = normKey(stdOldSku);
+          if (nStdSku && bySku[nStdSku]) {
+            const hit = bySku[nStdSku];
+            return { hit, resolvedSku: normalizeSkuFn(prod.model_no, hit.s || stdOldSku) };
+          }
           const nModel = normKey(prod.model_no);
-          if (nModel && bySpec[nModel]) return bySpec[nModel];
-          if (nModel && bySku[nModel]) return bySku[nModel];
+          if (nModel && bySpec[nModel]) {
+            const specHit = bySpec[nModel];
+            const preferredSku = normalizeSkuFn(prod.model_no, specHit.s || stdOldSku);
+            const nPrefSku = normKey(preferredSku);
+            const exactSkuHit = (nPrefSku && bySku[nPrefSku]) ? bySku[nPrefSku] : specHit;
+            return { hit: exactSkuHit, resolvedSku: normalizeSkuFn(prod.model_no, exactSkuHit.s || preferredSku) };
+          }
+          if (nModel && bySku[nModel]) {
+            const hit = bySku[nModel];
+            return { hit, resolvedSku: normalizeSkuFn(prod.model_no, hit.s || stdOldSku) };
+          }
+          const nRawSku = normKey(prod.sku);
+          if (nRawSku && bySku[nRawSku]) {
+            const hit = bySku[nRawSku];
+            return { hit, resolvedSku: normalizeSkuFn(prod.model_no, hit.s || prod.sku) };
+          }
           const nSpec = normKey(prod.spec);
-          if (nSpec && bySpec[nSpec]) return bySpec[nSpec];
-          return null;
+          if (nSpec && bySpec[nSpec]) {
+            const hit = bySpec[nSpec];
+            return { hit, resolvedSku: normalizeSkuFn(prod.model_no, hit.s || stdOldSku) };
+          }
+          return { hit: null, resolvedSku: stdOldSku };
         };
         let matchedCount = 0;
         const products = Array.isArray(store.products) ? store.products : [];
         products.forEach(p => {
           if (!p) return;
-          const hit = matchEntry(p);
+          const { hit, resolvedSku } = resolveProdInventoryAndSku(p);
+          if (resolvedSku) p.sku = resolvedSku;
           if (hit) {
             p.stock_qty = Number(hit.q) || 0;
-            if (!p.sku && hit.s) p.sku = String(hit.s).trim();
             matchedCount += 1;
           } else {
             p.stock_qty = 0;
@@ -3575,10 +3634,10 @@ document.addEventListener("DOMContentLoaded", () => {
           const arr = Array.isArray(spMap[owner]) ? spMap[owner] : [];
           arr.forEach(sp => {
             if (!sp) return;
-            const hit = matchEntry(sp);
+            const { hit, resolvedSku } = resolveProdInventoryAndSku(sp);
+            if (resolvedSku) sp.sku = resolvedSku;
             if (hit) {
               sp.stock_qty = Number(hit.q) || 0;
-              if (!sp.sku && hit.s) sp.sku = String(hit.s).trim();
             } else {
               sp.stock_qty = 0;
             }
@@ -8441,8 +8500,11 @@ document.addEventListener("DOMContentLoaded", () => {
     renderSelectedDateReportDetails();
   }
 
-  // 更新當前畫面上已開啟報價單明細列之即時庫存數值
+  // 更新當前畫面上已開啟報價單明細列之即時庫存數值與標準料號
   function refreshVisibleQuoteRowsStock(bySku = {}, bySpec = {}) {
+    const normalizeSkuFn = window.__shihlinDataGateway?.normalizeStandardSku
+      ? window.__shihlinDataGateway.normalizeStandardSku
+      : ((m, s) => String(s || "").trim().toUpperCase());
     const normKey = (text) => {
       if (!text) return "";
       let t = String(text).replace(/（/g, "(").replace(/）/g, ")").trim();
@@ -8458,10 +8520,42 @@ document.addEventListener("DOMContentLoaded", () => {
       const specVal = mRow.dataset.spec || document.getElementById(`d-${itemId}-spec`)?.value || "";
       if (!modelVal && !skuVal) return;
 
-      const hit = (normKey(skuVal) && bySku[normKey(skuVal)])
-        || (normKey(modelVal) && (bySpec[normKey(modelVal)] || bySku[normKey(modelVal)]))
-        || (normKey(specVal) && bySpec[normKey(specVal)])
-        || null;
+      const stdOldSku = normalizeSkuFn(modelVal, skuVal);
+      const nStdSku = normKey(stdOldSku);
+      const nModel = normKey(modelVal);
+      const nRawSku = normKey(skuVal);
+      const nSpec = normKey(specVal);
+
+      let hit = null;
+      if (nStdSku && bySku[nStdSku]) {
+        hit = bySku[nStdSku];
+      } else if (nModel && bySpec[nModel]) {
+        const specHit = bySpec[nModel];
+        const prefSku = normalizeSkuFn(modelVal, specHit.s || stdOldSku);
+        const nPref = normKey(prefSku);
+        hit = (nPref && bySku[nPref]) ? bySku[nPref] : specHit;
+      } else if (nModel && bySku[nModel]) {
+        hit = bySku[nModel];
+      } else if (nRawSku && bySku[nRawSku]) {
+        hit = bySku[nRawSku];
+      } else if (nSpec && bySpec[nSpec]) {
+        hit = bySpec[nSpec];
+      }
+
+      const resolvedSku = normalizeSkuFn(modelVal, (hit && hit.s) || stdOldSku);
+      const skuHiddenEl = document.getElementById(`${itemId}-sku`);
+      const skuTextEl = document.getElementById(`${itemId}-sku-text`);
+      const skuWrapEl = document.getElementById(`${itemId}-sku-wrap`);
+      if (skuHiddenEl && resolvedSku) skuHiddenEl.value = resolvedSku;
+      if (skuTextEl && skuWrapEl) {
+        if (resolvedSku) {
+          skuTextEl.textContent = resolvedSku;
+          skuWrapEl.classList.remove("hidden");
+        } else {
+          skuWrapEl.classList.add("hidden");
+        }
+      }
+
       if (!hit) return;
 
       const qty = Number(hit.q) || 0;
@@ -8471,6 +8565,11 @@ document.addEventListener("DOMContentLoaded", () => {
       const dStock = document.getElementById(`d-${itemId}-stock`);
       if (dStock) dStock.textContent = `${qty.toLocaleString()}`;
     });
+
+    const activeDesktopRow = document.querySelector("#quoteDesktopTableBody tr.active-row");
+    if (activeDesktopRow && typeof updateDesktopBannerForRow === "function") {
+      updateDesktopBannerForRow(activeDesktopRow);
+    }
   }
 
   // 雲端同步 L廠成品倉庫存 (FG-LSMM)
@@ -11526,6 +11625,42 @@ document.addEventListener("DOMContentLoaded", () => {
     document.documentElement.style.setProperty("--quote-workspace-width", "100%");
   }
 
+  function syncP6CustomerTableHeight() {
+    const custSection = document.getElementById("quoteCustomersSection");
+    if (!custSection) return;
+    const custTable = document.getElementById("quoteCustMgmtTable");
+    const wrap = custTable ? custTable.closest(".pyside-full-table-wrap") : null;
+    if (!wrap) return;
+
+    const hStorageKey = "shihlin_quote_wrap_height_quoteCustMgmtTable";
+    const bannerEl = document.getElementById("p6DeactivatedBanner");
+    const isBannerVisible = Boolean(bannerEl && !bannerEl.classList.contains("hidden"));
+    const bannerOffset = isBannerVisible ? ((bannerEl.offsetHeight || 38) + 6) : 0;
+
+    if (window.innerWidth > 1080) {
+      const rawSavedH = parseInt(localStorage.getItem(hStorageKey) || "0", 10);
+      if (Number.isFinite(rawSavedH) && rawSavedH >= 180 && rawSavedH <= 2400) {
+        const adjH = Math.max(160, Math.min(2400, rawSavedH - bannerOffset));
+        wrap.style.flex = "none";
+        wrap.style.minHeight = "160px";
+        wrap.style.maxHeight = "none";
+        wrap.style.height = `${adjH}px`;
+      } else {
+        // 電腦雙欄預設模式：自動撐滿左側剩餘空間與右側卡片底部對齊，切換停用區時自動吸收黃色橫幅高度不跳動
+        wrap.style.flex = "1 1 0";
+        wrap.style.height = "0px";
+        wrap.style.minHeight = "240px";
+        wrap.style.maxHeight = "none";
+      }
+    } else {
+      wrap.style.flex = "none";
+      wrap.style.minHeight = "200px";
+      wrap.style.maxHeight = "none";
+      wrap.style.height = "360px";
+    }
+  }
+  window.__shihlinSyncP6TableHeight = syncP6CustomerTableHeight;
+
   function initQuoteWorkspaceBoundaryResizers() {
     const panelQuotes = document.getElementById("panelQuotes");
     if (!panelQuotes) return;
@@ -11542,30 +11677,33 @@ document.addEventListener("DOMContentLoaded", () => {
       const tableId = innerTable?.id || `quote_wrap_${idx}`;
       const hStorageKey = `shihlin_quote_wrap_height_${tableId}`;
 
-      // 去除會撐破整個視窗的 flex:1 與過大 min-height，改為可依需求拉長的獨立捲動高度（範圍限制於 120~2400px）
-      wrap.style.flex = "none";
-      wrap.style.minHeight = "120px";
-      wrap.style.maxHeight = "none";
-
-      if (!wrap.hasAttribute("data-default-height")) {
-        let defH = 380;
-        if (tableId === "quoteHistoryTable") defH = Math.max(280, Math.min(520, window.innerHeight - 230));
-        else if (tableId === "quoteDraftsTable") defH = Math.max(300, Math.min(540, window.innerHeight - 210));
-        else if (tableId === "quoteAnalysisTable") defH = 240;
-        else if (tableId === "quotePersonalProdMgmtTable") defH = 220;
-        else if (tableId === "quoteProdMgmtTable") defH = 340;
-        else if (tableId === "quoteCustMgmtTable") defH = Math.max(280, Math.min(480, window.innerHeight - 250));
-        else defH = parseInt(wrap.style.height, 10) || 220;
-        wrap.setAttribute("data-default-height", String(Math.round(defH)));
-      }
-
-      const rawSavedH = parseInt(localStorage.getItem(hStorageKey) || "0", 10);
-      if (Number.isFinite(rawSavedH) && rawSavedH >= 120) {
-        const clampedH = Math.max(120, Math.min(2400, rawSavedH));
-        wrap.style.height = `${clampedH}px`;
+      if (tableId === "quoteCustMgmtTable") {
+        syncP6CustomerTableHeight();
       } else {
-        const defH = parseInt(wrap.getAttribute("data-default-height") || "340", 10);
-        wrap.style.height = `${defH}px`;
+        // 去除會撐破整個視窗的 flex:1 與過大 min-height，改為可依需求拉長的獨立捲動高度（範圍限制於 120~2400px）
+        wrap.style.flex = "none";
+        wrap.style.minHeight = "120px";
+        wrap.style.maxHeight = "none";
+
+        if (!wrap.hasAttribute("data-default-height")) {
+          let defH = 380;
+          if (tableId === "quoteHistoryTable") defH = Math.max(280, Math.min(520, window.innerHeight - 230));
+          else if (tableId === "quoteDraftsTable") defH = Math.max(300, Math.min(540, window.innerHeight - 210));
+          else if (tableId === "quoteAnalysisTable") defH = 240;
+          else if (tableId === "quotePersonalProdMgmtTable") defH = 220;
+          else if (tableId === "quoteProdMgmtTable") defH = 340;
+          else defH = parseInt(wrap.style.height, 10) || 220;
+          wrap.setAttribute("data-default-height", String(Math.round(defH)));
+        }
+
+        const rawSavedH = parseInt(localStorage.getItem(hStorageKey) || "0", 10);
+        if (Number.isFinite(rawSavedH) && rawSavedH >= 120) {
+          const clampedH = Math.max(120, Math.min(2400, rawSavedH));
+          wrap.style.height = `${clampedH}px`;
+        } else {
+          const defH = parseInt(wrap.getAttribute("data-default-height") || "340", 10);
+          wrap.style.height = `${defH}px`;
+        }
       }
 
       if (wrap.getAttribute("data-height-handle-bound") === "true") return;
@@ -11573,7 +11711,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
       const hHandle = document.createElement("div");
       hHandle.className = "pyside-universal-height-handle";
-      hHandle.title = "上下拖曳可自由調整表格顯示筆數與高度（雙擊回復建議高度）";
+      hHandle.title = tableId === "quoteCustMgmtTable"
+        ? "上下拖曳可自由調整表格顯示筆數與高度（雙擊回復與右側卡片齊高）"
+        : "上下拖曳可自由調整表格顯示筆數與高度（雙擊回復建議高度）";
       hHandle.innerHTML = `<div class="drag-handle-grip"></div>`;
       wrap.insertAdjacentElement("afterend", hHandle);
 
@@ -11583,6 +11723,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const onMoveH = (e) => {
         const dy = e.clientY - startY;
         const newH = Math.max(120, Math.min(2400, startH + dy));
+        wrap.style.flex = "none";
         wrap.style.height = `${newH}px`;
       };
 
@@ -11590,7 +11731,14 @@ document.addEventListener("DOMContentLoaded", () => {
         document.body.style.cursor = "";
         document.removeEventListener("mousemove", onMoveH);
         document.removeEventListener("mouseup", onUpH);
-        const finalH = Math.max(120, Math.min(2400, wrap.offsetHeight || 340));
+        let finalH = Math.max(120, Math.min(2400, wrap.offsetHeight || 340));
+        if (tableId === "quoteCustMgmtTable") {
+          const bannerEl = document.getElementById("p6DeactivatedBanner");
+          const isBannerVis = Boolean(bannerEl && !bannerEl.classList.contains("hidden"));
+          if (isBannerVis) {
+            finalH = Math.min(2400, finalH + ((bannerEl.offsetHeight || 38) + 6));
+          }
+        }
         localStorage.setItem(hStorageKey, String(finalH));
       };
 
@@ -11604,12 +11752,24 @@ document.addEventListener("DOMContentLoaded", () => {
       });
 
       hHandle.addEventListener("dblclick", () => {
-        const defH = parseInt(wrap.getAttribute("data-default-height") || "340", 10);
-        const bestH = Math.max(180, Math.min(800, defH));
-        wrap.style.height = `${Math.round(bestH)}px`;
-        localStorage.setItem(hStorageKey, String(Math.round(bestH)));
+        if (tableId === "quoteCustMgmtTable") {
+          localStorage.removeItem(hStorageKey);
+          syncP6CustomerTableHeight();
+        } else {
+          const defH = parseInt(wrap.getAttribute("data-default-height") || "340", 10);
+          const bestH = Math.max(180, Math.min(800, defH));
+          wrap.style.height = `${Math.round(bestH)}px`;
+          localStorage.setItem(hStorageKey, String(Math.round(bestH)));
+        }
       });
     });
+
+    if (!window.__shihlinP6ResizeBound) {
+      window.__shihlinP6ResizeBound = true;
+      window.addEventListener("resize", () => {
+        syncP6CustomerTableHeight();
+      });
+    }
 
     setTimeout(updateRightBoundaryLinePosition, 60);
   }
@@ -16365,7 +16525,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const model = prod.model_no || "";
     const price = parseFloat(prod.dealer_price) || 0;
     const spec = prod.spec || prod.series || "";
-    const sku = prod.sku || "";
+    const rawSku = prod.sku || "";
+    const sku = window.__shihlinDataGateway?.normalizeStandardSku
+      ? window.__shihlinDataGateway.normalizeStandardSku(model, rawSku)
+      : rawSku;
     const stockQty = prod.stock_qty !== undefined && prod.stock_qty !== null ? Number(prod.stock_qty) : 0;
     const isOrder = Boolean(prod.is_order_item);
     const isSpecial = Boolean(prod.is_special);
@@ -18757,6 +18920,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (btnToggle) {
       const cnt = (p6DeactivatedListCache || []).length;
       btnToggle.textContent = isP6DeactivatedView ? "返回客戶列表" : `停用區 (${cnt})`;
+    }
+    if (typeof window.__shihlinSyncP6TableHeight === "function") {
+      requestAnimationFrame(() => window.__shihlinSyncP6TableHeight());
     }
   }
 
@@ -21236,7 +21402,36 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-08）｜跨系統雙向串接工廠成品倉庫存（FG-LSMM）、業務日報表 OGSM 與 CRM 客戶關係表單（次版號進位）</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-09）｜修正庫存多料號挑選、變頻器標準料號規則與客戶管理雙視圖高度對齊</span>
+        <span class="help-changelog-tag">最新版本・料號精準校正與排版一致性</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>修正同型號多料號造成之錯誤料號問題</strong>：例如 <code>SS2-023-0.4K</code> 同時存在訂購品（<code>LNKSS20230R4K</code>）與標準品（<code>LNKSS20230R4K28</code>）時，舊版可能帶出未含 <code>28</code> 尾碼的舊料號；本次完整移植舊報價系統的料號規則，優先選取標準品與系列標準尾碼。<br>
+          2. <strong>消除客戶管理「公司資料列表」與「客戶停用區」高度落差</strong>：切換至停用區顯示 30 天提醒橫幅時，列表框原本維持固定高度而使整排底部按鈕被往下推擠；本次改為與右側表單卡片等高對齊，切換視圖不再上下跳動。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>cloud_backend/cloud_gateway.gs</code>：新增 <code>isCustomOrOrderSpecGas</code>、<code>extractLnmPureModelGas</code>、<code>getInverterSeriesAndStdFlagGas</code> 與 <code>compareInventoryCandidatesGas</code>；調整 <code>handleGetInventory</code>（快取升至 <code>inventory_fg_lsmm_v2</code>）依單一料號獨立加總並按標準優先序輸出 <code>by_spec</code>。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.2.1</code>；新增 <code>normalizeStandardSku</code>、強化 <code>applyCloudInventoryResult</code>／<code>refreshVisibleQuoteRowsStock</code>／<code>applyProductToItemRow</code> 同步校正料號與即時更新上方複製鈕；新增 <code>syncP6CustomerTableHeight</code> 並串接 <code>initQuoteWorkspaceBoundaryResizers</code> 與 <code>updateCustDeactivatedUIState</code>。<br>
+          3. <code>web/css/style.css</code>、<code>web/index.html</code>、<code>web/sw.js</code>：補齊雙欄等高彈性配置，更新資源版本參數為 <code>20261209_v1_2_1</code> 與快取名稱 <code>shihlin-fa-pwa-v1.2.1</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>變頻器標準品結尾與客製保護</strong>：<code>SS2</code> 標準款統一正規化為 <code>K28</code> 結尾，<code>SA3/SF3/SE3/SC3/SL3</code> 標準款統一正規化為 <code>K</code> 結尾；凡 <code>K</code> 後帶有客製碼（如 <code>KP</code>、<code>K-A01</code>、<code>KH</code>）一律維持原料號不強改；不同料號庫存絕對禁止跨料號混加。<br>
+          2. <strong>高度參數安全夾限</strong>：客戶管理表格若曾手動調整高度，仍強制限制於 <code>160px ~ 2400px</code> 之間，雙擊拉桿可一鍵清空記憶回復自動等高對齊。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 管理員更新貼上新版 <code>cloud_gateway.gs</code> 並建立新版本部署後，建議按一次報價單上的「同步庫存」，即可重建新快取鍵 <code>inventory_fg_lsmm_v2</code> 與修正本機舊料號快取。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.2.0（2026-12-08）｜跨系統雙向串接工廠成品倉庫存（FG-LSMM）、業務日報表 OGSM 與 CRM 客戶關係表單（次版號進位）</span>
         <span class="help-changelog-tag">最新版本・庫存與 OGSM／CRM 雙向整合</span>
       </div>
       <div class="help-changelog-grid">

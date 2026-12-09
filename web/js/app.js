@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.2.5";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-09 16:45:00";
-  const SYSTEM_APP_RELEASE_NOTES = "報價單狀態追蹤視窗升級為與電腦版一致之逐品項狀態追蹤、部分取單試算、單品項失注原因與臨時加購品項功能";
+  const SYSTEM_APP_VERSION = "v1.2.6";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-09 17:18:00";
+  const SYSTEM_APP_RELEASE_NOTES = "報價單狀態追蹤與明細檢視表格支援自由拖曳調整欄寬、雙擊自動適配與本機記憶，並修復品項型號欄寬遭擠壓問題";
 
   // 通行證安全暫存輔助函式：優先使用關閉分頁即清除之 sessionStorage，並自動無痛移轉既有 localStorage 通行證
   function getStoredGoogleAccessToken() {
@@ -17698,8 +17698,8 @@ document.addEventListener("DOMContentLoaded", () => {
       : "");
 
     const modelCellHtml = actualExtra
-      ? `<input type="text" class="pyside-input p3-status-extra-model-input" list="p3ExtraItemModelList" placeholder="輸入型號或名稱..." value="${escapeHtml(itemModel)}" />`
-      : `<span class="p3-status-model-cell">${escapeHtml(itemModel || "-")}</span>`;
+      ? `<input type="text" class="pyside-input p3-status-extra-model-input" list="p3ExtraItemModelList" placeholder="輸入型號或名稱..." value="${escapeHtml(itemModel)}" title="${escapeHtml(itemModel)}" />`
+      : `<span class="p3-status-model-cell" title="${escapeHtml(itemModel || "-")}">${escapeHtml(itemModel || "-")}</span>`;
 
     const attrCellHtml = actualExtra
       ? `<span class="p3-status-extra-badge">臨時加購</span>`
@@ -17878,6 +17878,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       }
       recalculateP3StatusTotal();
+      syncP3ModalTableTotalWidth(document.getElementById("p3StatusItemsTable"));
     } catch (err) {
       if (tbody) {
         tbody.innerHTML = `<tr><td colspan="11" style="text-align:center; padding:20px; color:#dc2626;">讀取明細失敗：${escapeHtml(err.message)}</td></tr>`;
@@ -17934,16 +17935,17 @@ document.addEventListener("DOMContentLoaded", () => {
 
         return `
           <tr>
-            <td>${escapeHtml(model)}</td>
-            <td>${escapeHtml(spec)}</td>
+            <td title="${escapeHtml(model)}">${escapeHtml(model)}</td>
+            <td title="${escapeHtml(spec)}">${escapeHtml(spec)}</td>
             <td class="is-center">${escapeHtml(String(qty))}</td>
             <td class="is-num">${escapeHtml(unitPrice.toLocaleString())}</td>
             <td class="is-center">${escapeHtml(discStr)}</td>
             <td class="is-num">${escapeHtml(subAmt.toLocaleString())}</td>
-            <td>${escapeHtml(remark)}</td>
+            <td title="${escapeHtml(remark)}">${escapeHtml(remark)}</td>
           </tr>
         `;
       }).join("");
+      syncP3ModalTableTotalWidth(document.getElementById("p3DetailTable"));
     } catch (err) {
       if (infoBar) infoBar.textContent = `讀取錯誤: ${err.message}`;
       if (tbody) {
@@ -17952,10 +17954,222 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  const P3_MODAL_COL_WIDTH_PREFIX = "shihlin_p3_modal_col_widths_";
+  const P3_MODAL_COL_MIN_PX = 40;
+  const P3_MODAL_COL_MAX_PX = 640;
+
+  // 安全範圍攔截：防止 localStorage 欄寬參數遭竄改造成過寬或卡死
+  function clampP3ModalColWidth(val, fallback = 100) {
+    const num = Number(val);
+    if (!Number.isFinite(num) || num <= 0) {
+      return Math.round(Math.min(P3_MODAL_COL_MAX_PX, Math.max(P3_MODAL_COL_MIN_PX, Number(fallback) || 100)));
+    }
+    return Math.round(Math.min(P3_MODAL_COL_MAX_PX, Math.max(P3_MODAL_COL_MIN_PX, num)));
+  }
+
+  // 套用單欄精準寬度（獨立鎖定該欄像素，拉寬時不擠壓其他欄）
+  function applyP3ModalColWidth(th, widthPx) {
+    if (!th) return;
+    const safePx = clampP3ModalColWidth(widthPx, 100);
+    const wStr = `${safePx}px`;
+    th.style.width = wStr;
+    th.style.minWidth = wStr;
+    th.style.maxWidth = wStr;
+  }
+
+  // 同步加總彈窗表格總寬度以支援順暢水平捲動
+  function syncP3ModalTableTotalWidth(tableEl) {
+    if (!tableEl) return;
+    const thList = Array.from(tableEl.querySelectorAll("thead th"));
+    if (thList.length === 0) return;
+    let sumW = 0;
+    thList.forEach(th => {
+      const w = parseInt(th.style.width, 10) || th.offsetWidth || 100;
+      sumW += clampP3ModalColWidth(w, 100);
+    });
+    if (sumW > 0) {
+      tableEl.style.width = `${sumW}px`;
+      tableEl.style.minWidth = `${sumW}px`;
+    }
+  }
+
+  // 為「報價單狀態追蹤」與「報價單明細檢視」表格掛載獨立欄寬拖曳、雙擊適配與本機記憶
+  function initP3ModalTableColumnResizer(tableEl) {
+    if (!tableEl || !tableEl.id) return;
+    const storageKey = `${P3_MODAL_COL_WIDTH_PREFIX}${tableEl.id}`;
+
+    let savedWidths = {};
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") savedWidths = parsed;
+      }
+    } catch (e) {
+      savedWidths = {};
+    }
+
+    const measureTextPx = (txt, fontStr) => {
+      if (!txt) return 0;
+      if (!window.__shihlinMeasureCanvas) {
+        window.__shihlinMeasureCanvas = document.createElement("canvas");
+      }
+      const ctx = window.__shihlinMeasureCanvas.getContext("2d");
+      if (!ctx) return String(txt).length * 9;
+      ctx.font = fontStr || '14px "Microsoft JhengHei", "Segoe UI", sans-serif';
+      return ctx.measureText(String(txt)).width;
+    };
+
+    const saveTableWidths = () => {
+      const out = {};
+      tableEl.querySelectorAll("thead th.resizable-th").forEach(header => {
+        const k = header.getAttribute("data-p3-col");
+        const w = parseInt(header.style.width, 10) || header.offsetWidth;
+        if (k && w > 0) {
+          out[k] = clampP3ModalColWidth(w, 100);
+        }
+      });
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(out));
+      } catch (e) {}
+    };
+
+    const thList = Array.from(tableEl.querySelectorAll("thead th"));
+    thList.forEach((th, colIdx) => {
+      const colKey = th.getAttribute("data-p3-col") || `col_${colIdx}`;
+      th.setAttribute("data-p3-col", colKey);
+
+      const defaultW = parseInt(th.getAttribute("data-default-width") || th.style.width, 10) || 100;
+      if (!th.hasAttribute("data-default-width")) {
+        th.setAttribute("data-default-width", String(clampP3ModalColWidth(defaultW, 100)));
+      }
+      th.classList.add("resizable-th");
+
+      const initW = savedWidths[colKey] !== undefined
+        ? clampP3ModalColWidth(savedWidths[colKey], defaultW)
+        : clampP3ModalColWidth(defaultW, 100);
+      applyP3ModalColWidth(th, initW);
+
+      let resizer = th.querySelector(".col-resizer");
+      if (!resizer) {
+        resizer = document.createElement("span");
+        resizer.className = "col-resizer";
+        th.appendChild(resizer);
+      }
+      resizer.setAttribute("title", "拖曳調整欄寬；點兩下自動調整為最適寬度");
+
+      if (resizer.getAttribute("data-p3-resizer-bound") === "true") return;
+      resizer.setAttribute("data-p3-resizer-bound", "true");
+
+      const autoFitColumn = () => {
+        const headCells = Array.from(th.parentElement?.children || []);
+        const currentColIdx = headCells.indexOf(th);
+        if (currentColIdx < 0) return;
+
+        const thStyle = window.getComputedStyle(th);
+        const thFont = thStyle.font || `700 ${thStyle.fontSize || "13px"} ${thStyle.fontFamily || "Microsoft JhengHei"}`;
+        const headerText = (th.textContent || "").trim();
+        let maxW = measureTextPx(headerText, thFont) + 28;
+
+        const bodyRows = Array.from(tableEl.querySelectorAll("tbody tr"));
+        bodyRows.forEach(tr => {
+          const td = tr.cells[currentColIdx];
+          if (!td || td.colSpan > 1) return;
+
+          const inp = td.querySelector("input:not([type='hidden'])");
+          const sel = td.querySelector("select");
+          if (inp) {
+            const val = String(inp.value || inp.placeholder || "").trim();
+            if (!val) return;
+            const iStyle = window.getComputedStyle(inp);
+            const iFont = iStyle.font || `${iStyle.fontWeight || "400"} ${iStyle.fontSize || "14px"} ${iStyle.fontFamily || "Microsoft JhengHei"}`;
+            maxW = Math.max(maxW, measureTextPx(val, iFont) + 26);
+          } else if (sel && sel.selectedIndex >= 0) {
+            const val = String(sel.options[sel.selectedIndex]?.text || "").trim();
+            if (!val) return;
+            const sStyle = window.getComputedStyle(sel);
+            const sFont = sStyle.font || `${sStyle.fontWeight || "700"} ${sStyle.fontSize || "13px"} ${sStyle.fontFamily || "Microsoft JhengHei"}`;
+            maxW = Math.max(maxW, measureTextPx(val, sFont) + 38);
+          } else {
+            const span = td.querySelector("span");
+            const targetEl = span || td;
+            const val = String(targetEl.textContent || "").trim();
+            if (!val) return;
+            const cStyle = window.getComputedStyle(targetEl);
+            const cFont = cStyle.font || `${cStyle.fontWeight || "400"} ${cStyle.fontSize || "14px"} ${cStyle.fontFamily || "Microsoft JhengHei"}`;
+            maxW = Math.max(maxW, measureTextPx(val, cFont) + 22);
+          }
+        });
+
+        const bestW = clampP3ModalColWidth(Math.ceil(Math.max(52, Math.min(600, maxW))), defaultW);
+        applyP3ModalColWidth(th, bestW);
+        syncP3ModalTableTotalWidth(tableEl);
+        saveTableWidths();
+      };
+
+      const startDrag = (clientX) => {
+        const startX = clientX;
+        const startW = parseInt(th.style.width, 10) || th.getBoundingClientRect().width || defaultW;
+        resizer.classList.add("resizing");
+        document.body.style.cursor = "col-resize";
+
+        const handleMove = (moveClientX) => {
+          const dx = moveClientX - startX;
+          const nextW = clampP3ModalColWidth(startW + dx, startW);
+          applyP3ModalColWidth(th, nextW);
+          syncP3ModalTableTotalWidth(tableEl);
+        };
+
+        const onMouseMove = (ev) => handleMove(ev.clientX);
+        const onTouchMove = (ev) => {
+          if (ev.touches && ev.touches[0]) handleMove(ev.touches[0].clientX);
+        };
+
+        const stopDrag = () => {
+          resizer.classList.remove("resizing");
+          document.body.style.cursor = "";
+          document.removeEventListener("mousemove", onMouseMove);
+          document.removeEventListener("mouseup", stopDrag);
+          document.removeEventListener("touchmove", onTouchMove);
+          document.removeEventListener("touchend", stopDrag);
+          saveTableWidths();
+        };
+
+        document.addEventListener("mousemove", onMouseMove);
+        document.addEventListener("mouseup", stopDrag);
+        document.addEventListener("touchmove", onTouchMove, { passive: true });
+        document.addEventListener("touchend", stopDrag);
+      };
+
+      resizer.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        startDrag(e.clientX);
+      });
+
+      resizer.addEventListener("touchstart", (e) => {
+        if (!e.touches || !e.touches[0]) return;
+        e.stopPropagation();
+        startDrag(e.touches[0].clientX);
+      }, { passive: true });
+
+      resizer.addEventListener("dblclick", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        autoFitColumn();
+      });
+    });
+
+    syncP3ModalTableTotalWidth(tableEl);
+  }
+
   // 綁定報價單管理狀態追蹤與明細檢視對話框事件
   function bindP3ModalEvents() {
     if (p3ModalsBound) return;
     p3ModalsBound = true;
+
+    initP3ModalTableColumnResizer(document.getElementById("p3StatusItemsTable"));
+    initP3ModalTableColumnResizer(document.getElementById("p3DetailTable"));
 
     const statusModal = document.getElementById("p3StatusModal");
     const btnCloseStatus = document.getElementById("btnCloseP3StatusModal");
@@ -22284,8 +22498,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-09）｜報價單狀態追蹤視窗升級為與電腦版一致之逐品項追蹤與臨時加購功能</span>
-        <span class="help-changelog-tag">最新版本・雙端逐品項追蹤與部分取單一致化</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-09）｜報價單狀態追蹤與明細檢視表格支援自由拖曳調整欄寬與雙擊自動適配</span>
+        <span class="help-changelog-tag">最新版本・彈窗表格欄寬可調與本機記憶</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>修正「品項型號」欄寬遭擠壓</strong>：先前狀態追蹤表的「品項型號」欄位僅設定最小寬度而未鎖定初始寬度，導致開啟視窗時型號被擠成幾個字元無法辨識。<br>
+          2. <strong>補齊彈窗表格自由拖曳欄寬功能</strong>：狀態追蹤與明細檢視兩張彈窗表格先前固定寫死欄寬，當型號、規格或備註文字較長時無法像主報價表一樣自由拉寬查看。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.2.6</code>；新增獨立模組函式 <code>clampP3ModalColWidth</code>、<code>applyP3ModalColWidth</code>、<code>syncP3ModalTableTotalWidth</code> 與 <code>initP3ModalTableColumnResizer</code>（支援滑鼠／觸控拖曳、雙擊表頭分隔線自動依內容撐寬與記憶儲存），於 <code>bindP3ModalEvents</code> 掛載至 <code>#p3StatusItemsTable</code> 與 <code>#p3DetailTable</code>。<br>
+          2. <code>web/index.html</code>：設定 <code>#p3StatusItemsTable</code>「品項型號」初始寬度為 <code>190px</code>，調整 <code>#p3DetailTable</code> 預設欄寬，並同步更新資源版本參數至 <code>?v=20261209_v1_2_6</code>。<br>
+          3. <code>web/css/style.css</code> 與 <code>web/sw.js</code>：將兩張彈窗表格改為 <code>table-layout: fixed</code> 搭配彈性總寬度及黏性凍結表頭，強化拖曳手把高亮提示，並更新 <code>CACHE_NAME</code> 至 <code>shihlin-fa-pwa-v1.2.6</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>本機欄寬參數安全範圍攔截</strong>：透過 <code>clampP3ModalColWidth</code> 強制將讀取與儲存的每欄寬度限制於 <code>40px ~ 640px</code>，防止 <code>localStorage</code> 參數遭竄改或毀損而撐破版面或拖垮瀏覽器。<br>
+          2. <strong>主表欄寬引擎完全隔離</strong>：本次完全未更動既有的 <code>initQuoteColumnResizer</code>，避免影響新建報價單主表與管理清單既有欄寬設定與排序機制。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 兩張彈窗表格的欄寬記憶獨立儲存於 <code>shihlin_p3_modal_col_widths_p3StatusItemsTable</code> 與 <code>shihlin_p3_modal_col_widths_p3DetailTable</code>。<br>
+          2. 日後若於這兩張表格新增欄位，請務必在 HTML <code>&lt;th&gt;</code> 補上明確的 <code>style="width:...px;"</code> 初始寬度。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.2.5（2026-12-09）｜報價單狀態追蹤視窗升級為與電腦版一致之逐品項追蹤與臨時加購功能</span>
+        <span class="help-changelog-tag">歷史版本・雙端逐品項追蹤與部分取單一致化</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

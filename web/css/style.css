@@ -14418,9 +14418,21 @@ html[data-theme="dark"] .p3-status-radio-option:has(input:checked) {
 }
 
 .p3-status-items-table {
-  width: 100%;
+  table-layout: fixed;
+  width: auto;
+  min-width: 100%;
   border-collapse: collapse;
-  min-width: 860px;
+}
+
+.p3-status-items-table thead th,
+.p3-detail-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .p3-status-items-table th,
@@ -14428,6 +14440,10 @@ html[data-theme="dark"] .p3-status-radio-option:has(input:checked) {
   padding: 5px 6px;
   font-variant-numeric: tabular-nums;
   vertical-align: middle;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-sizing: border-box;
 }
 
 .p3-status-items-table td.is-center {
@@ -14710,13 +14726,32 @@ html[data-theme="dark"] .p3-status-total-won {
 }
 
 .p3-detail-table {
-  width: 100%;
+  table-layout: fixed;
+  width: auto;
+  min-width: 100%;
   border-collapse: collapse;
 }
 
 .p3-detail-table th,
 .p3-detail-table td {
   font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+.p3-status-items-table .col-resizer,
+.p3-detail-table .col-resizer {
+  width: 9px;
+}
+
+.p3-status-items-table .col-resizer:hover,
+.p3-status-items-table .col-resizer.resizing,
+.p3-detail-table .col-resizer:hover,
+.p3-detail-table .col-resizer.resizing {
+  background-color: var(--color-accent, #0067c0);
+  opacity: 0.75;
 }
 
 .p3-detail-table td.is-num {

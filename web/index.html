@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261209_v1_2_5" />
+  <link rel="stylesheet" href="css/style.css?v=20261209_v1_2_6" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -4279,7 +4279,7 @@
                 <tr>
                   <th style="width:40px; text-align:center;">#</th>
                   <th style="width:112px; text-align:center;">狀態</th>
-                  <th style="min-width:165px;">品項型號</th>
+                  <th style="width:190px;">品項型號</th>
                   <th style="width:68px; text-align:center;">報價數</th>
                   <th style="width:92px; text-align:right;">報價單價</th>
                   <th style="width:74px; text-align:center;">取單數</th>
@@ -4329,13 +4329,13 @@
           <table id="p3DetailTable" class="pyside-excel-table p3-detail-table">
             <thead>
               <tr>
-                <th style="width:150px;">型號</th>
-                <th style="width:230px;">規格</th>
-                <th style="width:65px; text-align:center;">數量</th>
-                <th style="width:110px; text-align:right;">歷史報價(未稅)</th>
+                <th style="width:180px;">型號</th>
+                <th style="width:260px;">規格</th>
+                <th style="width:68px; text-align:center;">數量</th>
+                <th style="width:116px; text-align:right;">歷史報價(未稅)</th>
                 <th style="width:80px; text-align:center;">折數(%)</th>
-                <th style="width:105px; text-align:right;">小計</th>
-                <th style="width:180px;">備註</th>
+                <th style="width:110px; text-align:right;">小計</th>
+                <th style="width:200px;">備註</th>
               </tr>
             </thead>
             <tbody id="p3DetailTableBody">
@@ -5133,13 +5133,13 @@
   <div id="authToastBanner" class="auth-toast-banner hidden"></div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261209_v1_2_5"></script>
+  <script src="js/app.js?v=20261209_v1_2_6"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261209_v1_2_5')
+        navigator.serviceWorker.register('./sw.js?v=20261209_v1_2_6')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

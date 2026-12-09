@@ -14112,3 +14112,367 @@ html[data-theme="dark"] .crm-source-pill {
   opacity: 0.65;
   pointer-events: none;
 }
+
+/* ==========================================================================
+   v1.2.4：報價單管理選取列 4 顆圖示按鈕與狀態／明細彈窗樣式
+   ========================================================================== */
+.p3-icon-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--border-color, #cccccc);
+  background: var(--bg-card, #ffffff);
+  color: var(--text-primary, #1f2328);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+
+.p3-icon-action-btn:hover {
+  transform: translateY(-1px);
+}
+
+.p3-icon-action-btn:active {
+  transform: translateY(0);
+}
+
+.p3-icon-action-btn svg {
+  width: 17px;
+  height: 17px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.p3-icon-action-btn.is-pending {
+  background: #ffffff;
+  color: #b45309;
+  border-color: #cbd5e1;
+}
+
+.p3-icon-action-btn.is-pending:hover {
+  background: #fdf2e9;
+  border-color: #f59e0b;
+}
+
+.p3-icon-action-btn.is-won {
+  background: #d5f5e3;
+  color: #15803d;
+  border-color: #86efac;
+}
+
+.p3-icon-action-btn.is-won:hover {
+  background: #bbf7d0;
+}
+
+.p3-icon-action-btn.is-lost {
+  background: #fadbd8;
+  color: #b91c1c;
+  border-color: #fca5a5;
+}
+
+.p3-icon-action-btn.is-lost:hover {
+  background: #fecaca;
+}
+
+.p3-icon-action-btn.is-ignored {
+  background: #e5e7e9;
+  color: #475569;
+  border-color: #cbd5e1;
+}
+
+.p3-icon-action-btn.is-ignored:hover {
+  background: #cbd5e1;
+}
+
+.p3-icon-action-btn.is-load {
+  background: #ffffff;
+  color: #2563eb;
+  border-color: #cbd5e1;
+}
+
+.p3-icon-action-btn.is-load:hover {
+  background: #eff6ff;
+  border-color: #60a5fa;
+}
+
+.p3-icon-action-btn.is-view {
+  background: #ffffff;
+  color: #0284c7;
+  border-color: #cbd5e1;
+}
+
+.p3-icon-action-btn.is-view:hover {
+  background: #f0f9ff;
+  border-color: #38bdf8;
+}
+
+.p3-icon-action-btn.is-delete {
+  background: #ffffff;
+  color: #dc2626;
+  border-color: #cbd5e1;
+}
+
+.p3-icon-action-btn.is-delete:hover {
+  background: #ffe6e6;
+  border-color: #ff4d4f;
+}
+
+html[data-theme="dark"] .p3-icon-action-btn {
+  border-color: #3f4654;
+}
+
+html[data-theme="dark"] .p3-icon-action-btn.is-pending {
+  background: rgba(251, 191, 36, 0.14);
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+html[data-theme="dark"] .p3-icon-action-btn.is-pending:hover {
+  background: rgba(251, 191, 36, 0.24);
+}
+
+html[data-theme="dark"] .p3-icon-action-btn.is-won {
+  background: rgba(34, 197, 94, 0.2);
+  color: #4ade80;
+  border-color: rgba(74, 222, 128, 0.5);
+}
+
+html[data-theme="dark"] .p3-icon-action-btn.is-won:hover {
+  background: rgba(34, 197, 94, 0.3);
+}
+
+html[data-theme="dark"] .p3-icon-action-btn.is-lost {
+  background: rgba(248, 113, 113, 0.2);
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.5);
+}
+
+html[data-theme="dark"] .p3-icon-action-btn.is-lost:hover {
+  background: rgba(248, 113, 113, 0.3);
+}
+
+html[data-theme="dark"] .p3-icon-action-btn.is-ignored {
+  background: rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.45);
+}
+
+html[data-theme="dark"] .p3-icon-action-btn.is-ignored:hover {
+  background: rgba(148, 163, 184, 0.3);
+}
+
+html[data-theme="dark"] .p3-icon-action-btn.is-load {
+  background: #282c35;
+  color: #60a5fa;
+}
+
+html[data-theme="dark"] .p3-icon-action-btn.is-load:hover {
+  background: rgba(59, 130, 246, 0.22);
+  border-color: #60a5fa;
+}
+
+html[data-theme="dark"] .p3-icon-action-btn.is-view {
+  background: #282c35;
+  color: #38bdf8;
+}
+
+html[data-theme="dark"] .p3-icon-action-btn.is-view:hover {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: #38bdf8;
+}
+
+html[data-theme="dark"] .p3-icon-action-btn.is-delete {
+  background: #282c35;
+  color: #f87171;
+}
+
+html[data-theme="dark"] .p3-icon-action-btn.is-delete:hover {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: #f87171;
+}
+
+/* 報價單狀態追蹤彈窗 */
+.p3-status-modal-content {
+  max-width: 560px;
+  width: 94%;
+}
+
+.p3-status-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.p3-status-quote-summary {
+  padding: 9px 12px;
+  border-radius: 6px;
+  background: var(--bg-subtle, #f1f3f6);
+  border: 1px solid var(--border-color, #e2e6ec);
+  color: var(--text-primary, #1f2328);
+  font-size: 0.88rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.p3-status-radio-group {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 560px) {
+  .p3-status-radio-group {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.p3-status-radio-option {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color, #e2e6ec);
+  background: var(--bg-card, #ffffff);
+  color: var(--text-primary, #1f2328);
+  font-size: 0.92rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.p3-status-radio-option:has(input:checked) {
+  border-color: var(--color-accent, #0067c0);
+  background: rgba(0, 103, 192, 0.08);
+  color: var(--color-accent, #0067c0);
+}
+
+html[data-theme="dark"] .p3-status-radio-option:has(input:checked) {
+  background: rgba(56, 189, 248, 0.16);
+}
+
+.p3-status-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--bg-subtle, #f1f3f6);
+  border: 1px solid var(--border-color, #e2e6ec);
+}
+
+.p3-status-field-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.p3-status-field-label {
+  min-width: 105px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-primary, #1f2328);
+}
+
+.p3-status-field-control {
+  flex: 1;
+  min-width: 180px;
+}
+
+.p3-status-memo-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.p3-status-memo-textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 88px;
+  line-height: 1.45;
+}
+
+.p3-status-modal-footer,
+.p3-detail-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.p3-status-save-btn {
+  background: #16a34a;
+  color: #ffffff;
+  border-color: #15803d;
+  font-weight: 700;
+}
+
+.p3-status-save-btn:hover {
+  background: #15803d;
+}
+
+/* 報價單明細檢視彈窗 */
+.p3-detail-modal-content {
+  max-width: 880px;
+  width: 95%;
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.p3-detail-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+  flex: 1;
+}
+
+.p3-detail-info-bar {
+  padding: 9px 12px;
+  border-radius: 6px;
+  background: var(--bg-subtle, #f1f3f6);
+  border: 1px solid var(--border-color, #e2e6ec);
+  color: var(--text-primary, #1f2328);
+  font-size: 0.9rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
+}
+
+.p3-detail-table-wrap {
+  flex: 1;
+  overflow: auto;
+  border: 1px solid var(--border-color, #e2e6ec);
+  border-radius: 6px;
+  background: var(--bg-card, #ffffff);
+}
+
+.p3-detail-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.p3-detail-table th,
+.p3-detail-table td {
+  font-variant-numeric: tabular-nums;
+}
+
+.p3-detail-table td.is-num {
+  text-align: right;
+  font-family: Consolas, monospace;
+}
+
+.p3-detail-table td.is-center {
+  text-align: center;
+}

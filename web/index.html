@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261209_v1_2_3" />
+  <link rel="stylesheet" href="css/style.css?v=20261209_v1_2_4" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -3980,11 +3980,11 @@
         <button type="button" id="btnCloseLineModal" class="btn-close">&times;</button>
       </div>
       <div class="modal-body" style="overflow:visible;">
-        <p style="font-size:0.82rem; color:var(--text-muted); margin-bottom:0.5rem; flex-shrink:0;">
-          您可以在此預覽或修改文字，確認後點擊「一鍵複製」。
+        <p style="font-size:0.84rem; color:var(--text-muted); margin-bottom:0.5rem; flex-shrink:0;">
+          您可以直接在此處修改文字，確認無誤後點擊「一鍵複製並關閉」：
         </p>
         <textarea id="lineQuoteText" class="line-quote-textarea"
-          style="width:100%; height:200px; padding:10px; font-family:monospace; font-size:0.88rem; border:1px solid var(--border-color); border-radius:8px; resize:vertical; background:var(--bg-input, #ffffff); color:var(--text-main);"></textarea>
+          style="width:100%; height:320px; padding:12px; font-family:var(--app-font-family, 'Microsoft JhengHei', sans-serif); font-size:0.95rem; line-height:1.55; tab-size:8; border:1px solid var(--border-color); border-radius:8px; resize:vertical; background:var(--bg-input, #ffffff); color:var(--text-main);"></textarea>
         <div style="display:flex; gap:0.75rem; margin-top:0.75rem; flex-shrink:0;">
           <button type="button" id="btnCancelLineQuote" class="btn btn-secondary" style="flex:1;">取消</button>
           <button type="button" id="btnCopyLineQuote" class="btn btn-line" style="flex:2;">一鍵複製並關閉</button>
@@ -4210,6 +4210,114 @@
           style="padding:8px 20px;">取消</button>
         <button type="button" id="btnExecuteDeleteConfirm" class="fluent-btn danger"
           style="padding:8px 20px; background:#ef4444; color:#ffffff;">移至垃圾桶</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 10. 報價單狀態追蹤對話框 (Modal) -->
+  <div id="p3StatusModal" class="modal hidden">
+    <div class="modal-content p3-status-modal-content">
+      <div class="modal-header">
+        <h3 style="margin:0; font-size:1.1rem; font-weight:700;">報價單狀態追蹤</h3>
+        <button type="button" id="btnCloseP3StatusModal" class="btn-close">&times;</button>
+      </div>
+      <div class="modal-body p3-status-modal-body">
+        <div id="p3StatusQuoteSummary" class="p3-status-quote-summary">-</div>
+
+        <div class="p3-status-radio-group" role="radiogroup" aria-label="報價單狀態">
+          <label class="p3-status-radio-option">
+            <input type="radio" name="p3StatusRadio" value="追蹤中" />
+            <span>追蹤中</span>
+          </label>
+          <label class="p3-status-radio-option">
+            <input type="radio" name="p3StatusRadio" value="已成交" />
+            <span>已取單</span>
+          </label>
+          <label class="p3-status-radio-option">
+            <input type="radio" name="p3StatusRadio" value="已失注" />
+            <span>失注</span>
+          </label>
+          <label class="p3-status-radio-option">
+            <input type="radio" name="p3StatusRadio" value="不跟進" />
+            <span>不跟進</span>
+          </label>
+        </div>
+
+        <div id="p3StatusWonSection" class="p3-status-section hidden">
+          <div class="p3-status-field-row">
+            <label for="p3StatusWonDate" class="p3-status-field-label">取單日期：</label>
+            <input type="date" id="p3StatusWonDate" class="pyside-input p3-status-field-control" />
+          </div>
+          <div class="p3-status-field-row">
+            <label for="p3StatusWonAmount" class="p3-status-field-label">未稅成交金額：</label>
+            <input type="number" id="p3StatusWonAmount" class="pyside-input p3-status-field-control" min="0" step="1" />
+          </div>
+        </div>
+
+        <div id="p3StatusLostSection" class="p3-status-section hidden">
+          <div class="p3-status-field-row">
+            <label for="p3StatusLostReasonSelect" class="p3-status-field-label">失注原因：</label>
+            <select id="p3StatusLostReasonSelect" class="pyside-input p3-status-field-control">
+              <option value="價格過高">價格過高</option>
+              <option value="規格不符">規格不符</option>
+              <option value="交期太長">交期太長</option>
+              <option value="對手搶單">對手搶單</option>
+              <option value="預算取消">預算取消</option>
+              <option value="其他">其他</option>
+            </select>
+          </div>
+          <div id="p3StatusLostCustomWrap" class="p3-status-field-row hidden">
+            <label for="p3StatusLostReasonCustom" class="p3-status-field-label">自訂原因：</label>
+            <input type="text" id="p3StatusLostReasonCustom" class="pyside-input p3-status-field-control"
+              placeholder="請輸入其他失注原因" />
+          </div>
+          <div class="p3-status-memo-wrap">
+            <label for="p3StatusLostMemo" class="p3-status-field-label">詳細說明：</label>
+            <textarea id="p3StatusLostMemo" class="pyside-input p3-status-memo-textarea" rows="4"
+              placeholder="請輸入失注詳細說明..."></textarea>
+          </div>
+        </div>
+
+        <div class="p3-status-modal-footer">
+          <button type="button" id="btnCancelP3StatusModal" class="fluent-btn secondary">取消</button>
+          <button type="button" id="btnSaveP3StatusModal" class="fluent-btn p3-status-save-btn">儲存狀態</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 11. 報價單明細檢視對話框 (Modal) -->
+  <div id="p3DetailModal" class="modal hidden">
+    <div class="modal-content p3-detail-modal-content">
+      <div class="modal-header">
+        <h3 style="margin:0; font-size:1.1rem; font-weight:700;">報價單明細檢視</h3>
+        <button type="button" id="btnCloseP3DetailModal" class="btn-close">&times;</button>
+      </div>
+      <div class="modal-body p3-detail-modal-body">
+        <div id="p3DetailInfoBar" class="p3-detail-info-bar">載入中...</div>
+        <div class="p3-detail-table-wrap">
+          <table id="p3DetailTable" class="pyside-excel-table p3-detail-table">
+            <thead>
+              <tr>
+                <th style="width:150px;">型號</th>
+                <th style="width:230px;">規格</th>
+                <th style="width:65px; text-align:center;">數量</th>
+                <th style="width:110px; text-align:right;">歷史報價(未稅)</th>
+                <th style="width:80px; text-align:center;">折數(%)</th>
+                <th style="width:105px; text-align:right;">小計</th>
+                <th style="width:180px;">備註</th>
+              </tr>
+            </thead>
+            <tbody id="p3DetailTableBody">
+              <tr>
+                <td colspan="7" style="text-align:center; padding:24px;">載入中...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="p3-detail-modal-footer">
+          <button type="button" id="btnConfirmCloseP3DetailModal" class="fluent-btn secondary">關閉</button>
+        </div>
       </div>
     </div>
   </div>
@@ -4995,13 +5103,13 @@
   <div id="authToastBanner" class="auth-toast-banner hidden"></div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261209_v1_2_3"></script>
+  <script src="js/app.js?v=20261209_v1_2_4"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261209_v1_2_3')
+        navigator.serviceWorker.register('./sw.js?v=20261209_v1_2_4')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

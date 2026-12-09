@@ -14299,20 +14299,25 @@ html[data-theme="dark"] .p3-icon-action-btn.is-delete:hover {
   border-color: #f87171;
 }
 
-/* 報價單狀態追蹤彈窗 */
+/* 報價單狀態追蹤彈窗 (v1.2.5 寬版品項級追蹤對齊電腦版) */
 .p3-status-modal-content {
-  max-width: 560px;
-  width: 94%;
+  max-width: 980px;
+  width: 95%;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
 }
 
 .p3-status-modal-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  overflow-y: auto;
+  flex: 1;
 }
 
 .p3-status-quote-summary {
-  padding: 9px 12px;
+  padding: 8px 12px;
   border-radius: 6px;
   background: var(--bg-subtle, #f1f3f6);
   border: 1px solid var(--border-color, #e2e6ec);
@@ -14320,12 +14325,14 @@ html[data-theme="dark"] .p3-icon-action-btn.is-delete:hover {
   font-size: 0.88rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
 .p3-status-radio-group {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
+  flex-shrink: 0;
 }
 
 @media (max-width: 560px) {
@@ -14339,7 +14346,7 @@ html[data-theme="dark"] .p3-icon-action-btn.is-delete:hover {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 9px 10px;
+  padding: 8px 10px;
   border-radius: 6px;
   border: 1px solid var(--border-color, #e2e6ec);
   background: var(--bg-card, #ffffff);
@@ -14364,10 +14371,254 @@ html[data-theme="dark"] .p3-status-radio-option:has(input:checked) {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px;
+  padding: 10px 12px;
   border-radius: 8px;
   background: var(--bg-subtle, #f1f3f6);
   border: 1px solid var(--border-color, #e2e6ec);
+  flex-shrink: 0;
+}
+
+.p3-status-section.hidden {
+  display: none !important;
+}
+
+.p3-status-won-section {
+  flex: 1;
+  min-height: 220px;
+  overflow: hidden;
+}
+
+.p3-status-date-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.p3-status-date-label {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-primary, #1f2328);
+}
+
+.p3-status-date-input {
+  width: auto;
+  min-width: 165px;
+}
+
+.p3-status-table-wrap {
+  flex: 1;
+  min-height: 180px;
+  max-height: 42vh;
+  overflow: auto;
+  border: 1px solid var(--border-color, #e2e6ec);
+  border-radius: 6px;
+  background: var(--bg-card, #ffffff);
+}
+
+.p3-status-items-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 860px;
+}
+
+.p3-status-items-table th,
+.p3-status-items-table td {
+  padding: 5px 6px;
+  font-variant-numeric: tabular-nums;
+  vertical-align: middle;
+}
+
+.p3-status-items-table td.is-center {
+  text-align: center;
+}
+
+.p3-status-items-table td.is-num {
+  text-align: right;
+  font-family: Consolas, monospace;
+}
+
+.p3-status-item-select {
+  width: 100%;
+  padding: 4px 6px;
+  border-radius: 5px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.p3-status-item-select.is-pending {
+  color: #2563eb;
+  background-color: rgba(52, 152, 219, 0.14);
+  border: 1px solid #3b82f6;
+}
+
+.p3-status-item-select.is-won {
+  color: #15803d;
+  background-color: rgba(46, 204, 113, 0.15);
+  border: 1px solid #22c55e;
+}
+
+.p3-status-item-select.is-lost {
+  color: #dc2626;
+  background-color: rgba(231, 76, 60, 0.15);
+  border: 1px solid #ef4444;
+}
+
+html[data-theme="dark"] .p3-status-item-select.is-pending {
+  color: #60a5fa;
+  background-color: rgba(59, 130, 246, 0.2);
+  border-color: rgba(96, 165, 250, 0.7);
+}
+
+html[data-theme="dark"] .p3-status-item-select.is-won {
+  color: #4ade80;
+  background-color: rgba(34, 197, 94, 0.2);
+  border-color: rgba(74, 222, 128, 0.7);
+}
+
+html[data-theme="dark"] .p3-status-item-select.is-lost {
+  color: #fca5a5;
+  background-color: rgba(239, 68, 68, 0.2);
+  border-color: rgba(248, 113, 113, 0.7);
+}
+
+.p3-status-model-cell {
+  font-weight: 600;
+  color: var(--text-primary, #1f2328);
+  word-break: break-word;
+}
+
+.p3-status-item-row.is-lost-row .p3-status-model-cell,
+.p3-status-item-row.is-lost-row .p3-status-extra-model-input {
+  text-decoration: line-through;
+  color: var(--text-muted, #94a3b8);
+}
+
+.p3-status-extra-model-input {
+  width: 100%;
+  padding: 4px 7px;
+  font-size: 0.84rem;
+}
+
+.p3-status-num-input {
+  width: 100%;
+  min-width: 56px;
+  padding: 4px 6px;
+  font-family: Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.p3-status-num-input.is-center {
+  text-align: center;
+}
+
+.p3-status-num-input.is-right {
+  text-align: right;
+}
+
+.p3-status-item-reason-select {
+  width: 100%;
+  padding: 4px 6px;
+  font-size: 0.82rem;
+}
+
+.p3-status-item-reason-select.hidden {
+  display: none !important;
+}
+
+.p3-status-extra-badge {
+  color: #d97706;
+  font-weight: 700;
+  font-size: 0.82rem;
+}
+
+html[data-theme="dark"] .p3-status-extra-badge {
+  color: #fbbf24;
+}
+
+.p3-status-orig-badge {
+  color: var(--text-secondary, #57606a);
+  font-size: 0.82rem;
+}
+
+.p3-status-del-row-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: #dc2626;
+  cursor: pointer;
+}
+
+.p3-status-del-row-btn:hover {
+  background: #ef4444;
+  color: #ffffff;
+}
+
+.p3-status-del-row-btn svg {
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.p3-status-won-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.p3-status-add-extra-btn {
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid #2563eb;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.p3-status-add-extra-btn:hover {
+  background: #1d4ed8;
+}
+
+.p3-status-total-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.p3-status-total-label {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text-primary, #1f2328);
+}
+
+.p3-status-total-won {
+  font-size: 1.18rem;
+  font-weight: 800;
+  color: #dc2626;
+  font-family: Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-theme="dark"] .p3-status-total-won {
+  color: #f87171;
 }
 
 .p3-status-field-row {
@@ -14398,7 +14649,7 @@ html[data-theme="dark"] .p3-status-radio-option:has(input:checked) {
 .p3-status-memo-textarea {
   width: 100%;
   resize: vertical;
-  min-height: 88px;
+  min-height: 70px;
   line-height: 1.45;
 }
 

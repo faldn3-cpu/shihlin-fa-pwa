@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261209_v1_2_4" />
+  <link rel="stylesheet" href="css/style.css?v=20261209_v1_2_5" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -4243,17 +4243,6 @@
           </label>
         </div>
 
-        <div id="p3StatusWonSection" class="p3-status-section hidden">
-          <div class="p3-status-field-row">
-            <label for="p3StatusWonDate" class="p3-status-field-label">取單日期：</label>
-            <input type="date" id="p3StatusWonDate" class="pyside-input p3-status-field-control" />
-          </div>
-          <div class="p3-status-field-row">
-            <label for="p3StatusWonAmount" class="p3-status-field-label">未稅成交金額：</label>
-            <input type="number" id="p3StatusWonAmount" class="pyside-input p3-status-field-control" min="0" step="1" />
-          </div>
-        </div>
-
         <div id="p3StatusLostSection" class="p3-status-section hidden">
           <div class="p3-status-field-row">
             <label for="p3StatusLostReasonSelect" class="p3-status-field-label">失注原因：</label>
@@ -4272,9 +4261,50 @@
               placeholder="請輸入其他失注原因" />
           </div>
           <div class="p3-status-memo-wrap">
-            <label for="p3StatusLostMemo" class="p3-status-field-label">詳細說明：</label>
-            <textarea id="p3StatusLostMemo" class="pyside-input p3-status-memo-textarea" rows="4"
-              placeholder="請輸入失注詳細說明..."></textarea>
+            <label id="lblP3StatusLostMemo" for="p3StatusLostMemo" class="p3-status-field-label">詳細說明：</label>
+            <textarea id="p3StatusLostMemo" class="pyside-input p3-status-memo-textarea" rows="3"
+              placeholder="請輸入詳細說明..."></textarea>
+          </div>
+        </div>
+
+        <div id="p3StatusWonSection" class="p3-status-section p3-status-won-section hidden">
+          <div class="p3-status-date-row">
+            <label for="p3StatusWonDate" class="p3-status-date-label">取單日期：</label>
+            <input type="date" id="p3StatusWonDate" class="pyside-input p3-status-date-input" />
+          </div>
+
+          <div class="p3-status-table-wrap">
+            <table id="p3StatusItemsTable" class="pyside-excel-table p3-status-items-table">
+              <thead>
+                <tr>
+                  <th style="width:40px; text-align:center;">#</th>
+                  <th style="width:112px; text-align:center;">狀態</th>
+                  <th style="min-width:165px;">品項型號</th>
+                  <th style="width:68px; text-align:center;">報價數</th>
+                  <th style="width:92px; text-align:right;">報價單價</th>
+                  <th style="width:74px; text-align:center;">取單數</th>
+                  <th style="width:96px; text-align:right;">成交單價</th>
+                  <th style="width:96px; text-align:right;">取單小計</th>
+                  <th style="width:116px; text-align:center;">失注原因</th>
+                  <th style="width:78px; text-align:center;">屬性</th>
+                  <th style="width:52px; text-align:center;">刪除</th>
+                </tr>
+              </thead>
+              <tbody id="p3StatusItemsBody">
+                <tr>
+                  <td colspan="11" style="text-align:center; padding:24px;">載入中...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <datalist id="p3ExtraItemModelList"></datalist>
+
+          <div class="p3-status-won-bottom">
+            <button type="button" id="btnP3AddExtraItem" class="p3-status-add-extra-btn">+ 新增臨時加購品項</button>
+            <div class="p3-status-total-wrap">
+              <span class="p3-status-total-label">未稅總取單金額：</span>
+              <span id="lblP3StatusTotalWon" class="p3-status-total-won">$ 0</span>
+            </div>
           </div>
         </div>
 
@@ -5103,13 +5133,13 @@
   <div id="authToastBanner" class="auth-toast-banner hidden"></div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261209_v1_2_4"></script>
+  <script src="js/app.js?v=20261209_v1_2_5"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261209_v1_2_4')
+        navigator.serviceWorker.register('./sw.js?v=20261209_v1_2_5')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.2.4";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-09 16:15:00";
-  const SYSTEM_APP_RELEASE_NOTES = "網頁版 LINE 報價格式與報價單管理選取列 4 顆圖示操作鈕（狀態追蹤／改版／檢視明細／刪除）對齊電腦版";
+  const SYSTEM_APP_VERSION = "v1.2.5";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-09 16:45:00";
+  const SYSTEM_APP_RELEASE_NOTES = "報價單狀態追蹤視窗升級為與電腦版一致之逐品項狀態追蹤、部分取單試算、單品項失注原因與臨時加購品項功能";
 
   // 通行證安全暫存輔助函式：優先使用關閉分頁即清除之 sessionStorage，並自動無痛移轉既有 localStorage 通行證
   function getStoredGoogleAccessToken() {
@@ -1583,10 +1583,86 @@ document.addEventListener("DOMContentLoaded", () => {
           target.is_won = st === "已成交" ? 1 : 0;
           target.is_lost = (st === "已失注" || st === "未成交") ? 1 : 0;
           target.is_ignored = (st === "不跟進" || st === "不計入") ? 1 : 0;
-          target.won_amount = st === "已成交" ? (Number(bodyObj?.won_amount) || Number(target.subtotal) || 0) : 0;
+          if (st === "已成交") {
+            const hasExplicitWon = bodyObj && bodyObj.won_amount !== undefined && bodyObj.won_amount !== null;
+            target.won_amount = hasExplicitWon
+              ? Math.max(0, Math.round(Number(bodyObj.won_amount) || 0))
+              : (Number(target.subtotal) || 0);
+          } else {
+            target.won_amount = 0;
+          }
           target.won_date = bodyObj?.won_date || (st === "已成交" ? new Date().toISOString().slice(0, 10) : null);
           target.lost_reason = bodyObj?.lost_reason || null;
           target.lost_memo = bodyObj?.lost_memo || null;
+
+          // 同步更新逐品項狀態與臨時加購明細（對齊電腦版 QuotationStatusDialog）
+          if (Array.isArray(bodyObj?.items)) {
+            const origItems = (Array.isArray(target.items) ? target.items : [])
+              .filter(it => Number(it?.is_extra_won_item) !== 1);
+            const origUpdates = bodyObj.items.filter(u => Number(u?.is_extra_won_item) !== 1);
+            const extraUpdates = bodyObj.items.filter(u =>
+              Number(u?.is_extra_won_item) === 1 && String(u?.model_no || "").trim() !== ""
+            );
+
+            const updateByIndex = new Map();
+            origUpdates.forEach(u => {
+              if (u && u.item_index !== undefined && u.item_index !== null) {
+                updateByIndex.set(Number(u.item_index), u);
+              }
+            });
+
+            let nonSubtotalOrd = 0;
+            origItems.forEach((it, idx) => {
+              if (String(it?.model_no || "").trim() === "[小計]") return;
+              const matchUpd = (it.item_index != null && updateByIndex.has(Number(it.item_index)))
+                ? updateByIndex.get(Number(it.item_index))
+                : origUpdates[nonSubtotalOrd];
+              nonSubtotalOrd += 1;
+              if (!matchUpd) return;
+
+              const itemSt = String(matchUpd.item_status || "pending");
+              const isItemWon = itemSt === "won";
+              const isItemLost = itemSt === "lost";
+              it.is_won = isItemWon ? 1 : 0;
+              it.is_lost = isItemLost ? 1 : 0;
+              it.item_status = isItemWon ? "won" : (isItemLost ? "lost" : "pending");
+              it.lost_reason = isItemLost ? (matchUpd.lost_reason || null) : null;
+              it.won_quantity = isItemWon ? Math.max(0, Math.round(Number(matchUpd.won_quantity) || 0)) : null;
+              it.won_unit_price = isItemWon ? Math.max(0, Math.round(Number(matchUpd.won_unit_price) || 0)) : null;
+              if (it.item_index == null) it.item_index = idx + 1;
+            });
+
+            const mappedExtras = extraUpdates.map((ex, idx) => {
+              const exSt = String(ex.item_status || "won");
+              const isExWon = exSt === "won";
+              const isExLost = exSt === "lost";
+              const wQty = Math.max(0, Math.round(Number(ex.won_quantity) || 0));
+              const wPrice = Math.max(0, Math.round(Number(ex.won_unit_price) || 0));
+              return {
+                quote_no: quoteNo,
+                item_index: origItems.length + idx + 1,
+                model_no: String(ex.model_no || "").trim(),
+                spec: "(臨時加購)",
+                dealer_price: wPrice,
+                discount_pct: null,
+                expected_price: null,
+                final_unit_price: wPrice,
+                quantity: wQty,
+                row_subtotal: wQty * wPrice,
+                note_lead_time: "",
+                is_won: isExWon ? 1 : 0,
+                is_lost: isExLost ? 1 : 0,
+                item_status: isExWon ? "won" : (isExLost ? "lost" : "pending"),
+                lost_reason: isExLost ? (ex.lost_reason || null) : null,
+                won_quantity: isExWon ? wQty : null,
+                won_unit_price: isExWon ? wPrice : null,
+                is_extra_won_item: 1
+              };
+            });
+
+            target.items = [...origItems, ...mappedExtras];
+          }
+
           target.updated_at = new Date().toISOString().slice(0, 19).replace("T", " ");
           target._modified = true;
           persistLocalDelta(store);
@@ -17369,85 +17445,446 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   let p3StatusModalTargetQuote = null;
+  let p3StatusModalLoading = false;
+  let p3ExtraModelsLoadedSales = null;
   let p3ModalsBound = false;
+  const P3_EXTRA_ITEM_MAX_COUNT = 50;
 
-  // 切換狀態追蹤視窗的動態欄位顯示（已取單顯示日期與金額；失注顯示原因與說明）
+  // 切換狀態追蹤視窗動態區塊（對齊電腦版 _toggle_sections：僅「不跟進」隱藏明細表格）
   function syncP3StatusModalSections() {
     const selectedRadio = document.querySelector('input[name="p3StatusRadio"]:checked');
     const st = selectedRadio ? selectedRadio.value : "追蹤中";
-    const wonSec = document.getElementById("p3StatusWonSection");
     const lostSec = document.getElementById("p3StatusLostSection");
-    if (wonSec) wonSec.classList.toggle("hidden", st !== "已成交");
+    const wonSec = document.getElementById("p3StatusWonSection");
     if (lostSec) lostSec.classList.toggle("hidden", st !== "已失注");
+    if (wonSec) wonSec.classList.toggle("hidden", st === "不跟進");
   }
 
-  // 開啟報價單狀態追蹤視窗（對齊電腦版 QuotationStatusDialog）
-  function openP3StatusModal(qObj) {
-    if (!qObj) return;
-    p3StatusModalTargetQuote = qObj;
+  // 依失注原因動態切換說明欄標籤（對齊電腦版 _on_lost_reason_changed）
+  function updateP3LostMemoLabel() {
+    const reasonSel = document.getElementById("p3StatusLostReasonSelect");
+    const customInput = document.getElementById("p3StatusLostReasonCustom");
+    const lblMemo = document.getElementById("lblP3StatusLostMemo");
+    if (!lblMemo) return;
+    const selVal = reasonSel ? reasonSel.value : "";
+    const effectiveReason = selVal === "其他" ? (customInput?.value || "") : selVal;
+    if (effectiveReason.includes("價格")) {
+      lblMemo.textContent = "對手價格：";
+    } else if (effectiveReason.includes("對手")) {
+      lblMemo.textContent = "對手名稱：";
+    } else {
+      lblMemo.textContent = "詳細說明：";
+    }
+  }
 
-    const summaryEl = document.getElementById("p3StatusQuoteSummary");
-    if (summaryEl) {
-      summaryEl.textContent = `${qObj.quote_no || "-"} ｜ ${qObj.customer_name || "-"} ｜ 報價未稅 $${Number(qObj.subtotal || 0).toLocaleString()}`;
+  // 載入產品型號供臨時加購列自動補全
+  async function ensureP3ExtraItemDatalist() {
+    const datalist = document.getElementById("p3ExtraItemModelList");
+    if (!datalist) return;
+    const activeSales = getActiveSalesName();
+    if (p3ExtraModelsLoadedSales === activeSales && datalist.options.length > 0) {
+      return;
+    }
+    try {
+      const resp = await fetch(`/api/products?sales_name=${encodeURIComponent(activeSales)}&limit=2000`);
+      if (!resp.ok) return;
+      const list = await resp.json();
+      const seen = new Set();
+      const models = [];
+      (Array.isArray(list) ? list : []).forEach(p => {
+        const m = String(p?.model_no || "").trim();
+        if (m && !seen.has(m)) {
+          seen.add(m);
+          models.push(m);
+        }
+      });
+      models.sort((a, b) => a.localeCompare(b));
+      datalist.innerHTML = models.map(m => `<option value="${escapeHtml(m)}"></option>`).join("");
+      p3ExtraModelsLoadedSales = activeSales;
+    } catch (e) {
+      // 載入型號補全失敗時維持手動輸入，不阻斷狀態視窗
+    }
+  }
+
+  // 重新編排明細序號
+  function reindexP3StatusRows() {
+    const tbody = document.getElementById("p3StatusItemsBody");
+    if (!tbody) return;
+    tbody.querySelectorAll("tr.p3-status-item-row").forEach((tr, idx) => {
+      const idxCell = tr.querySelector(".p3-status-row-idx");
+      if (idxCell) idxCell.textContent = String(idx + 1);
+    });
+  }
+
+  // 即時重算各列取單小計與右下角未稅總取單金額（對齊電腦版 _calculate_total）
+  function recalculateP3StatusTotal() {
+    const tbody = document.getElementById("p3StatusItemsBody");
+    const totalEl = document.getElementById("lblP3StatusTotalWon");
+    let total = 0;
+
+    if (tbody) {
+      tbody.querySelectorAll("tr.p3-status-item-row").forEach(tr => {
+        const sel = tr.querySelector(".p3-status-item-select");
+        const stCode = sel ? sel.value : "pending";
+        const subCell = tr.querySelector(".p3-status-sub-cell");
+        if (stCode !== "won") {
+          if (subCell) subCell.textContent = "0";
+          return;
+        }
+        const qtyInput = tr.querySelector(".p3-status-won-qty-input");
+        const priceInput = tr.querySelector(".p3-status-won-price-input");
+        const qty = Math.max(0, Math.round(Number(qtyInput?.value || 0) || 0));
+        const price = Math.max(0, Math.round(Number(priceInput?.value || 0) || 0));
+        const sub = qty * price;
+        if (subCell) subCell.textContent = sub.toLocaleString("en-US");
+        total += sub;
+      });
     }
 
-    const rawSt = String(qObj.status || "追蹤中").trim();
-    let targetVal = "追蹤中";
-    if (rawSt === "已成交" || Number(qObj.is_won) === 1) {
-      targetVal = "已成交";
-    } else if (rawSt === "已失注" || rawSt === "未成交" || Number(qObj.is_lost) === 1) {
-      targetVal = "已失注";
-    } else if (rawSt === "不跟進" || rawSt === "不計入" || Number(qObj.is_ignored) === 1) {
-      targetVal = "不跟進";
+    if (totalEl) {
+      totalEl.textContent = `$ ${total.toLocaleString("en-US")}`;
+    }
+    return total;
+  }
+
+  // 更新單列視覺樣式、失注刪除線、失注原因顯示與取單數預設回填（對齊電腦版 _update_row_visual_by_status）
+  function updateP3StatusRowVisual(tr, statusCode, isInitial = false) {
+    if (!tr) return;
+    const sel = tr.querySelector(".p3-status-item-select");
+    if (sel) {
+      sel.classList.remove("is-pending", "is-won", "is-lost");
+      sel.classList.add(statusCode === "won" ? "is-won" : (statusCode === "lost" ? "is-lost" : "is-pending"));
     }
 
-    document.querySelectorAll('input[name="p3StatusRadio"]').forEach(rb => {
-      rb.checked = (rb.value === targetVal);
+    tr.classList.toggle("is-lost-row", statusCode === "lost");
+
+    const reasonSel = tr.querySelector(".p3-status-item-reason-select");
+    if (reasonSel) {
+      reasonSel.classList.toggle("hidden", statusCode !== "lost");
+    }
+
+    const qtyInput = tr.querySelector(".p3-status-won-qty-input");
+    const priceInput = tr.querySelector(".p3-status-won-price-input");
+    if (statusCode !== "won") {
+      if (qtyInput) qtyInput.value = "0";
+      if (priceInput) priceInput.value = "0";
+    } else if (!isInitial) {
+      const curQty = Math.max(0, Math.round(Number(qtyInput?.value || 0) || 0));
+      if (curQty === 0) {
+        const isExtra = tr.dataset.isExtra === "1";
+        const defaultQty = isExtra ? "1" : (tr.dataset.quotedQty || "1");
+        const defaultPrice = isExtra ? (tr.dataset.lastExtraPrice || "0") : (tr.dataset.quotedPrice || "0");
+        if (qtyInput) qtyInput.value = defaultQty;
+        if (priceInput) priceInput.value = defaultPrice;
+      }
+    }
+  }
+
+  // 由全部明細狀態自動回推頂部單選鈕（對齊電腦版 _sync_header_radio_by_items）
+  function syncP3TopRadioFromItems() {
+    if (p3StatusModalLoading) return;
+    const rows = document.querySelectorAll("#p3StatusItemsBody tr.p3-status-item-row");
+    const totalRows = rows.length;
+    if (totalRows === 0) return;
+
+    let wonCnt = 0;
+    let lostCnt = 0;
+    let pendingCnt = 0;
+    rows.forEach(tr => {
+      const st = tr.querySelector(".p3-status-item-select")?.value || "pending";
+      if (st === "won") wonCnt += 1;
+      else if (st === "lost") lostCnt += 1;
+      else pendingCnt += 1;
     });
 
-    const wonDateEl = document.getElementById("p3StatusWonDate");
-    if (wonDateEl) {
-      const todayStr = new Date().toISOString().split("T")[0];
-      wonDateEl.value = String(qObj.won_date || todayStr).replace(/\//g, "-");
+    let targetTop = null;
+    if (lostCnt > 0 && lostCnt === totalRows) {
+      targetTop = "已失注";
+    } else if (wonCnt > 0 && (wonCnt + lostCnt === totalRows)) {
+      targetTop = "已成交";
+    } else if (pendingCnt === totalRows) {
+      targetTop = "追蹤中";
     }
 
-    const wonAmtEl = document.getElementById("p3StatusWonAmount");
-    if (wonAmtEl) {
-      const defaultWon = Number(qObj.won_amount || 0) > 0 ? Number(qObj.won_amount) : Number(qObj.subtotal || 0);
-      wonAmtEl.value = String(Math.round(defaultWon));
+    if (targetTop) {
+      p3StatusModalLoading = true;
+      document.querySelectorAll('input[name="p3StatusRadio"]').forEach(rb => {
+        rb.checked = (rb.value === targetTop);
+      });
+      p3StatusModalLoading = false;
+      syncP3StatusModalSections();
     }
+  }
 
-    const reasonSel = document.getElementById("p3StatusLostReasonSelect");
-    const customWrap = document.getElementById("p3StatusLostCustomWrap");
-    const customInput = document.getElementById("p3StatusLostReasonCustom");
-    const presetReasons = ["價格過高", "規格不符", "交期太長", "對手搶單", "預算取消"];
-    const savedReason = String(qObj.lost_reason || "").trim();
+  // 點擊頂部狀態單選鈕時批次同步全部明細列（對齊電腦版 _on_top_status_clicked）
+  function applyP3TopStatusToAllItems(topStatus) {
+    if (p3StatusModalLoading) return;
+    if (topStatus === "不跟進") return;
 
-    if (reasonSel) {
-      if (!savedReason) {
-        reasonSel.value = "價格過高";
-        if (customWrap) customWrap.classList.add("hidden");
-        if (customInput) customInput.value = "";
-      } else if (presetReasons.includes(savedReason)) {
-        reasonSel.value = savedReason;
-        if (customWrap) customWrap.classList.add("hidden");
-        if (customInput) customInput.value = "";
+    const itemStatus = topStatus === "已成交" ? "won" : (topStatus === "已失注" ? "lost" : "pending");
+    const rows = document.querySelectorAll("#p3StatusItemsBody tr.p3-status-item-row");
+    rows.forEach(tr => {
+      const sel = tr.querySelector(".p3-status-item-select");
+      if (sel) sel.value = itemStatus;
+      updateP3StatusRowVisual(tr, itemStatus, false);
+    });
+    recalculateP3StatusTotal();
+  }
+
+  // 渲染單一報價明細或臨時加購列（對齊電腦版 _add_item_row）
+  function renderP3StatusItemRow(itemData, isExtra, rowNum, headerIsWon) {
+    const tbody = document.getElementById("p3StatusItemsBody");
+    if (!tbody) return null;
+
+    const existingExtraFlag = Boolean(itemData && Number(itemData.is_extra_won_item) === 1);
+    const actualExtra = Boolean(isExtra || existingExtraFlag);
+
+    let initialStatus = "pending";
+    if (itemData && !actualExtra) {
+      if (Number(itemData.is_lost) === 1 || itemData.item_status === "lost") {
+        initialStatus = "lost";
+      } else if (Number(itemData.is_won) === 1 || itemData.item_status === "won" || (headerIsWon && !itemData.item_status)) {
+        initialStatus = "won";
       } else {
-        reasonSel.value = "其他";
-        if (customWrap) customWrap.classList.remove("hidden");
-        if (customInput) customInput.value = savedReason;
+        initialStatus = "pending";
+      }
+    } else if (itemData && actualExtra) {
+      if (itemData.item_status === "lost" || Number(itemData.is_lost) === 1) {
+        initialStatus = "lost";
+      } else if (Number(itemData.is_won) === 1 || itemData.item_status === "won") {
+        initialStatus = "won";
+      } else {
+        initialStatus = "pending";
+      }
+    } else {
+      initialStatus = "won";
+    }
+
+    const quotedQtyNum = (itemData && !actualExtra) ? Math.max(0, Math.round(Number(itemData.quantity ?? 1) || 1)) : 1;
+    const quotedPriceNum = (itemData && !actualExtra) ? Math.max(0, Math.round(Number(itemData.final_unit_price || 0) || 0)) : 0;
+
+    let initWonQty = actualExtra ? 1 : quotedQtyNum;
+    let initWonPrice = actualExtra ? 0 : quotedPriceNum;
+    if (itemData) {
+      if (itemData.won_quantity !== undefined && itemData.won_quantity !== null) {
+        initWonQty = Math.max(0, Math.round(Number(itemData.won_quantity) || 0));
+      } else if (itemData.quantity !== undefined && itemData.quantity !== null && actualExtra) {
+        initWonQty = Math.max(0, Math.round(Number(itemData.quantity) || 1));
+      }
+      if (itemData.won_unit_price !== undefined && itemData.won_unit_price !== null) {
+        initWonPrice = Math.max(0, Math.round(Number(itemData.won_unit_price) || 0));
+      } else if (itemData.final_unit_price !== undefined && itemData.final_unit_price !== null) {
+        initWonPrice = Math.max(0, Math.round(Number(itemData.final_unit_price) || 0));
       }
     }
 
-    const memoEl = document.getElementById("p3StatusLostMemo");
-    if (memoEl) {
-      memoEl.value = String(qObj.lost_memo || "");
+    const itemLostReason = String(itemData?.lost_reason || "價格過高").trim();
+    const itemModel = String(itemData?.model_no || "").trim();
+    const itemIndexVal = itemData?.item_index != null ? String(itemData.item_index) : "";
+
+    const tr = document.createElement("tr");
+    tr.className = "p3-status-item-row";
+    tr.dataset.isExtra = actualExtra ? "1" : "0";
+    tr.dataset.itemIndex = itemIndexVal;
+    tr.dataset.quotedQty = String(quotedQtyNum);
+    tr.dataset.quotedPrice = String(quotedPriceNum);
+    tr.dataset.lastExtraPrice = String(initWonPrice);
+
+    const reasonOptions = ["價格過高", "規格不符", "交期太長", "對手搶單", "預算取消", "其他"];
+    const reasonHtml = reasonOptions.map(opt =>
+      `<option value="${opt}" ${itemLostReason === opt ? "selected" : ""}>${opt}</option>`
+    ).join("") + (!reasonOptions.includes(itemLostReason) && itemLostReason
+      ? `<option value="${escapeHtml(itemLostReason)}" selected>${escapeHtml(itemLostReason)}</option>`
+      : "");
+
+    const modelCellHtml = actualExtra
+      ? `<input type="text" class="pyside-input p3-status-extra-model-input" list="p3ExtraItemModelList" placeholder="輸入型號或名稱..." value="${escapeHtml(itemModel)}" />`
+      : `<span class="p3-status-model-cell">${escapeHtml(itemModel || "-")}</span>`;
+
+    const attrCellHtml = actualExtra
+      ? `<span class="p3-status-extra-badge">臨時加購</span>`
+      : `<span class="p3-status-orig-badge">原品項</span>`;
+
+    const delCellHtml = actualExtra
+      ? `<button type="button" class="p3-status-del-row-btn" title="刪除此臨時加購列" aria-label="刪除此臨時加購列">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v6M14 11v6"/></svg>
+        </button>`
+      : "";
+
+    tr.innerHTML = `
+      <td class="is-center p3-status-row-idx">${rowNum}</td>
+      <td>
+        <select class="p3-status-item-select">
+          <option value="pending" ${initialStatus === "pending" ? "selected" : ""}>追蹤中</option>
+          <option value="won" ${initialStatus === "won" ? "selected" : ""}>已取單</option>
+          <option value="lost" ${initialStatus === "lost" ? "selected" : ""}>失注</option>
+        </select>
+      </td>
+      <td>${modelCellHtml}</td>
+      <td class="is-center">${actualExtra ? "-" : escapeHtml(String(quotedQtyNum))}</td>
+      <td class="is-num">${actualExtra ? "-" : escapeHtml(quotedPriceNum.toLocaleString("en-US"))}</td>
+      <td>
+        <input type="number" class="pyside-input p3-status-num-input is-center p3-status-won-qty-input" min="0" step="1" value="${initWonQty}" />
+      </td>
+      <td>
+        <input type="number" class="pyside-input p3-status-num-input is-right p3-status-won-price-input" min="0" step="1" value="${initWonPrice}" />
+      </td>
+      <td class="is-num p3-status-sub-cell">0</td>
+      <td>
+        <select class="pyside-input p3-status-item-reason-select">${reasonHtml}</select>
+      </td>
+      <td class="is-center">${attrCellHtml}</td>
+      <td class="is-center">${delCellHtml}</td>
+    `;
+
+    tbody.appendChild(tr);
+
+    const statusSel = tr.querySelector(".p3-status-item-select");
+    const qtyInput = tr.querySelector(".p3-status-won-qty-input");
+    const priceInput = tr.querySelector(".p3-status-won-price-input");
+    const delBtn = tr.querySelector(".p3-status-del-row-btn");
+
+    if (statusSel) {
+      statusSel.addEventListener("change", () => {
+        updateP3StatusRowVisual(tr, statusSel.value, false);
+        recalculateP3StatusTotal();
+        syncP3TopRadioFromItems();
+      });
     }
 
-    syncP3StatusModalSections();
+    const onNumInputChange = () => {
+      if (qtyInput) {
+        const cleanQty = Math.max(0, Math.round(Number(qtyInput.value || 0) || 0));
+        if (String(cleanQty) !== qtyInput.value && qtyInput.value !== "") qtyInput.value = String(cleanQty);
+      }
+      if (priceInput) {
+        const cleanPrice = Math.max(0, Math.round(Number(priceInput.value || 0) || 0));
+        if (String(cleanPrice) !== priceInput.value && priceInput.value !== "") priceInput.value = String(cleanPrice);
+        if (actualExtra) tr.dataset.lastExtraPrice = String(cleanPrice);
+      }
+      recalculateP3StatusTotal();
+    };
+
+    if (qtyInput) qtyInput.addEventListener("input", onNumInputChange);
+    if (priceInput) priceInput.addEventListener("input", onNumInputChange);
+
+    if (delBtn) {
+      delBtn.addEventListener("click", () => {
+        tr.remove();
+        reindexP3StatusRows();
+        recalculateP3StatusTotal();
+      });
+    }
+
+    updateP3StatusRowVisual(tr, initialStatus, true);
+    return tr;
+  }
+
+  // 開啟報價單狀態追蹤視窗（對齊電腦版 QuotationStatusDialog）
+  async function openP3StatusModal(qObj) {
+    if (!qObj) return;
+    p3StatusModalTargetQuote = qObj;
+    p3StatusModalLoading = true;
 
     const modal = document.getElementById("p3StatusModal");
+    const summaryEl = document.getElementById("p3StatusQuoteSummary");
+    const tbody = document.getElementById("p3StatusItemsBody");
+    const totalEl = document.getElementById("lblP3StatusTotalWon");
+
+    if (summaryEl) {
+      summaryEl.textContent = `${qObj.quote_no || "-"} ｜ ${qObj.customer_name || "-"} ｜ 報價未稅 $${Number(qObj.subtotal || 0).toLocaleString("en-US")}`;
+    }
+    if (tbody) {
+      tbody.innerHTML = `<tr><td colspan="11" style="text-align:center; padding:24px; color:var(--text-muted);">正在讀取品項明細...</td></tr>`;
+    }
+    if (totalEl) totalEl.textContent = "$ 0";
+
+    const applyHeaderFields = (hdr) => {
+      const rawSt = String(hdr.status || "追蹤中").trim();
+      let targetVal = "追蹤中";
+      if (rawSt === "已成交" || Number(hdr.is_won) === 1) {
+        targetVal = "已成交";
+      } else if (rawSt === "已失注" || rawSt === "未成交" || Number(hdr.is_lost) === 1) {
+        targetVal = "已失注";
+      } else if (rawSt === "不跟進" || rawSt === "不計入" || Number(hdr.is_ignored) === 1) {
+        targetVal = "不跟進";
+      }
+
+      document.querySelectorAll('input[name="p3StatusRadio"]').forEach(rb => {
+        rb.checked = (rb.value === targetVal);
+      });
+
+      const wonDateEl = document.getElementById("p3StatusWonDate");
+      if (wonDateEl) {
+        const todayStr = new Date().toISOString().split("T")[0];
+        wonDateEl.value = String(hdr.won_date || todayStr).replace(/\//g, "-");
+      }
+
+      const reasonSel = document.getElementById("p3StatusLostReasonSelect");
+      const customWrap = document.getElementById("p3StatusLostCustomWrap");
+      const customInput = document.getElementById("p3StatusLostReasonCustom");
+      const presetReasons = ["價格過高", "規格不符", "交期太長", "對手搶單", "預算取消"];
+      const savedReason = String(hdr.lost_reason || "").trim();
+
+      if (reasonSel) {
+        if (!savedReason) {
+          reasonSel.value = "價格過高";
+          if (customWrap) customWrap.classList.add("hidden");
+          if (customInput) customInput.value = "";
+        } else if (presetReasons.includes(savedReason)) {
+          reasonSel.value = savedReason;
+          if (customWrap) customWrap.classList.add("hidden");
+          if (customInput) customInput.value = "";
+        } else {
+          reasonSel.value = "其他";
+          if (customWrap) customWrap.classList.remove("hidden");
+          if (customInput) customInput.value = savedReason;
+        }
+      }
+
+      const memoEl = document.getElementById("p3StatusLostMemo");
+      if (memoEl) {
+        memoEl.value = String(hdr.lost_memo || "");
+      }
+
+      updateP3LostMemoLabel();
+      syncP3StatusModalSections();
+      return targetVal === "已成交";
+    };
+
+    applyHeaderFields(qObj);
     if (modal) modal.classList.remove("hidden");
+    ensureP3ExtraItemDatalist();
+
+    try {
+      const resp = await fetch(`/api/quotations/${encodeURIComponent(qObj.quote_no)}`);
+      if (!resp.ok) throw new Error(`讀取報價明細失敗 (HTTP ${resp.status})`);
+      const data = await resp.json();
+      const header = data.header || data || qObj;
+      p3StatusModalTargetQuote = header;
+      const headerIsWon = applyHeaderFields(header);
+
+      const rawItems = Array.isArray(data.items) ? data.items : [];
+      const items = rawItems.filter(it => String(it?.model_no || "").trim() !== "[小計]");
+
+      if (tbody) {
+        tbody.innerHTML = "";
+        if (items.length === 0) {
+          tbody.innerHTML = `<tr class="p3-status-empty-row"><td colspan="11" style="text-align:center; padding:20px; color:var(--text-muted);">此報價單尚無原品項明細，可點擊下方「+ 新增臨時加購品項」。</td></tr>`;
+        } else {
+          items.forEach((itm, idx) => {
+            renderP3StatusItemRow(itm, Number(itm.is_extra_won_item) === 1, idx + 1, headerIsWon);
+          });
+        }
+      }
+      recalculateP3StatusTotal();
+    } catch (err) {
+      if (tbody) {
+        tbody.innerHTML = `<tr><td colspan="11" style="text-align:center; padding:20px; color:#dc2626;">讀取明細失敗：${escapeHtml(err.message)}</td></tr>`;
+      }
+    } finally {
+      p3StatusModalLoading = false;
+    }
   }
 
   // 開啟報價單明細檢視唯讀視窗（對齊電腦版 QuotationDetailDialog，嚴禁顯示成本與底價）
@@ -17524,8 +17961,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const btnCloseStatus = document.getElementById("btnCloseP3StatusModal");
     const btnCancelStatus = document.getElementById("btnCancelP3StatusModal");
     const btnSaveStatus = document.getElementById("btnSaveP3StatusModal");
+    const btnAddExtraItem = document.getElementById("btnP3AddExtraItem");
     const reasonSel = document.getElementById("p3StatusLostReasonSelect");
     const customWrap = document.getElementById("p3StatusLostCustomWrap");
+    const customInput = document.getElementById("p3StatusLostReasonCustom");
 
     const closeStatusModal = () => {
       if (statusModal) statusModal.classList.add("hidden");
@@ -17536,12 +17975,41 @@ document.addEventListener("DOMContentLoaded", () => {
     if (btnCancelStatus) btnCancelStatus.addEventListener("click", closeStatusModal);
 
     document.querySelectorAll('input[name="p3StatusRadio"]').forEach(rb => {
-      rb.addEventListener("change", syncP3StatusModalSections);
+      rb.addEventListener("change", () => {
+        syncP3StatusModalSections();
+        if (rb.checked) {
+          applyP3TopStatusToAllItems(rb.value);
+        }
+      });
     });
 
     if (reasonSel && customWrap) {
       reasonSel.addEventListener("change", () => {
         customWrap.classList.toggle("hidden", reasonSel.value !== "其他");
+        updateP3LostMemoLabel();
+      });
+    }
+    if (customInput) {
+      customInput.addEventListener("input", updateP3LostMemoLabel);
+    }
+
+    if (btnAddExtraItem) {
+      btnAddExtraItem.addEventListener("click", () => {
+        const tbody = document.getElementById("p3StatusItemsBody");
+        if (!tbody) return;
+        const emptyRow = tbody.querySelector(".p3-status-empty-row");
+        if (emptyRow) emptyRow.remove();
+
+        const extraCount = tbody.querySelectorAll('tr.p3-status-item-row[data-is-extra="1"]').length;
+        if (extraCount >= P3_EXTRA_ITEM_MAX_COUNT) {
+          showAuthToast(`單張報價單最多新增 ${P3_EXTRA_ITEM_MAX_COUNT} 筆臨時加購品項`);
+          return;
+        }
+        const nextRowNum = tbody.querySelectorAll("tr.p3-status-item-row").length + 1;
+        const newRow = renderP3StatusItemRow(null, true, nextRowNum, false);
+        recalculateP3StatusTotal();
+        const modelInput = newRow?.querySelector(".p3-status-extra-model-input");
+        if (modelInput) modelInput.focus();
       });
     }
 
@@ -17551,9 +18019,44 @@ document.addEventListener("DOMContentLoaded", () => {
           closeStatusModal();
           return;
         }
+        // 嚴格比對電腦版防呆：儲存前不可反向同步頂部狀態，避免把「不跟進」洗掉
         const selectedRadio = document.querySelector('input[name="p3StatusRadio"]:checked');
         const newSt = selectedRadio ? selectedRadio.value : "追蹤中";
         const quoteNo = p3StatusModalTargetQuote.quote_no;
+
+        const itemUpdates = [];
+        let totalWon = 0;
+        document.querySelectorAll("#p3StatusItemsBody tr.p3-status-item-row").forEach(tr => {
+          const isExtra = tr.dataset.isExtra === "1";
+          const itemStatus = tr.querySelector(".p3-status-item-select")?.value || "pending";
+          const qtyVal = Math.max(0, Math.round(Number(tr.querySelector(".p3-status-won-qty-input")?.value || 0) || 0));
+          const priceVal = Math.max(0, Math.round(Number(tr.querySelector(".p3-status-won-price-input")?.value || 0) || 0));
+          const itemReason = itemStatus === "lost"
+            ? (tr.querySelector(".p3-status-item-reason-select")?.value || null)
+            : null;
+          const modelName = isExtra
+            ? (tr.querySelector(".p3-status-extra-model-input")?.value.trim() || "")
+            : (tr.querySelector(".p3-status-model-cell")?.textContent.trim() || "");
+
+          if (isExtra && (!modelName || itemStatus !== "won")) {
+            return;
+          }
+          if (itemStatus === "won") {
+            totalWon += qtyVal * priceVal;
+          }
+
+          itemUpdates.push({
+            item_index: tr.dataset.itemIndex ? Number(tr.dataset.itemIndex) : null,
+            model_no: modelName,
+            is_extra_won_item: isExtra ? 1 : 0,
+            item_status: itemStatus,
+            is_won: itemStatus === "won" ? 1 : 0,
+            is_lost: itemStatus === "lost" ? 1 : 0,
+            won_quantity: itemStatus === "won" ? qtyVal : null,
+            won_unit_price: itemStatus === "won" ? priceVal : null,
+            lost_reason: itemReason
+          });
+        });
 
         let wonAmount = 0;
         let wonDate = null;
@@ -17561,13 +18064,7 @@ document.addEventListener("DOMContentLoaded", () => {
         let lostMemo = null;
 
         if (newSt === "已成交") {
-          const rawWon = document.getElementById("p3StatusWonAmount")?.value || "0";
-          const parsedWon = parseFloat(String(rawWon).replace(/,/g, "").trim());
-          if (!Number.isFinite(parsedWon) || parsedWon < 0) {
-            showAuthToast("請輸入有效的非負成交金額");
-            return;
-          }
-          wonAmount = parsedWon;
+          wonAmount = Math.max(0, Math.round(totalWon));
           wonDate = document.getElementById("p3StatusWonDate")?.value || new Date().toISOString().split("T")[0];
         } else if (newSt === "已失注") {
           const selVal = document.getElementById("p3StatusLostReasonSelect")?.value || "";
@@ -17587,7 +18084,8 @@ document.addEventListener("DOMContentLoaded", () => {
               won_amount: wonAmount,
               won_date: wonDate,
               lost_reason: lostReason,
-              lost_memo: lostMemo
+              lost_memo: lostMemo,
+              items: itemUpdates
             })
           });
           if (!resp.ok) {
@@ -21786,8 +22284,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-09）｜網頁版 LINE 報價格式與報價單管理選取列 4 顆圖示操作鈕對齊電腦版</span>
-        <span class="help-changelog-tag">最新版本・雙端報價格式與清單操作一致化</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-09）｜報價單狀態追蹤視窗升級為與電腦版一致之逐品項追蹤與臨時加購功能</span>
+        <span class="help-changelog-tag">最新版本・雙端逐品項追蹤與部分取單一致化</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>逐品項狀態追蹤與部分取單需求</strong>：先前網頁版報價單狀態追蹤視窗僅能針對整張報價單切換單一狀態與手動輸入總金額，無法像電腦版一樣針對同一張報價單內「部分型號已取單、部分型號失注、修改實際成交單價與取單數量」進行精準記錄與自動加總。<br>
+          2. <strong>臨時加購品項與失注原因紀錄</strong>：客戶下單時經常臨時追加報價單外品項，或針對單一失注型號記錄不同失注原因；本次完整對齊電腦版操作體驗。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.2.5</code>；擴充內建 <code>/api/quotations/{quote_no}/status</code> 寫入邏輯支援逐品項狀態與臨時加購明細持久化；重構 <code>openP3StatusModal</code> 與 <code>bindP3ModalEvents</code>，並新增 <code>renderP3StatusItemRow</code>、<code>updateP3StatusRowVisual</code>、<code>recalculateP3StatusTotal</code>、<code>syncP3TopRadioFromItems</code>、<code>applyP3TopStatusToAllItems</code>、<code>updateP3LostMemoLabel</code> 與 <code>ensureP3ExtraItemDatalist</code>。<br>
+          2. <code>web/index.html</code>：將 <code>#p3StatusModal</code> 擴充為寬版雙區結構，納入取單日期、10 欄明細表（<code>#p3StatusItemsTable</code>）、型號補全清單（<code>#p3ExtraItemModelList</code>）、「+ 新增臨時加購品項」與右下角「未稅總取單金額」即時加總，並同步版本參數至 <code>?v=20261209_v1_2_5</code>。<br>
+          3. <code>web/css/style.css</code> 與 <code>web/sw.js</code>：新增寬版表格捲動區、三態彩色下拉（藍／綠／紅）、失注刪除線與臨時加購標籤之深淺雙模高對比樣式，並更新 <code>CACHE_NAME</code> 至 <code>shihlin-fa-pwa-v1.2.5</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>「不跟進」防覆蓋保護</strong>：選取「不跟進」時僅隱藏明細表，儲存狀態時嚴格不反向從明細回推頂部單選鈕，防止「不跟進」被明細列覆蓋回「追蹤中」。<br>
+          2. <strong>敏感欄位隔離與輸入安全</strong>：狀態追蹤表僅顯示「報價單價」與「成交單價」，嚴格排除經銷價、底價、成本與毛利；失注說明維持純文字且所有動態內容經 <code>escapeHtml</code> 跳脫；取單數與成交單價強制非負整數校驗，臨時加購上限 50 筆。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 若開啟舊版未存有逐品項欄位之「已成交」報價單，<code>renderP3StatusItemRow</code> 會自動相容並將原品項預設為「已取單」與帶入原報價數／單價；儲存後即轉為完整品項級紀錄。<br>
+          2. 本次未更動本機後端 <code>data_access.py</code>，完整品項級欄位同步主要生效於網頁 PWA 雲端與本地暫存資料庫；未來若需搬遷至 SQL Server Express 需一併對齊 <code>won_quantity</code>、<code>won_unit_price</code> 與 <code>is_extra_won_item</code> 欄位。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.2.4（2026-12-09）｜網頁版 LINE 報價格式與報價單管理選取列 4 顆圖示操作鈕對齊電腦版</span>
+        <span class="help-changelog-tag">歷史版本・雙端報價格式與清單操作一致化</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

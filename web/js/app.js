@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.2.9";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-09 18:45:00";
-  const SYSTEM_APP_RELEASE_NOTES = "精簡報價設定為三大有效分頁、移除與外層重複之外觀欄位及舊電腦版空殼分頁，並修復客戶排序選單空白顯示";
+  const SYSTEM_APP_VERSION = "v1.2.10";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-10 09:10:00";
+  const SYSTEM_APP_RELEASE_NOTES = "修復最後一筆手機草稿轉正式報價或手動刪除後重整網頁復活之問題，並即時更新草稿徽章與同步雲端";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -921,6 +921,22 @@ document.addEventListener("DOMContentLoaded", () => {
       return store.drafts_by_sales[s];
     }
 
+    // 顯式清空允許清單（嚴格限定僅限 drafts 手機草稿，客戶與牌價等資料一律維持防洗白鎖）
+    const ALLOWED_EXPLICIT_EMPTY_SYNC_KEYS = new Set(["drafts"]);
+    const pendingAllowEmptyKeysBySales = {};
+    function markExplicitAllowEmptyKey(salesName, keyName) {
+      const s = normalizeSales(salesName);
+      if (!s || !ALLOWED_EXPLICIT_EMPTY_SYNC_KEYS.has(keyName)) return;
+      if (!pendingAllowEmptyKeysBySales[s]) pendingAllowEmptyKeysBySales[s] = new Set();
+      pendingAllowEmptyKeysBySales[s].add(keyName);
+    }
+    function clearExplicitAllowEmptyKey(salesName, keyName) {
+      const s = normalizeSales(salesName);
+      if (s && pendingAllowEmptyKeysBySales[s]) {
+        pendingAllowEmptyKeysBySales[s].delete(keyName);
+      }
+    }
+
     function ensureSpecialBucket(store, salesName) {
       const s = normalizeSales(salesName);
       if (!Array.isArray(store.special_products_by_sales[s])) store.special_products_by_sales[s] = [];
@@ -1822,6 +1838,7 @@ document.addEventListener("DOMContentLoaded", () => {
           created_at: new Date().toISOString().slice(0, 19).replace("T", " ")
         };
         bucket.push(newDraft);
+        clearExplicitAllowEmptyKey(sName, "drafts");
         persistLocalDelta(store);
         return jsonResponse({ status: "success", draft_id: newDraft.id, message: "手機報價草稿已存入本機資料庫！" });
       }
@@ -1831,18 +1848,23 @@ document.addEventListener("DOMContentLoaded", () => {
         const bucket = ensureDraftBucket(store, sName);
         const cnt = bucket.length;
         store.drafts_by_sales[sName] = [];
+        markExplicitAllowEmptyKey(sName, "drafts");
         persistLocalDelta(store);
         return jsonResponse({ status: "success", deleted_count: cnt, message: "已清空您的手機報價草稿匣" });
       }
 
       if (pathname.startsWith("/api/quotation-drafts/") && upperMethod === "DELETE") {
-        const draftId = parseInt(pathname.split("/").pop(), 10);
+        const rawIdStr = decodeURIComponent(String(pathname.split("/").pop() || "")).trim();
+        const draftIdNum = parseInt(rawIdStr, 10);
         const sName = normalizeSales(params.get("sales_name"));
         const bucket = ensureDraftBucket(store, sName);
-        const idx = bucket.findIndex(d => Number(d.id) === draftId);
+        const idx = bucket.findIndex(d => d && (String(d.id) === rawIdStr || (!isNaN(draftIdNum) && Number(d.id) === draftIdNum)));
         if (idx >= 0) {
           bucket.splice(idx, 1);
           persistLocalDelta(store);
+          if (bucket.length === 0) {
+            markExplicitAllowEmptyKey(sName, "drafts");
+          }
         }
         return jsonResponse({ status: "success", message: "手機草稿已刪除" });
       }
@@ -3331,6 +3353,10 @@ document.addEventListener("DOMContentLoaded", () => {
     async function pushSalesBucketToCloudNow(salesName) {
       const cfg = getGatewayConfig();
       if (cfg.mode !== "cloud_drive" || !cfg.url) return null;
+      if (cloudPushTimer) {
+        clearTimeout(cloudPushTimer);
+        cloudPushTimer = null;
+      }
       const store = await ensureSeedLoaded();
       const s = normalizeSales(salesName || localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "");
       if (!s) return null;
@@ -3356,10 +3382,16 @@ document.addEventListener("DOMContentLoaded", () => {
           quote_terms: store.settings?.quote_terms ?? ""
         }
       };
+      const pendingSet = pendingAllowEmptyKeysBySales[s];
+      const allowEmptyKeys = pendingSet
+        ? Array.from(pendingSet).filter(k => ALLOWED_EXPLICIT_EMPTY_SYNC_KEYS.has(k))
+        : [];
       const syncResp = await callCloudGatewayAction("sync_sales_data", {
         target_sales: s,
-        payload
+        payload,
+        allow_empty_keys: allowEmptyKeys
       });
+      allowEmptyKeys.forEach(k => clearExplicitAllowEmptyKey(s, k));
       // 若雲端中央發號帳本偵測到跨業務同前綴撞號並順延了新單號，自動同步更新本機快取
       if (syncResp && Array.isArray(syncResp.reassigned_quotes) && syncResp.reassigned_quotes.length > 0) {
         const qBucket = ensureQuoteBucket(store, s);
@@ -13296,6 +13328,9 @@ document.addEventListener("DOMContentLoaded", () => {
           localStorage.removeItem("shihlin_mobile_quote_drafts");
           loadQuotationDraftsInbox();
           updateQuoteDraftsBadge();
+          if (window.__shihlinDataGateway && typeof window.__shihlinDataGateway.pushSalesBucket === "function") {
+            window.__shihlinDataGateway.pushSalesBucket(activeSales).catch(() => {});
+          }
           showAuthToast("已清空手機草稿");
         } catch (err) {
           showAuthToast(`清空失敗：${err.message}`);
@@ -17981,12 +18016,16 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       }
 
-      // 若此單是由手機草稿匣載入，自動清理該筆已轉正式單的草稿
+      // 若此單是由手機草稿匣載入，自動清理該筆已轉正式單的草稿並立即同步雲端
       if (currentLoadedDraftId) {
         try {
-          await fetch(`/api/quotation-drafts/${currentLoadedDraftId}?sales_name=${encodeURIComponent(payload.sales_name)}`, {
+          await fetch(`/api/quotation-drafts/${encodeURIComponent(currentLoadedDraftId)}?sales_name=${encodeURIComponent(payload.sales_name)}`, {
             method: "DELETE"
           });
+          updateQuoteDraftsBadge();
+          if (window.__shihlinDataGateway && typeof window.__shihlinDataGateway.pushSalesBucket === "function") {
+            await window.__shihlinDataGateway.pushSalesBucket(payload.sales_name).catch(() => {});
+          }
         } catch (e) {}
         currentLoadedDraftId = null;
       }
@@ -19480,11 +19519,14 @@ document.addEventListener("DOMContentLoaded", () => {
           });
           if (!ok) return;
           try {
-            const resp = await fetch(`/api/quotation-drafts/${draftId}?sales_name=${encodeURIComponent(activeSales)}`, {
+            const resp = await fetch(`/api/quotation-drafts/${encodeURIComponent(draftId)}?sales_name=${encodeURIComponent(activeSales)}`, {
               method: "DELETE"
             });
             if (resp.ok) {
               loadQuotationDraftsInbox();
+              if (window.__shihlinDataGateway && typeof window.__shihlinDataGateway.pushSalesBucket === "function") {
+                window.__shihlinDataGateway.pushSalesBucket(activeSales).catch(() => {});
+              }
               showAuthToast("已刪除手機草稿");
             }
           } catch (err) {
@@ -23225,8 +23267,36 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-09）｜精簡報價設定為三大有效分頁並修復客戶排序選單空白</span>
-        <span class="help-changelog-tag">最新版本・內外設定分流與空殼清理</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-10）｜修復最後一筆手機草稿轉單或刪除後重整復活問題</span>
+        <span class="help-changelog-tag">最新版本・手機草稿顯式清空與即時雲端同步</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>最後一筆手機草稿刪除後復活</strong>：Google 雲端後端具備「防空白陣列誤洗白保護鎖」，當雲端原本尚有草稿而前端刪除或轉正式單後使草稿歸零時，舊版前端未於 <code>sync_sales_data</code> 夾帶 <code>allow_empty_keys: ["drafts"]</code> 顯式授權，導致雲端拒收空陣列並在重新載入後將最後一筆草稿原封不動取回。<br>
+          2. <strong>草稿轉正式單後即時同步不足</strong>：轉單儲存後原先未立即刷新分頁徽章及立即沖刷雲端，若使用者在 0.8 秒防抖視窗內重新整理亦可能造成同步遺漏。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.2.10</code>；於 <code>initBuiltinDatabaseEngine</code> 內新增 <code>ALLOWED_EXPLICIT_EMPTY_SYNC_KEYS</code> 與 <code>markExplicitAllowEmptyKey</code>／<code>clearExplicitAllowEmptyKey</code>，更新 <code>/api/quotation-drafts</code> 的 POST／DELETE 路由與 <code>pushSalesBucketToCloudNow</code>（夾帶 <code>allow_empty_keys</code> 並於雲端成功回應後才清除標記）；更新 <code>saveQuotation</code>、單筆刪除按鈕與清空草稿流程立即刷新 <code>updateQuoteDraftsBadge()</code> 並呼叫 <code>pushSalesBucket</code>。<br>
+          2. <code>web/index.html</code> 與 <code>web/sw.js</code>：同步更新資源版本參數 <code>?v=20261210_v1_2_10</code> 與 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.2.10</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>白名單嚴格收斂（不削弱主檔防洗白保護）</strong>：<code>ALLOWED_EXPLICIT_EMPTY_SYNC_KEYS</code> 嚴格僅允許 <code>"drafts"</code> 單一鍵值，客戶主檔、個人牌價與歷史報價單之防誤刪空白鎖 100% 維持不變。<br>
+          2. <strong>斷線保留與失敗重試</strong>：僅當使用者實際觸發刪除或轉單清稿使草稿歸零時才標記待清空旗標，且必須等雲端回傳成功才清除旗標，確保弱網斷線後下次同步仍可正確清空雲端最後一筆草稿；ID 比對亦同時相容字串與整數型別。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. <code>cloud_backend/cloud_gateway.gs</code> 自 <code>v1.1.10</code> 起已內建支援 <code>allow_empty_keys</code>，本次無需重新部署 GAS 後端。未來若新增其他允許使用者全部清空的暫存清單，須評估風險後再行加入白名單，嚴禁將核心主檔納入無條件清空清單。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.2.9（2026-12-09）｜精簡報價設定為三大有效分頁並修復客戶排序選單空白</span>
+        <span class="help-changelog-tag">歷史版本・內外設定分流與空殼清理</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

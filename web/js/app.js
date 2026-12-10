@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.3.3";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-10 16:30:00";
-  const SYSTEM_APP_RELEASE_NOTES = "修正新建報價單清空自行輸入前綴與聯絡人殘留問題，並將同步庫存按鈕統一移至主選單設定頁（報價單保留更新時間提示）";
+  const SYSTEM_APP_VERSION = "v1.3.4";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-10 16:45:00";
+  const SYSTEM_APP_RELEASE_NOTES = "圖片草稿免費辨識新增手機翻拍螢幕去紗窗紋與局部背景漂白，並支援 PS 單位與「以上數量各N」批量數量解析";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -20340,7 +20340,7 @@ document.addEventListener("DOMContentLoaded", () => {
       } catch (e) {}
     }
 
-    // 圖片草稿專用前處理：自動轉正、小圖放大、四周補白邊，並在偵測到深色截圖時反相為白底黑字
+    // 圖片草稿專用三模式前處理：自動轉正、小圖放大、補白邊；依影像亮度與灰底比例自動選擇「深色反白 / 翻拍去紋漂白 / 標準白底增強」
     async function prepareImageDraftCanvasForOcr(photoObj) {
       const img = await new Promise((resolve, reject) => {
         const el = new Image();
@@ -20355,8 +20355,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
       let scale = Math.max(1, Math.min(3.5, Math.max(1400 / srcW, 220 / srcH)));
       const maxDim = Math.max(srcW * scale, srcH * scale);
-      if (maxDim > 2600) {
-        scale = 2600 / Math.max(srcW, srcH);
+      if (maxDim > 2200) {
+        scale = 2200 / Math.max(srcW, srcH);
       }
 
       const drawW = Math.max(1, Math.round(srcW * scale));
@@ -20378,36 +20378,113 @@ document.addEventListener("DOMContentLoaded", () => {
       ctx.drawImage(img, -unrotDrawW / 2, -unrotDrawH / 2, unrotDrawW, unrotDrawH);
       ctx.restore();
 
-      // 取中央繪圖區域計算平均亮度，判斷是否為深色模式截圖
       const imgData = ctx.getImageData(pad, pad, drawW, drawH);
       const data = imgData.data;
-      let lumSum = 0;
-      const step = Math.max(1, Math.floor((data.length / 4) / 20000));
-      let sampleCount = 0;
-      for (let p = 0; p < data.length; p += step * 4) {
-        lumSum += 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
-        sampleCount++;
-      }
-      const avgGray = sampleCount > 0 ? (lumSum / sampleCount) : 255;
-      const isDarkMode = avgGray < 128;
+      const totalPx = drawW * drawH;
+      const grayArr = new Float32Array(totalPx);
 
-      for (let i = 0; i < data.length; i += 4) {
-        const gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-        let val;
-        if (isDarkMode) {
-          // 深色截圖反相為白底黑字，並將深灰氣泡拉平為純白底
-          const inv = 255 - gray;
-          val = Math.max(0, Math.min(255, (inv - 110) * 2.2 + 128));
-        } else {
-          val = Math.max(0, Math.min(255, (gray - 128) * 1.35 + 128));
+      let lumSum = 0;
+      let darkCnt = 0;
+      let midCnt = 0;
+      for (let idx = 0, p = 0; idx < totalPx; idx++, p += 4) {
+        const g = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
+        grayArr[idx] = g;
+        lumSum += g;
+        if (g < 95) darkCnt++;
+        if (g >= 60 && g <= 200) midCnt++;
+      }
+
+      const avgGray = totalPx > 0 ? (lumSum / totalPx) : 255;
+      const darkRatio = totalPx > 0 ? (darkCnt / totalPx) : 0;
+      const midRatio = totalPx > 0 ? (midCnt / totalPx) : 0;
+
+      let ocrMode = "light";
+      if (avgGray < 115 && darkRatio > 0.55) {
+        ocrMode = "dark";
+      } else if (midRatio > 0.30) {
+        ocrMode = "screen_photo";
+      }
+
+      if (ocrMode === "screen_photo") {
+        // 1. 3x3 平滑濾波抹除手機翻拍螢幕常見之 1~2px 細紗窗網紋
+        const smoothArr = new Float32Array(totalPx);
+        for (let y = 0; y < drawH; y++) {
+          const y0 = y > 0 ? y - 1 : 0;
+          const y2 = y + 1 < drawH ? y + 1 : drawH - 1;
+          for (let x = 0; x < drawW; x++) {
+            const x0 = x > 0 ? x - 1 : 0;
+            const x2 = x + 1 < drawW ? x + 1 : drawW - 1;
+            const sum9 =
+              grayArr[y0 * drawW + x0] + grayArr[y0 * drawW + x] + grayArr[y0 * drawW + x2] +
+              grayArr[y * drawW + x0] + grayArr[y * drawW + x] + grayArr[y * drawW + x2] +
+              grayArr[y2 * drawW + x0] + grayArr[y2 * drawW + x] + grayArr[y2 * drawW + x2];
+            smoothArr[y * drawW + x] = sum9 / 9;
+          }
         }
-        data[i] = val;
-        data[i + 1] = val;
-        data[i + 2] = val;
+
+        // 2. 建立二維積分表以 O(1) 時間計算局部區域平均背景亮度並漂白灰底與暗角
+        const stride = drawW + 1;
+        const sat = new Float64Array((drawW + 1) * (drawH + 1));
+        for (let y = 1; y <= drawH; y++) {
+          let rowAcc = 0;
+          const srcRowOffset = (y - 1) * drawW;
+          const satRowOffset = y * stride;
+          const satPrevRowOffset = (y - 1) * stride;
+          for (let x = 1; x <= drawW; x++) {
+            rowAcc += smoothArr[srcRowOffset + (x - 1)];
+            sat[satRowOffset + x] = sat[satPrevRowOffset + x] + rowAcc;
+          }
+        }
+
+        const radius = Math.max(18, Math.min(36, Math.round(Math.min(drawW, drawH) * 0.032)));
+        for (let y = 0; y < drawH; y++) {
+          const wy0 = Math.max(0, y - radius);
+          const wy1 = Math.min(drawH - 1, y + radius);
+          const rowAreaH = wy1 - wy0 + 1;
+          for (let x = 0; x < drawW; x++) {
+            const wx0 = Math.max(0, x - radius);
+            const wx1 = Math.min(drawW - 1, x + radius);
+            const area = rowAreaH * (wx1 - wx0 + 1);
+            const boxSum =
+              sat[(wy1 + 1) * stride + (wx1 + 1)] -
+              sat[wy0 * stride + (wx1 + 1)] -
+              sat[(wy1 + 1) * stride + wx0] +
+              sat[wy0 * stride + wx0];
+            const localMean = boxSum / area;
+            const idx = y * drawW + x;
+            const diff = localMean - smoothArr[idx];
+            const val = diff < 24 ? 255 : Math.max(0, Math.min(255, Math.round(255 - (diff - 22) * 5.8)));
+            const p = idx * 4;
+            data[p] = val;
+            data[p + 1] = val;
+            data[p + 2] = val;
+          }
+        }
+      } else if (ocrMode === "dark") {
+        // 深色截圖反相為白底黑字，並將深灰對話氣泡拉平為純白底
+        for (let idx = 0, p = 0; idx < totalPx; idx++, p += 4) {
+          const inv = 255 - grayArr[idx];
+          const val = Math.max(0, Math.min(255, (inv - 110) * 2.2 + 128));
+          data[p] = val;
+          data[p + 1] = val;
+          data[p + 2] = val;
+        }
+      } else {
+        for (let idx = 0, p = 0; idx < totalPx; idx++, p += 4) {
+          const val = Math.max(0, Math.min(255, (grayArr[idx] - 128) * 1.35 + 128));
+          data[p] = val;
+          data[p + 1] = val;
+          data[p + 2] = val;
+        }
       }
       ctx.putImageData(imgData, pad, pad);
 
-      return { canvas, isDarkMode };
+      return {
+        canvas,
+        isDarkMode: ocrMode === "dark",
+        isScreenPhoto: ocrMode === "screen_photo",
+        ocrMode
+      };
     }
 
     function normalizeFullWidthForOcr(str) {
@@ -20419,18 +20496,19 @@ document.addEventListener("DOMContentLoaded", () => {
         .replace(/[—–－]/g, "-");
     }
 
-    // 專為 LINE 對話／詢價截圖設計的型號與數量擷取器（獨立函式，不動舊單匯入引擎）
+    // 專為 LINE 對話／詢價截圖與翻拍 Excel 表格設計的型號與數量擷取器（獨立函式，不動舊單匯入引擎）
     function extractLineInquiryItemsFromOcrText(rawText) {
       const normalized = normalizeFullWidthForOcr(rawText);
       const lines = normalized.split(/\r?\n/);
       const items = [];
-      const TOKEN_STOP_RE = /^(?:QTY|PCS|EA|SET|UNIT|NT|NTD|USD|RMB|TWD|HTTP|HTTPS|WWW|LINE|PDF|JPG|PNG|JPEG|AM|PM|REV|NO|TEL|FAX|ID)\d*$/i;
+      const TOKEN_STOP_RE = /^(?:QTY|PCS|PC|PS|EA|SET|UNIT|ITEM|NT|NTD|USD|RMB|TWD|HTTP|HTTPS|WWW|LINE|PDF|JPG|PNG|JPEG|AM|PM|REV|NO|TEL|FAX|ID)\d*$/i;
       const MODEL_RE = /([A-Za-z]{1,6}(?:-[A-Za-z0-9/.+]+)+|[A-Za-z]{1,4}\d[A-Za-z0-9\-/.+]{2,})/g;
 
       for (const rawLine of lines) {
         const cleanLine = rawLine
           .replace(/(?:上午|下午|AM|PM)?\s*\d{1,2}:\d{2}/gi, " ")
           .replace(/@\S+/g, " ")
+          .replace(/[|｜\[\]]+/g, " ")
           .trim();
         if (!cleanLine || /^[-_=~～.\s]+$/.test(cleanLine)) continue;
 
@@ -20448,22 +20526,45 @@ document.addEventListener("DOMContentLoaded", () => {
           if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}$/.test(tok)) continue;
           candidates.push({ model: tok, endIdx: start + tok.length });
         }
-        if (candidates.length === 0) continue;
+        if (candidates.length === 0) {
+          // 偵測「以上數量各25PS」「以上各10」等統一回填上方未指定數量品項之語句
+          const batchM = cleanLine.match(/(?:以上(?:\s*數量)?|全部|皆為?|統一|每項)?\s*各\s*(\d{1,5})\s*(?:PS|PCS|PC|EA|SET|台|臺|顆|個|組|套|支)?/i);
+          if (batchM && items.length > 0) {
+            const batchQty = Math.max(1, parseInt(batchM[1], 10) || 1);
+            items.forEach(it => {
+              if (!it._hasExplicitQty) {
+                it.quantity = batchQty;
+                it._hasExplicitQty = true;
+              }
+            });
+          }
+          continue;
+        }
 
         candidates.forEach((cand, idx) => {
           const nextBoundary = idx + 1 < candidates.length ? cleanLine.indexOf(candidates[idx + 1].model, cand.endIdx) : cleanLine.length;
           const tail = cleanLine.slice(cand.endIdx, nextBoundary >= 0 ? nextBoundary : cleanLine.length);
 
           let qty = 1;
+          let hasExplicitQty = false;
           const mulM = tail.match(/[*xX]\s*(\d{1,5})(?!\d)/);
           const lblM = tail.match(/(?:數量|數|QTY|Q'TY)\s*[:：=]?\s*(\d{1,5})(?!\d)/i);
-          const unitM = tail.match(/(\d{1,5})\s*(?:台|臺|顆|個|組|套|支|條|片|PCS|PC|EA|SET)\b/i);
+          const unitM = tail.match(/(\d{1,5})\s*(?:台|臺|顆|個|組|套|支|條|片|PCS|PC|PS|EA|SET)\b/i);
           const bareM = tail.match(/^\s*[,，\/]?\s*(\d{1,4})(?=\s|$|[^\d.:%])/);
 
-          if (mulM) qty = Math.max(1, parseInt(mulM[1], 10) || 1);
-          else if (lblM) qty = Math.max(1, parseInt(lblM[1], 10) || 1);
-          else if (unitM) qty = Math.max(1, parseInt(unitM[1], 10) || 1);
-          else if (bareM) qty = Math.max(1, parseInt(bareM[1], 10) || 1);
+          if (mulM) {
+            qty = Math.max(1, parseInt(mulM[1], 10) || 1);
+            hasExplicitQty = true;
+          } else if (lblM) {
+            qty = Math.max(1, parseInt(lblM[1], 10) || 1);
+            hasExplicitQty = true;
+          } else if (unitM) {
+            qty = Math.max(1, parseInt(unitM[1], 10) || 1);
+            hasExplicitQty = true;
+          } else if (bareM) {
+            qty = Math.max(1, parseInt(bareM[1], 10) || 1);
+            hasExplicitQty = true;
+          }
 
           let price = 0;
           const priceM = tail.match(/(?:單價|價格|售價|未稅|報價|NT\$?|\$)\s*[:：]?\s*([\d,]{2,9})/i);
@@ -20477,11 +20578,12 @@ document.addEventListener("DOMContentLoaded", () => {
             quantity: qty,
             final_unit_price: price,
             spec: "",
-            note_lead_time: ""
+            note_lead_time: "",
+            _hasExplicitQty: hasExplicitQty
           });
         });
       }
-      return items;
+      return items.map(({ _hasExplicitQty, ...cleanItem }) => cleanItem);
     }
 
     async function runImageDraftFreeOcr() {
@@ -20495,9 +20597,11 @@ document.addEventListener("DOMContentLoaded", () => {
       const btnOcr = document.getElementById("btnImgDraftRunOcr");
       if (btnOcr) btnOcr.disabled = true;
       try {
-        updateOcrProgress(5, "準備免費圖片文字辨識與對比增強...");
-        const { canvas, isDarkMode } = await prepareImageDraftCanvasForOcr(photo);
-        const prefixText = isDarkMode ? "深色截圖已自動反白｜" : "圖片掃描";
+        updateOcrProgress(5, "準備免費圖片文字辨識與影像增強...");
+        const { canvas, isDarkMode, isScreenPhoto } = await prepareImageDraftCanvasForOcr(photo);
+        const prefixText = isDarkMode
+          ? "深色截圖已自動反白｜"
+          : (isScreenPhoto ? "翻拍照片去紋漂白｜" : "圖片掃描");
         const Tesseract = await ensureTesseractLoaded();
         const tRes = await Tesseract.recognize(canvas, "chi_tra+eng", {
           logger: (m) => {
@@ -20569,7 +20673,8 @@ document.addEventListener("DOMContentLoaded", () => {
             }
           }
           renderImageDraftRows();
-          setStatusHint(`已完成免費辨識${isDarkMode ? "（深色截圖已自動反白）" : ""}並填入 ${matchedItems.length} 筆品項，請核對型號、數量與價格。`);
+          const modeTag = isDarkMode ? "（深色截圖已自動反白）" : (isScreenPhoto ? "（翻拍螢幕去紋漂白）" : "");
+          setStatusHint(`已完成免費辨識${modeTag}並填入 ${matchedItems.length} 筆品項，請核對型號、數量與價格。`);
           showAuthToast(`已辨識填入 ${matchedItems.length} 筆品項`);
         }
       } catch (err) {
@@ -24569,8 +24674,36 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-10）｜新建報價單保留自行輸入前綴與同步庫存按鈕移至主設定頁</span>
-        <span class="help-changelog-tag">最新版本・介面精簡與手動編號體驗修復</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-10）｜圖片草稿新增螢幕翻拍去紋漂白與 PS／以上各 N 數量解析</span>
+        <span class="help-changelog-tag">最新版本・翻拍去紗窗紋與批量數量回填</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>手機翻拍電腦螢幕灰底與紗窗紋干擾</strong>：客戶用手機拍攝螢幕上的 Excel 詢價時，畫面整片呈現灰底暗角與細紗窗網紋，舊有簡易對比反而將灰底與格線變黑，導致免費辨識引擎無法切字。<br>
+          2. <strong>PS 單位與批量數量句型遺漏</strong>：實務常見「25PS」「100PS」寫法及「以上數量各25PS」統一寫在文末的數量句型，需於圖片草稿專用解析器補齊支援。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.3.4</code>；強化 <code>prepareImageDraftCanvasForOcr</code> 為「深色反白 / 翻拍去紋漂白（3x3 平滑＋二維積分表局部背景漂白） / 標準白底」三模式自動切換，最高邊長安全鎖定於 2200px；強化 <code>extractLineInquiryItemsFromOcrText</code> 新增 <code>PS</code> 單位、表格豎線過濾與「以上數量各 N」無明確數量列回填邏輯；完全未動舊單智慧匯入模組。<br>
+          2. <code>web/index.html</code> 與 <code>web/sw.js</code>：同步更新資源版號參數至 <code>?v=20261210_v1_3_4</code> 與 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.3.4</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>記憶體安全上限</strong>：大圖統一縮放至最長邊不超過 2200px，並使用常數時間積分表計算局部背景亮度，防止手機與老電腦運算卡死當機。<br>
+          2. <strong>零外傳與人工復核</strong>：所有去紋漂白運算 100% 留於本機瀏覽器記憶體執行，辨識結果僅先帶入左側草稿三欄並附原始文字預覽，經業務核對後始可帶入新建報價。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. <code>ocrMode === "screen_photo"</code> 的觸發門檻為 <code>midRatio > 0.30</code>（灰階介於 60～200 占比），漂白差異門檻為 <code>24</code>；若未來遇到極淡字體或不同螢幕網紋，僅微調此兩常數即可。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.3.3（2026-12-10）｜新建報價單保留自行輸入前綴與同步庫存按鈕移至主設定頁</span>
+        <span class="help-changelog-tag">歷史版本・介面精簡與手動編號體驗修復</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

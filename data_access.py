@@ -1718,6 +1718,28 @@ def get_deal_cases(stage: Optional[str] = None) -> List[Dict[str, Any]]:
 # 三段式報價單編號生成、Append-Only 存取與業務完全隔離
 # ==============================================================================
 
+class DuplicateQuotationNoError(ValueError):
+    """手動輸入單號與有效舊單重複時拋出，附帶維持原前綴的最新可用建議單號。"""
+
+    def __init__(
+        self,
+        existing_quote_no: str,
+        prefix: str,
+        suggested_sequence: int,
+        suggested_revision: int = 0,
+    ):
+        self.existing_quote_no = str(existing_quote_no or "")
+        self.prefix = str(prefix or "")
+        self.suggested_sequence = int(suggested_sequence)
+        self.suggested_revision = int(suggested_revision)
+        self.suggested_quote_no = (
+            f"{self.prefix}-{self.suggested_sequence:03d}-{self.suggested_revision:02d}"
+        )
+        super().__init__(
+            f"單號「{self.existing_quote_no}」已存在，建議維持原前綴改用「{self.suggested_quote_no}」"
+        )
+
+
 def generate_next_quote_no(prefix: str, sequence: Optional[int] = None) -> Tuple[str, int, int]:
     """
     嚴格生成三段式編號 [Prefix]-[Sequence]-[Revision]
@@ -1752,20 +1774,85 @@ def generate_next_quote_no(prefix: str, sequence: Optional[int] = None) -> Tuple
 def save_quotation(header: Dict[str, Any], items: List[Dict[str, Any]]) -> str:
     """
     儲存報價單 (鐵律：Append-Only，嚴禁 UPDATE 覆寫舊報價資料，並綁定 sales_name)
-    若傳入之單號已存在或要求新版次，自動以 Revision + 1 另存新筆資料
+    若傳入之單號已存在或要求新版次，自動以 Revision + 1 另存新筆資料；
+    若為自行輸入模式 (manual_mode=True)，採用手填流水號與版次，遇有效重複單號拋出 DuplicateQuotationNoError。
     回傳值：實際存入之唯一報價單號 quote_no
     """
     conn = get_connection()
     try:
         cursor = conn.cursor()
-        prefix = header["prefix"].strip()
-        req_seq = header.get("sequence")
         sales_name = str(header.get("sales_name") or "曾維崧").strip()
+        is_manual = bool(header.get("manual_mode"))
 
-        if req_seq is not None:
-            quote_no, seq, rev = generate_next_quote_no(prefix, sequence=req_seq)
+        if is_manual:
+            prefix = str(header.get("prefix") or "").strip().replace("-", "_")
+            if not prefix:
+                raise ValueError("自行輸入模式下，單號前綴不可為空白")
+            raw_seq = header.get("sequence")
+            if raw_seq is None or str(raw_seq).strip() == "":
+                raise ValueError("自行輸入模式下，流水號不可為空白")
+            try:
+                seq = int(raw_seq)
+            except (TypeError, ValueError):
+                raise ValueError("自行輸入模式下，流水號必須為正整數")
+            if seq <= 0 or seq > 999:
+                raise ValueError("自行輸入模式下，流水號須介於 1 至 999 之間")
+
+            raw_rev = header.get("revision")
+            if raw_rev is None or str(raw_rev).strip() == "":
+                rev = 0
+            else:
+                try:
+                    rev = int(raw_rev)
+                except (TypeError, ValueError):
+                    raise ValueError("自行輸入模式下，版次必須為 0 以上整數")
+                if rev < 0:
+                    raise ValueError("自行輸入模式下，版次不可小於 0")
+
+            quote_no = f"{prefix}-{seq:03d}-{rev:02d}"
+            dup_row = cursor.execute(
+                "SELECT quote_no FROM quotation_header WHERE quote_no = ? AND COALESCE(is_deleted, 0) = 0",
+                (quote_no,),
+            ).fetchone()
+            if dup_row:
+                max_row = cursor.execute(
+                    "SELECT COALESCE(MAX(sequence), 0) AS max_seq FROM quotation_header WHERE prefix = ? AND COALESCE(is_deleted, 0) = 0",
+                    (prefix,),
+                ).fetchone()
+                suggested_seq = (int(max_row["max_seq"]) if max_row else 0) + 1
+                while suggested_seq <= 999:
+                    cand_no = f"{prefix}-{suggested_seq:03d}-00"
+                    cand_dup = cursor.execute(
+                        "SELECT quote_no FROM quotation_header WHERE quote_no = ? AND COALESCE(is_deleted, 0) = 0",
+                        (cand_no,),
+                    ).fetchone()
+                    if not cand_dup:
+                        break
+                    suggested_seq += 1
+                if suggested_seq > 999:
+                    raise ValueError(f"前綴「{prefix}」流水號已達上限 (999)，無法建議新單號")
+                raise DuplicateQuotationNoError(
+                    existing_quote_no=quote_no,
+                    prefix=prefix,
+                    suggested_sequence=suggested_seq,
+                    suggested_revision=0,
+                )
+
+            # 若同單號僅存在於垃圾桶，先清除殘留紀錄讓出單號位置
+            deleted_rows = cursor.execute(
+                "SELECT id FROM quotation_header WHERE quote_no = ? AND COALESCE(is_deleted, 0) = 1",
+                (quote_no,),
+            ).fetchall()
+            for drow in deleted_rows:
+                cursor.execute("DELETE FROM quotation_item WHERE header_id = ?", (drow["id"],))
+                cursor.execute("DELETE FROM quotation_header WHERE id = ?", (drow["id"],))
         else:
-            quote_no, seq, rev = generate_next_quote_no(prefix)
+            prefix = str(header["prefix"]).strip()
+            req_seq = header.get("sequence")
+            if req_seq is not None:
+                quote_no, seq, rev = generate_next_quote_no(prefix, sequence=req_seq)
+            else:
+                quote_no, seq, rev = generate_next_quote_no(prefix)
 
         # 將同 prefix + sequence 舊版標記 is_latest = 0 (不改動舊版內容與金額)
         cursor.execute("""
@@ -4490,7 +4577,7 @@ def batch_import_legacy_three_stage(
                     c_meta.get("fax", ""), c_meta.get("address", ""), c_meta.get("payment_terms", ""),
                     project_name
                 ))
-                header_id_map[original_id] = int(cursor.lastrowid)
+                header_id_map[original_id] = int(cursor.lastrowid or 0)
                 item_index_counter[original_id] = 0
                 success_count += 1
                 logs.append(f"[匯入] 報價單：{original_id}（{customer_name}）")

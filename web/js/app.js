@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.3.1";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-10 15:15:00";
-  const SYSTEM_APP_RELEASE_NOTES = "強化圖片草稿免費本機辨識：自動反白深色模式截圖、支援 LINE 詢價語句與星號數量解析，並新增辨識原始文字預覽";
+  const SYSTEM_APP_VERSION = "v1.3.2";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-10 16:00:00";
+  const SYSTEM_APP_RELEASE_NOTES = "修正手動編號改前綴未自動帶出最新可用流水號，補齊手動編號手填流水號版次與重複單號確認換號直接存檔";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -1457,11 +1457,23 @@ document.addEventListener("DOMContentLoaded", () => {
           return jsonResponse({ prefix: "", next_seq: 1 });
         }
         const sName = normalizeSales(params.get("sales_name"));
+        const allQuotes = Object.values(store.quotations_by_sales || {}).flat();
+        const activeSamePrefix = allQuotes.filter(q =>
+          q && Number(q.is_deleted) !== 1 && String(q.prefix || "").trim().replace(/-/g, "_") === rawPrefix
+        );
+        const maxActiveSeq = activeSamePrefix.reduce((mx, q) => Math.max(mx, parseInt(q.sequence, 10) || 0), 0);
+        let nextSeq = maxActiveSeq + 1;
         const seqLedger = ensureStoreSeqLedger(store);
-        let nextSeq = (Number(seqLedger.max_seq_by_prefix[rawPrefix]) || 0) + 1;
+        const occupiedSet = new Set(activeSamePrefix.map(q => parseInt(q.sequence, 10) || 0));
         while (
-          seqLedger.seq_owners[`${rawPrefix}-${String(nextSeq).padStart(3, "0")}`] &&
-          seqLedger.seq_owners[`${rawPrefix}-${String(nextSeq).padStart(3, "0")}`] !== sName
+          nextSeq <= 999 &&
+          (
+            occupiedSet.has(nextSeq) ||
+            (
+              seqLedger.seq_owners[`${rawPrefix}-${String(nextSeq).padStart(3, "0")}`] &&
+              seqLedger.seq_owners[`${rawPrefix}-${String(nextSeq).padStart(3, "0")}`] !== sName
+            )
+          )
         ) {
           nextSeq++;
         }
@@ -1491,12 +1503,91 @@ document.addEventListener("DOMContentLoaded", () => {
         const header = bodyObj || {};
         const sName = normalizeSales(header.sales_name);
         const bucket = ensureQuoteBucket(store, sName);
-        const prefix = String(header.prefix || "QUOTE").trim();
+        const isManualMode = Boolean(header.manual_mode);
+        let prefix = String(header.prefix || "QUOTE").trim();
         const allQuotes = Object.values(store.quotations_by_sales).flat();
         const seqLedger = ensureStoreSeqLedger(store);
-        const alloc = allocateGlobalUniqueQuoteNo(seqLedger, sName, prefix, header.sequence, bucket);
-        const seq = alloc.sequence;
-        const rev = alloc.revision;
+        let seq = 1;
+        let rev = 0;
+        let quoteNo = "";
+
+        if (isManualMode) {
+          prefix = String(header.prefix || "").trim().replace(/-/g, "_");
+          if (!prefix) {
+            return jsonResponse({ detail: "自行輸入模式下，單號前綴不可為空白" }, 400);
+          }
+          const parsedSeq = parseInt(header.sequence, 10);
+          if (isNaN(parsedSeq) || parsedSeq <= 0 || parsedSeq > 999) {
+            return jsonResponse({ detail: "自行輸入模式下，流水號須為 1 至 999 之正整數" }, 400);
+          }
+          const parsedRev = header.revision != null && header.revision !== "" ? parseInt(header.revision, 10) : 0;
+          if (isNaN(parsedRev) || parsedRev < 0) {
+            return jsonResponse({ detail: "自行輸入模式下，版次須為 0 以上整數" }, 400);
+          }
+          seq = parsedSeq;
+          rev = parsedRev;
+          quoteNo = `${prefix}-${String(seq).padStart(3, "0")}-${String(rev).padStart(2, "0")}`;
+
+          const seqKey = `${prefix}-${String(seq).padStart(3, "0")}`;
+          const activeSameQuote = allQuotes.find(q => {
+            if (!q || Number(q.is_deleted) === 1) return false;
+            const qPrefix = String(q.prefix || "").trim().replace(/-/g, "_");
+            return String(q.quote_no || "").trim() === quoteNo || (qPrefix === prefix && Number(q.sequence) === seq && Number(q.revision) === rev);
+          });
+          const seqOwner = seqLedger.seq_owners?.[seqKey];
+          const conflictWithOtherOwner = Boolean(seqOwner && seqOwner !== sName);
+
+          if (activeSameQuote || conflictWithOtherOwner) {
+            const activeSamePrefix = allQuotes.filter(q =>
+              q && Number(q.is_deleted) !== 1 && String(q.prefix || "").trim().replace(/-/g, "_") === prefix
+            );
+            const maxActiveSeq = activeSamePrefix.reduce((mx, q) => Math.max(mx, parseInt(q.sequence, 10) || 0), 0);
+            const occupiedSet = new Set(activeSamePrefix.map(q => parseInt(q.sequence, 10) || 0));
+            let suggestedSeq = maxActiveSeq + 1;
+            while (
+              suggestedSeq <= 999 &&
+              (
+                occupiedSet.has(suggestedSeq) ||
+                (
+                  seqLedger.seq_owners[`${prefix}-${String(suggestedSeq).padStart(3, "0")}`] &&
+                  seqLedger.seq_owners[`${prefix}-${String(suggestedSeq).padStart(3, "0")}`] !== sName
+                )
+              )
+            ) {
+              suggestedSeq++;
+            }
+            if (suggestedSeq > 999) {
+              return jsonResponse({ detail: `前綴「${prefix}」流水號已達上限 (999)，無法建議新單號` }, 400);
+            }
+            const suggestedQuoteNo = `${prefix}-${String(suggestedSeq).padStart(3, "0")}-00`;
+            return jsonResponse({
+              code: "DUPLICATE_QUOTE_NO",
+              detail: `單號「${quoteNo}」已存在，建議維持原前綴改用「${suggestedQuoteNo}」`,
+              existing_quote_no: quoteNo,
+              prefix,
+              suggested_sequence: suggestedSeq,
+              suggested_revision: 0,
+              suggested_quote_no: suggestedQuoteNo
+            }, 409);
+          }
+
+          // 若同單號僅存在於垃圾桶，先清除殘留紀錄讓出單號
+          for (let bIdx = bucket.length - 1; bIdx >= 0; bIdx--) {
+            const bq = bucket[bIdx];
+            if (bq && Number(bq.is_deleted) === 1 && String(bq.quote_no || "").trim() === quoteNo) {
+              bucket.splice(bIdx, 1);
+            }
+          }
+          if (!seqLedger.seq_owners) seqLedger.seq_owners = {};
+          if (!seqLedger.max_seq_by_prefix) seqLedger.max_seq_by_prefix = {};
+          seqLedger.seq_owners[seqKey] = sName;
+          seqLedger.max_seq_by_prefix[prefix] = Math.max(Number(seqLedger.max_seq_by_prefix[prefix]) || 0, seq);
+        } else {
+          const alloc = allocateGlobalUniqueQuoteNo(seqLedger, sName, prefix, header.sequence, bucket);
+          seq = alloc.sequence;
+          rev = alloc.revision;
+          quoteNo = alloc.quote_no;
+        }
 
         bucket.forEach(q => {
           if (q.prefix === prefix && Number(q.sequence) === seq) {
@@ -1504,8 +1595,6 @@ document.addEventListener("DOMContentLoaded", () => {
             q._modified = true;
           }
         });
-
-        const quoteNo = alloc.quote_no;
         const items = (Array.isArray(header.items) ? header.items : []).map((it, idx) => ({
           quote_no: quoteNo,
           item_index: idx + 1,
@@ -12644,7 +12733,7 @@ document.addEventListener("DOMContentLoaded", () => {
   async function refreshQuoteSeqFromPrefix(prefixStr) {
     const seqInput = document.getElementById("quoteSeqInput");
     const quoteNoMode = document.getElementById("quoteNoMode");
-    if (!seqInput || currentBaseQuoteNo || (quoteNoMode && quoteNoMode.value === "manual")) return;
+    if (!seqInput || currentBaseQuoteNo) return;
 
     const cleanPrefix = String(prefixStr || "").trim().replace(/-/g, "_");
     if (!cleanPrefix || cleanPrefix === "-- 請選擇客戶 --") {
@@ -12663,7 +12752,11 @@ document.addEventListener("DOMContentLoaded", () => {
       if (reqToken !== quoteSeqPreviewReqToken) return;
       const seqStr = String(Math.max(1, parseInt(data?.next_seq || "1", 10) || 1)).padStart(3, "0");
       seqInput.value = seqStr;
-      const revVal = document.getElementById("quoteRevInput")?.value || "00";
+      const revInput = document.getElementById("quoteRevInput");
+      if (quoteNoMode && quoteNoMode.value === "manual" && revInput) {
+        revInput.value = "00";
+      }
+      const revVal = revInput?.value || "00";
       const badge = document.getElementById("quoteNoPreviewBadge");
       if (badge && !currentBaseQuoteNo) {
         badge.textContent = `單號預覽：${cleanPrefix}-${seqStr}-Rev${parseInt(revVal, 10) || 0}`;
@@ -12674,6 +12767,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // 更新三段式單號預覽 (Prefix-Seq-Rev)
   function updateQuoteNoPreview(options = {}) {
     const forceAuto = Boolean(options && options.forceAuto);
+    const shouldForceRefreshSeq = Boolean(options && options.refreshSeq);
     const desktopCustInput = document.getElementById("quoteCustomerInput");
     const custInput = document.getElementById("customerName");
     const custName = (desktopCustInput?.value || custInput?.value || "").trim();
@@ -12720,7 +12814,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
 
-    if (isAutoMode && !currentBaseQuoteNo) {
+    if ((isAutoMode || shouldForceRefreshSeq) && !currentBaseQuoteNo) {
       refreshQuoteSeqFromPrefix(activePrefix);
     }
   }
@@ -12784,6 +12878,7 @@ document.addEventListener("DOMContentLoaded", () => {
           if (prefixInput && prefixInput.value === "-- 請選擇客戶 --") prefixInput.value = "";
           if (seqInput) seqInput.removeAttribute("readonly");
           if (revInput) revInput.removeAttribute("readonly");
+          updateQuoteNoPreview({ forceAuto: false, refreshSeq: true });
         }
       });
     }
@@ -12794,7 +12889,21 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!quoteNoMode || quoteNoMode.value === "auto") {
           quoteAutoPrefixManuallyEdited = true;
         }
-        updateQuoteNoPreview({ forceAuto: false });
+        updateQuoteNoPreview({ forceAuto: false, refreshSeq: true });
+      });
+    }
+
+    const seqInputEl = document.getElementById("quoteSeqInput");
+    if (seqInputEl) {
+      seqInputEl.addEventListener("input", () => {
+        updateQuoteNoPreview({ forceAuto: false, refreshSeq: false });
+      });
+    }
+
+    const revInputEl = document.getElementById("quoteRevInput");
+    if (revInputEl) {
+      revInputEl.addEventListener("input", () => {
+        updateQuoteNoPreview({ forceAuto: false, refreshSeq: false });
       });
     }
 
@@ -17869,6 +17978,8 @@ document.addEventListener("DOMContentLoaded", () => {
       return null;
     }
 
+    const quoteNoModeEl = document.getElementById("quoteNoMode");
+    const isManualQuoteMode = Boolean(quoteNoModeEl && quoteNoModeEl.value === "manual" && !currentBaseQuoteNo);
     const now = new Date();
     const yy = String(now.getFullYear()).slice(-2);
     const mm = String(now.getMonth() + 1).padStart(2, "0");
@@ -17877,6 +17988,30 @@ document.addEventListener("DOMContentLoaded", () => {
     let prefixName = cleanCust.slice(0, 4) || "士電";
     let prefixInput = document.getElementById("quotePrefixInput")?.value.trim();
     let prefix = (prefixInput && prefixInput !== "-- 請選擇客戶 --") ? prefixInput : `${prefixName}${yymm}`;
+    let manualSeqNum = null;
+    let manualRevNum = null;
+
+    if (isManualQuoteMode) {
+      if (!prefixInput || prefixInput === "-- 請選擇客戶 --") {
+        showAuthToast("自行輸入模式下，單號前綴不可為空白");
+        return null;
+      }
+      prefix = prefixInput.replace(/-/g, "_");
+      const rawSeqStr = String(document.getElementById("quoteSeqInput")?.value || "").trim();
+      const parsedSeq = /^\d+$/.test(rawSeqStr) ? parseInt(rawSeqStr, 10) : NaN;
+      if (isNaN(parsedSeq) || parsedSeq <= 0 || parsedSeq > 999) {
+        showAuthToast("自行輸入模式下，流水號須為 1 至 999 之正整數");
+        return null;
+      }
+      const rawRevStr = String(document.getElementById("quoteRevInput")?.value || "00").trim();
+      const parsedRev = rawRevStr === "" ? 0 : (/^\d+$/.test(rawRevStr) ? parseInt(rawRevStr, 10) : NaN);
+      if (isNaN(parsedRev) || parsedRev < 0) {
+        showAuthToast("自行輸入模式下，版次須為 0 以上整數");
+        return null;
+      }
+      manualSeqNum = parsedSeq;
+      manualRevNum = parsedRev;
+    }
 
     const crmProject = document.getElementById("crmCaseSelect")?.value || "";
     const projName = document.getElementById("quoteProjectName")?.value.trim() || crmProject || "";
@@ -17890,6 +18025,9 @@ document.addEventListener("DOMContentLoaded", () => {
     return {
       sales_name: activeSales,
       prefix: prefix,
+      manual_mode: isManualQuoteMode,
+      sequence: isManualQuoteMode ? manualSeqNum : undefined,
+      revision: isManualQuoteMode ? manualRevNum : undefined,
       quote_date: qDate,
       valid_date: vDate,
       customer_name: custName,
@@ -18118,11 +18256,45 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       if (btnSaveTop) btnSaveTop.textContent = "儲存中...";
-      const resp = await fetch("/api/quotations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
+      const postQuotationPayload = async (reqPayload) => {
+        return fetch("/api/quotations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(reqPayload)
+        });
+      };
+
+      let resp = await postQuotationPayload(payload);
+      if (resp.status === 409) {
+        const dupErr = await resp.json().catch(() => ({}));
+        if (dupErr && dupErr.code === "DUPLICATE_QUOTE_NO" && dupErr.suggested_quote_no) {
+          const confirmSwitch = await promptConfirmDeleteCustomer({
+            title: "單號重複確認",
+            message: `單號「${dupErr.existing_quote_no}」已存在，無法覆蓋舊單。\n\n是否維持原前綴「${dupErr.prefix}」，改用最新可用單號「${dupErr.suggested_quote_no}」並直接儲存？`,
+            confirmText: "更換並儲存",
+            danger: false
+          });
+          if (!confirmSwitch) {
+            showAuthToast("已取消儲存，請自行修改流水號或版次");
+            return;
+          }
+          payload.prefix = dupErr.prefix;
+          payload.sequence = Number(dupErr.suggested_sequence) || 1;
+          payload.revision = Number(dupErr.suggested_revision) || 0;
+          const prefixEl = document.getElementById("quotePrefixInput");
+          const seqEl = document.getElementById("quoteSeqInput");
+          const revEl = document.getElementById("quoteRevInput");
+          if (prefixEl) prefixEl.value = payload.prefix;
+          if (seqEl) seqEl.value = String(payload.sequence).padStart(3, "0");
+          if (revEl) revEl.value = String(payload.revision).padStart(2, "0");
+          updateQuoteNoPreview({ forceAuto: false, refreshSeq: false });
+          if (btnSaveTop) btnSaveTop.textContent = "儲存中...";
+          resp = await postQuotationPayload(payload);
+        } else {
+          throw new Error((dupErr && dupErr.detail) || "單號重複，無法儲存");
+        }
+      }
+
       if (!resp.ok) {
         const err = await resp.json().catch(() => ({}));
         throw new Error(err.detail || "伺服器儲存失敗");
@@ -24375,8 +24547,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-10）｜強化圖片草稿深色截圖自動反白與 LINE 詢價辨識</span>
-        <span class="help-changelog-tag">最新版本・深色截圖辨識與 LINE 星號數量解析</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-10）｜手動編號改前綴自動帶最新流水號與撞號換號直接存檔</span>
+        <span class="help-changelog-tag">最新版本・雙端手動編號邏輯齊一與防覆蓋保護</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>手動編號未自動帶出最新可用流水號</strong>：先前切換至「自行輸入」或修改第 2 欄前綴時，<code>updateQuoteNoPreview</code> 與 <code>refreshQuoteSeqFromPrefix</code> 直接略過查詢，導致未帶出同前綴最新流水號；且本機內建快取未過濾垃圾桶單據。<br>
+          2. <strong>補齊手填流水號版次與撞號換號提示</strong>：先前的網頁版未傳送手填流水號與版次，本版實作「維持原前綴、手填組合檢查重複，遇有效重複單據先詢問是否更換為最新可用流水號並直接完成存檔」。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>data_access.py</code> 與 <code>server.py</code>：新增 <code>DuplicateQuotationNoError</code>、<code>QuotationCreate.revision</code>／<code>manual_mode</code>，調整 <code>/api/quotations/next-seq</code> 路由順序避免被 <code>{quote_no}</code> 遮蔽，並於 <code>save_quotation</code> 與 <code>api_save_quotation</code> 實作手動撞號 HTTP 409 回應與垃圾桶釋放單號清理。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.3.2</code>；調整離線內建引擎 <code>/api/quotations/next-seq</code> 與 <code>POST /api/quotations</code> 排除垃圾桶並檢查手動撞號；強化 <code>refreshQuoteSeqFromPrefix</code>、<code>updateQuoteNoPreview</code>、<code>setupQuotationEvents</code>（新增流水號與版次即時預覽監聽）、<code>collectCurrentQuoteFormData</code> 與 <code>saveFormalQuotation</code>。<br>
+          3. <code>web/index.html</code> 與 <code>web/sw.js</code>：同步更新資源引用參數 <code>?v=20261210_v1_3_2</code> 與快取名稱 <code>shihlin-fa-pwa-v1.3.2</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>絕不覆蓋有效舊單</strong>：手動模式輸入的「前綴-流水號-版次」只要與未刪除舊單完全相同（包含跨業務中央帳本已佔用序號），後端與離線引擎皆回傳 409 攔截，須經業務明確同意切換為建議可用號碼始可寫入。<br>
+          2. <strong>垃圾桶釋放不誤擋</strong>：移入垃圾桶的廢棄單號不再佔用最大流水號或阻擋手動重複檢查，確認寫入時自動清理垃圾桶殘留列。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 桌面端 <code>logic_core.py</code>（<code>DuplicateQuotationIDError</code>、<code>get_next_available_seq</code>）與 <code>gui_page1.py</code>（<code>load_id_mode_settings</code>、<code>on_id_mode_changed</code>、<code>update_seq_no</code>、<code>save_quotation</code>）已同步對齊完全相同規則。<br>
+          2. 本次未異動 <code>cloud_backend/cloud_gateway.gs</code>，無須重新部署 Google Apps Script。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.3.1（2026-12-10）｜強化圖片草稿深色截圖自動反白與 LINE 詢價辨識</span>
+        <span class="help-changelog-tag">歷史版本・深色截圖辨識與 LINE 星號數量解析</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

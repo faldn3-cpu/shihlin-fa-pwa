@@ -159,6 +159,8 @@ class QuotationItemCreate(BaseModel):
 class QuotationCreate(BaseModel):
     prefix: str
     sequence: Optional[int] = None
+    revision: Optional[int] = None
+    manual_mode: bool = False
     sales_name: str = ""
     deal_id: Optional[int] = None
     quote_date: str
@@ -554,15 +556,6 @@ def api_list_quotations(
     )
 
 
-@app.get("/api/quotations/{quote_no}")
-def api_get_quotation(quote_no: str):
-    """讀取單筆報價單完整內容"""
-    quote = data_access.get_quotation(quote_no)
-    if not quote:
-        raise HTTPException(status_code=404, detail="找不到指定的報價單")
-    return quote
-
-
 @app.get("/api/quotations/next-seq")
 def api_get_next_quotation_seq(prefix: str = "", sales_name: str = ""):
     """依前綴計算下一個可用流水號（僅供前端即時預覽，實際配號仍於存檔交易鎖內原子執行）"""
@@ -581,12 +574,37 @@ def api_get_next_quotation_seq(prefix: str = "", sales_name: str = ""):
         conn.close()
 
 
+@app.get("/api/quotations/{quote_no}")
+def api_get_quotation(quote_no: str):
+    """讀取單筆報價單完整內容"""
+    quote = data_access.get_quotation(quote_no)
+    if not quote:
+        raise HTTPException(status_code=404, detail="找不到指定的報價單")
+    return quote
+
+
 @app.post("/api/quotations")
 def api_save_quotation(quote_data: QuotationCreate):
     """儲存報價單 (Append-Only，修改自動另存新版次，並綁定開單業務)"""
     header_data = quote_data.model_dump()
     items_data = header_data.pop("items", [])
-    assigned_quote_no = data_access.save_quotation(header_data, items_data)
+    try:
+        assigned_quote_no = data_access.save_quotation(header_data, items_data)
+    except data_access.DuplicateQuotationNoError as dup_err:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "code": "DUPLICATE_QUOTE_NO",
+                "detail": str(dup_err),
+                "existing_quote_no": dup_err.existing_quote_no,
+                "prefix": dup_err.prefix,
+                "suggested_sequence": dup_err.suggested_sequence,
+                "suggested_revision": dup_err.suggested_revision,
+                "suggested_quote_no": dup_err.suggested_quote_no,
+            },
+        )
+    except ValueError as val_err:
+        raise HTTPException(status_code=400, detail=str(val_err))
     return {
         "status": "success",
         "quote_no": assigned_quote_no,

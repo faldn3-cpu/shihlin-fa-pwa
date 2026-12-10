@@ -1,2 +1,6 @@
 [tool.pyrefly]
 python-interpreter-path = ".venv/Scripts/python.exe"
+ignore-missing-imports = ["google.*", "googleapiclient.*"]
+
+[tool.pyrefly.errors]
+unnecessary-type-conversion = false

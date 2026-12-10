@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.3.0";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-10 15:00:00";
-  const SYSTEM_APP_RELEASE_NOTES = "報價單新增獨立「圖片草稿」超大圖文對照工作區（右側大圖縮放拖曳旋轉與免費本機辨識、左側三欄極簡編輯）";
+  const SYSTEM_APP_VERSION = "v1.3.1";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-10 15:15:00";
+  const SYSTEM_APP_RELEASE_NOTES = "強化圖片草稿免費本機辨識：自動反白深色模式截圖、支援 LINE 詢價語句與星號數量解析，並新增辨識原始文字預覽";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -19817,6 +19817,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const itemsBody = document.getElementById("imgDraftItemsBody");
     const rowCountEl = document.getElementById("imgDraftRowCount");
     const statusHintEl = document.getElementById("imgDraftStatusHint");
+    const rawOcrDetails = document.getElementById("imgDraftRawOcrDetails");
+    const rawOcrText = document.getElementById("imgDraftRawOcrText");
     const ocrProgressBox = document.getElementById("imgDraftOcrProgress");
     const ocrProgressText = document.getElementById("imgDraftOcrProgressText");
     const ocrProgressPct = document.getElementById("imgDraftOcrProgressPct");
@@ -20144,28 +20146,148 @@ document.addEventListener("DOMContentLoaded", () => {
       } catch (e) {}
     }
 
-    async function createRotatedImageFileIfNeeded(photoObj) {
-      const rot = ((photoObj.rot % 360) + 360) % 360;
-      if (rot === 0) return photoObj.file;
+    // 圖片草稿專用前處理：自動轉正、小圖放大、四周補白邊，並在偵測到深色截圖時反相為白底黑字
+    async function prepareImageDraftCanvasForOcr(photoObj) {
       const img = await new Promise((resolve, reject) => {
         const el = new Image();
         el.onload = () => resolve(el);
         el.onerror = () => reject(new Error("圖片讀取失敗"));
         el.src = photoObj.url;
       });
+      const rot = ((photoObj.rot % 360) + 360) % 360;
       const swap = rot === 90 || rot === 270;
+      const srcW = Math.max(1, swap ? img.height : img.width);
+      const srcH = Math.max(1, swap ? img.width : img.height);
+
+      let scale = Math.max(1, Math.min(3.5, Math.max(1400 / srcW, 220 / srcH)));
+      const maxDim = Math.max(srcW * scale, srcH * scale);
+      if (maxDim > 2600) {
+        scale = 2600 / Math.max(srcW, srcH);
+      }
+
+      const drawW = Math.max(1, Math.round(srcW * scale));
+      const drawH = Math.max(1, Math.round(srcH * scale));
+      const pad = 40;
+
       const canvas = document.createElement("canvas");
-      canvas.width = swap ? img.height : img.width;
-      canvas.height = swap ? img.width : img.height;
+      canvas.width = drawW + pad * 2;
+      canvas.height = drawH + pad * 2;
       const ctx = canvas.getContext("2d");
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.translate(canvas.width / 2, canvas.height / 2);
+
+      ctx.save();
+      ctx.translate(pad + drawW / 2, pad + drawH / 2);
       ctx.rotate((rot * Math.PI) / 180);
-      ctx.drawImage(img, -img.width / 2, -img.height / 2);
-      const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
-      if (!blob) return photoObj.file;
-      return new File([blob], "rotated_scan.png", { type: "image/png" });
+      const unrotDrawW = Math.max(1, Math.round(img.width * scale));
+      const unrotDrawH = Math.max(1, Math.round(img.height * scale));
+      ctx.drawImage(img, -unrotDrawW / 2, -unrotDrawH / 2, unrotDrawW, unrotDrawH);
+      ctx.restore();
+
+      // 取中央繪圖區域計算平均亮度，判斷是否為深色模式截圖
+      const imgData = ctx.getImageData(pad, pad, drawW, drawH);
+      const data = imgData.data;
+      let lumSum = 0;
+      const step = Math.max(1, Math.floor((data.length / 4) / 20000));
+      let sampleCount = 0;
+      for (let p = 0; p < data.length; p += step * 4) {
+        lumSum += 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
+        sampleCount++;
+      }
+      const avgGray = sampleCount > 0 ? (lumSum / sampleCount) : 255;
+      const isDarkMode = avgGray < 128;
+
+      for (let i = 0; i < data.length; i += 4) {
+        const gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        let val;
+        if (isDarkMode) {
+          // 深色截圖反相為白底黑字，並將深灰氣泡拉平為純白底
+          const inv = 255 - gray;
+          val = Math.max(0, Math.min(255, (inv - 110) * 2.2 + 128));
+        } else {
+          val = Math.max(0, Math.min(255, (gray - 128) * 1.35 + 128));
+        }
+        data[i] = val;
+        data[i + 1] = val;
+        data[i + 2] = val;
+      }
+      ctx.putImageData(imgData, pad, pad);
+
+      return { canvas, isDarkMode };
+    }
+
+    function normalizeFullWidthForOcr(str) {
+      return String(str || "")
+        .replace(/[\uFF01-\uFF5E]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+        .replace(/\u3000/g, " ")
+        .replace(/[×✕✖]/g, "x")
+        .replace(/[＊]/g, "*")
+        .replace(/[—–－]/g, "-");
+    }
+
+    // 專為 LINE 對話／詢價截圖設計的型號與數量擷取器（獨立函式，不動舊單匯入引擎）
+    function extractLineInquiryItemsFromOcrText(rawText) {
+      const normalized = normalizeFullWidthForOcr(rawText);
+      const lines = normalized.split(/\r?\n/);
+      const items = [];
+      const TOKEN_STOP_RE = /^(?:QTY|PCS|EA|SET|UNIT|NT|NTD|USD|RMB|TWD|HTTP|HTTPS|WWW|LINE|PDF|JPG|PNG|JPEG|AM|PM|REV|NO|TEL|FAX|ID)\d*$/i;
+      const MODEL_RE = /([A-Za-z]{1,6}(?:-[A-Za-z0-9/.+]+)+|[A-Za-z]{1,4}\d[A-Za-z0-9\-/.+]{2,})/g;
+
+      for (const rawLine of lines) {
+        const cleanLine = rawLine
+          .replace(/(?:上午|下午|AM|PM)?\s*\d{1,2}:\d{2}/gi, " ")
+          .replace(/@\S+/g, " ")
+          .trim();
+        if (!cleanLine || /^[-_=~～.\s]+$/.test(cleanLine)) continue;
+
+        const candidates = [];
+        let m;
+        MODEL_RE.lastIndex = 0;
+        while ((m = MODEL_RE.exec(cleanLine)) !== null) {
+          const tok = m[1].replace(/[.,;:!?~]+$/, "");
+          const start = m.index;
+          if (start > 0 && /[A-Za-z0-9\-]/.test(cleanLine[start - 1])) continue;
+          if (tok.length < 4) continue;
+          if (!/[A-Za-z]/.test(tok) || !/\d/.test(tok)) continue;
+          if (TOKEN_STOP_RE.test(tok)) continue;
+          if (/^\d+[VYKWHP]{1,3}$/i.test(tok)) continue;
+          if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}$/.test(tok)) continue;
+          candidates.push({ model: tok, endIdx: start + tok.length });
+        }
+        if (candidates.length === 0) continue;
+
+        candidates.forEach((cand, idx) => {
+          const nextBoundary = idx + 1 < candidates.length ? cleanLine.indexOf(candidates[idx + 1].model, cand.endIdx) : cleanLine.length;
+          const tail = cleanLine.slice(cand.endIdx, nextBoundary >= 0 ? nextBoundary : cleanLine.length);
+
+          let qty = 1;
+          const mulM = tail.match(/[*xX]\s*(\d{1,5})(?!\d)/);
+          const lblM = tail.match(/(?:數量|數|QTY|Q'TY)\s*[:：=]?\s*(\d{1,5})(?!\d)/i);
+          const unitM = tail.match(/(\d{1,5})\s*(?:台|臺|顆|個|組|套|支|條|片|PCS|PC|EA|SET)\b/i);
+          const bareM = tail.match(/^\s*[,，\/]?\s*(\d{1,4})(?=\s|$|[^\d.:%])/);
+
+          if (mulM) qty = Math.max(1, parseInt(mulM[1], 10) || 1);
+          else if (lblM) qty = Math.max(1, parseInt(lblM[1], 10) || 1);
+          else if (unitM) qty = Math.max(1, parseInt(unitM[1], 10) || 1);
+          else if (bareM) qty = Math.max(1, parseInt(bareM[1], 10) || 1);
+
+          let price = 0;
+          const priceM = tail.match(/(?:單價|價格|售價|未稅|報價|NT\$?|\$)\s*[:：]?\s*([\d,]{2,9})/i);
+          if (priceM) {
+            const pNum = parseImportNumber(priceM[1]);
+            if (pNum > 0) price = Math.round(pNum);
+          }
+
+          items.push({
+            model_no: cand.model,
+            quantity: qty,
+            final_unit_price: price,
+            spec: "",
+            note_lead_time: ""
+          });
+        });
+      }
+      return items;
     }
 
     async function runImageDraftFreeOcr() {
@@ -20179,22 +20301,66 @@ document.addEventListener("DOMContentLoaded", () => {
       const btnOcr = document.getElementById("btnImgDraftRunOcr");
       if (btnOcr) btnOcr.disabled = true;
       try {
-        updateOcrProgress(5, "準備免費圖片文字辨識...");
-        const targetFile = await createRotatedImageFileIfNeeded(photo);
-        const parsed = await parseImageFileViaOcrInBrowser(targetFile, updateOcrProgress);
+        updateOcrProgress(5, "準備免費圖片文字辨識與對比增強...");
+        const { canvas, isDarkMode } = await prepareImageDraftCanvasForOcr(photo);
+        const prefixText = isDarkMode ? "深色截圖已自動反白｜" : "圖片掃描";
+        const Tesseract = await ensureTesseractLoaded();
+        const tRes = await Tesseract.recognize(canvas, "chi_tra+eng", {
+          logger: (m) => {
+            const pct = typeof m?.progress === "number" ? Math.round(m.progress * 100) : null;
+            if (m?.status === "loading language traineddata" || m?.status === "loading tesseract core") {
+              updateOcrProgress(12, `${prefixText}正在載入繁體中文與英數辨識語言包（首次約 15 秒）...`);
+            } else if (m?.status === "recognizing text" && pct !== null) {
+              updateOcrProgress(Math.round(18 + pct * 0.72), `${prefixText}正在辨識圖片文字 (${pct}%)...`);
+            }
+          }
+        });
+        const rawText = String(tRes?.data?.text || "");
+        if (rawOcrText) {
+          rawOcrText.value = rawText.trim() || "(未能從圖片讀取到任何文字)";
+        }
+        if (rawOcrDetails) {
+          rawOcrDetails.classList.remove("hidden");
+        }
+
         const maps = await buildImportProductLookupMaps();
-        const rawItems = Array.isArray(parsed?.items) ? parsed.items : [];
-        const matchedItems = rawItems
+        const tableParsed = parseRawQuotationText(rawText);
+        const tableItems = (Array.isArray(tableParsed?.items) ? tableParsed.items : [])
           .map(it => matchSingleImportItemWithMaps(it, maps))
           .filter(it => String(it.model_no || "").trim() !== "");
 
-        if (parsed?.header?.customer_name && custInput && !custInput.value.trim()) {
-          custInput.value = String(parsed.header.customer_name).trim();
+        const lineRawItems = extractLineInquiryItemsFromOcrText(rawText);
+        const lineItems = lineRawItems
+          .map(it => matchSingleImportItemWithMaps(it, maps))
+          .filter(it => String(it.model_no || "").trim() !== "");
+
+        // 若報價表解析器有抓到單價，同步補回對應的 LINE 項目
+        const tablePriceByModel = new Map();
+        tableItems.forEach(it => {
+          const pVal = Number(it.final_unit_price) || 0;
+          if (pVal > 0 && !tablePriceByModel.has(it.model_no)) {
+            tablePriceByModel.set(it.model_no, pVal);
+          }
+        });
+
+        let matchedItems = lineItems.length >= tableItems.length ? lineItems : tableItems;
+        if (matchedItems === lineItems) {
+          matchedItems = lineItems.map(it => {
+            if (!(Number(it.final_unit_price) > 0) && tablePriceByModel.has(it.model_no)) {
+              return { ...it, final_unit_price: tablePriceByModel.get(it.model_no) };
+            }
+            return it;
+          });
+        }
+
+        if (tableParsed?.header?.customer_name && custInput && !custInput.value.trim()) {
+          custInput.value = String(tableParsed.header.customer_name).trim();
         }
 
         if (matchedItems.length === 0) {
-          setStatusHint("本次未從圖片自動切出型號，若為手寫字體可直接放大右側圖片並在左側手動輸入型號、數量與價格。");
-          showAuthToast("未自動辨識出明確明細，建議直接看右圖於左側輸入");
+          if (rawOcrDetails) rawOcrDetails.open = true;
+          setStatusHint("已讀出文字但未自動切出型號（可點下方「查看辨識原始文字」確認）；若為手寫字體可直接放大右側圖片手動輸入。");
+          showAuthToast("未自動切出產品型號，可展開下方原始文字確認或直接看圖輸入");
         } else {
           const nonEmptyExisting = imgDraftRows.filter(r => String(r.model_no || "").trim() !== "");
           const importedRows = matchedItems.map(it => ({
@@ -20209,7 +20375,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
           }
           renderImageDraftRows();
-          setStatusHint(`已免費辨識並填入 ${matchedItems.length} 筆品項，請對照右側圖片核對型號、數量與價格。`);
+          setStatusHint(`已完成免費辨識${isDarkMode ? "（深色截圖已自動反白）" : ""}並填入 ${matchedItems.length} 筆品項，請核對型號、數量與價格。`);
           showAuthToast(`已辨識填入 ${matchedItems.length} 筆品項`);
         }
       } catch (err) {
@@ -20390,6 +20556,11 @@ document.addEventListener("DOMContentLoaded", () => {
       imgDraftPhotos = [];
       imgDraftActiveIdx = -1;
       if (custInput) custInput.value = "";
+      if (rawOcrText) rawOcrText.value = "";
+      if (rawOcrDetails) {
+        rawOcrDetails.open = false;
+        rawOcrDetails.classList.add("hidden");
+      }
       ensureInitialRows();
       renderImageDraftRows();
       renderPhotoViewer();
@@ -24204,8 +24375,37 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-10）｜報價單新增獨立「圖片草稿」超大圖文對照工作區</span>
-        <span class="help-changelog-tag">最新版本・右看大圖左編三欄與免費本機辨識</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-10）｜強化圖片草稿深色截圖自動反白與 LINE 詢價辨識</span>
+        <span class="help-changelog-tag">最新版本・深色截圖辨識與 LINE 星號數量解析</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>LINE 深色模式截圖無法辨識</strong>：免費瀏覽器辨識引擎針對「白底黑字」訓練，客戶或業務截取 LINE 深色主題（黑底灰泡白字）圖片時原本未自動反相，加上細長截圖缺少外圍留白，導致清楚截圖仍無法識別。<br>
+          2. <strong>聊天詢價語句與星號數量相容</strong>：原報價表解析器僅辨識正式表格列，無法解析黏在中文後的型號（如「請問QJ71MT91 數量1」）及「HG-KNS13 *3」類星號數量寫法。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.3.1</code>；於 <code>initImageDraftWorkspace</code> 內新增獨立前處理函式 <code>prepareImageDraftCanvasForOcr</code>（旋轉、放大、40px 留白與平均亮度偵測自動反白增強）及 LINE 詢價解析函式 <code>normalizeFullWidthForOcr</code>、<code>extractLineInquiryItemsFromOcrText</code>，完全不影響既有舊單智慧匯入主流程；並於 <code>clearImageDraftWorkspaceState</code> 同步清空原始文字框。<br>
+          2. <code>web/index.html</code> 與 <code>web/css/style.css</code>：於左側編輯區底部新增預設收合之 <code>#imgDraftRawOcrDetails</code>／<code>#imgDraftRawOcrText</code> 原始文字預覽框，並同步更新資源版號至 <code>?v=20261210_v1_3_1</code>。<br>
+          3. <code>web/sw.js</code>：更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.3.1</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>純文字預覽防注入與切換身分清場</strong>：<code>#imgDraftRawOcrText</code> 僅以唯讀純文字 <code>value</code> 呈現，不解析 HTML；切換業務身分或登出時自動清空內容並收合。<br>
+          2. <strong>雜訊排除與人工核對</strong>：解析器自動忽略時間戳（如 11:03）、@人名及分隔線，解析結果僅填入左側草稿區供業務對照右圖確認，絕不自動成單。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 本次深色反白與 LINE 對話解析集中封裝於 <code>initImageDraftWorkspace</code> 內部，若未來需支援更多詢價單位或特殊型號前綴，直接擴充 <code>extractLineInquiryItemsFromOcrText</code> 規則即可，無需更動舊報價單匯入模組。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.3.0（2026-12-10）｜報價單新增獨立「圖片草稿」超大圖文對照工作區</span>
+        <span class="help-changelog-tag">歷史版本・右看大圖左編三欄與免費本機辨識</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

@@ -15361,3 +15361,33 @@ html[data-theme="dark"] .img-draft-row-del-btn:hover {
     border-top: 1px solid var(--border-color, #d0d7de);
   }
 }
+
+.img-draft-raw-ocr {
+  border-top: 1px solid var(--border-color, #e2e8f0);
+  background: var(--bg-subtle, #f8fafc);
+  padding: 6px 10px;
+  font-size: 0.8rem;
+  color: var(--text-secondary, #57606a);
+  flex-shrink: 0;
+}
+
+.img-draft-raw-ocr summary {
+  cursor: pointer;
+  font-weight: 600;
+  user-select: none;
+}
+
+.img-draft-raw-ocr-text {
+  width: 100%;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-color, #d0d7de);
+  border-radius: 4px;
+  background: var(--bg-input, #ffffff);
+  color: var(--text-main, #1f2328);
+  font-family: Consolas, "Microsoft JhengHei", monospace;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  resize: vertical;
+  box-sizing: border-box;
+}

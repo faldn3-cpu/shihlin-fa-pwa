@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261210_v1_3_0" />
+  <link rel="stylesheet" href="css/style.css?v=20261210_v1_3_1" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -1186,6 +1186,11 @@
                 </table>
                 <datalist id="imgDraftModelDatalist"></datalist>
               </div>
+              <details id="imgDraftRawOcrDetails" class="img-draft-raw-ocr hidden">
+                <summary>查看辨識原始文字</summary>
+                <textarea id="imgDraftRawOcrText" class="img-draft-raw-ocr-text" readonly rows="4"
+                  placeholder="辨識後的原始文字將顯示於此..."></textarea>
+              </details>
             </div>
 
             <!-- 中間可左右拖曳分隔線 -->
@@ -5124,13 +5129,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261210_v1_3_0"></script>
+  <script src="js/app.js?v=20261210_v1_3_1"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261210_v1_3_0')
+        navigator.serviceWorker.register('./sw.js?v=20261210_v1_3_1')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

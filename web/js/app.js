@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.3.2";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-10 16:00:00";
-  const SYSTEM_APP_RELEASE_NOTES = "修正手動編號改前綴未自動帶出最新可用流水號，補齊手動編號手填流水號版次與重複單號確認換號直接存檔";
+  const SYSTEM_APP_VERSION = "v1.3.3";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-10 16:30:00";
+  const SYSTEM_APP_RELEASE_NOTES = "修正新建報價單清空自行輸入前綴與聯絡人殘留問題，並將同步庫存按鈕統一移至主選單設定頁（報價單保留更新時間提示）";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -4876,6 +4876,13 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
+  const btnSyncInvSettings = document.getElementById("btnSyncCloudInventory");
+  if (btnSyncInvSettings) {
+    btnSyncInvSettings.addEventListener("click", () => {
+      syncCloudInventoryNow({ forceRefresh: true, silent: false });
+    });
+  }
+
   function setSidebarMode(isQuotationMode) {
     // 維持單一左側主導覽選單不切換、不隱藏標題列，僅於電腦端展開報價單寬幅作業畫布
     document.body.classList.toggle("quotation-system-active", !!isQuotationMode);
@@ -4949,6 +4956,11 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         if (typeof loadQuotationHelpPage === "function") {
           loadQuotationHelpPage();
+        }
+      } else if (activePanel === panelSettings) {
+        setSidebarMode(false);
+        if (typeof loadQuotationFinanceSettings === "function") {
+          loadQuotationFinanceSettings();
         }
       } else {
         setSidebarMode(false);
@@ -9197,11 +9209,9 @@ document.addEventListener("DOMContentLoaded", () => {
       return null;
     }
 
-    const btnDesktop = document.getElementById("btnSyncCloudInventory");
-    const btnMobile = document.getElementById("btnMobileSyncCloudInventory");
+    const btnSyncSettings = document.getElementById("btnSyncCloudInventory");
     isSyncingInventoryNow = true;
-    if (btnDesktop) { btnDesktop.classList.add("btn-sync-busy"); btnDesktop.textContent = "同步中..."; }
-    if (btnMobile) { btnMobile.classList.add("btn-sync-busy"); btnMobile.textContent = "同步中..."; }
+    if (btnSyncSettings) { btnSyncSettings.classList.add("btn-sync-busy"); btnSyncSettings.textContent = "同步中..."; }
 
     try {
       const invResp = await window.__shihlinDataGateway.getInventory({ forceRefresh });
@@ -9247,8 +9257,7 @@ document.addEventListener("DOMContentLoaded", () => {
       return null;
     } finally {
       isSyncingInventoryNow = false;
-      if (btnDesktop) { btnDesktop.classList.remove("btn-sync-busy"); btnDesktop.textContent = "同步庫存"; }
-      if (btnMobile) { btnMobile.classList.remove("btn-sync-busy"); btnMobile.textContent = "同步庫存"; }
+      if (btnSyncSettings) { btnSyncSettings.classList.remove("btn-sync-busy"); btnSyncSettings.textContent = "同步庫存"; }
     }
   }
 
@@ -12875,7 +12884,10 @@ document.addEventListener("DOMContentLoaded", () => {
           }
         } else {
           if (chkRememberPrefix) chkRememberPrefix.checked = false;
-          if (prefixInput && prefixInput.value === "-- 請選擇客戶 --") prefixInput.value = "";
+          const savedManualPrefix = (localStorage.getItem("shihlin_quote_manual_prefix") || "").trim();
+          if (prefixInput && (prefixInput.value === "-- 請選擇客戶 --" || !prefixInput.value.trim())) {
+            prefixInput.value = savedManualPrefix;
+          }
           if (seqInput) seqInput.removeAttribute("readonly");
           if (revInput) revInput.removeAttribute("readonly");
           updateQuoteNoPreview({ forceAuto: false, refreshSeq: true });
@@ -12888,6 +12900,8 @@ document.addEventListener("DOMContentLoaded", () => {
       prefixInputEl.addEventListener("input", () => {
         if (!quoteNoMode || quoteNoMode.value === "auto") {
           quoteAutoPrefixManuallyEdited = true;
+        } else if (quoteNoMode.value === "manual") {
+          localStorage.setItem("shihlin_quote_manual_prefix", prefixInputEl.value.trim());
         }
         updateQuoteNoPreview({ forceAuto: false, refreshSeq: true });
       });
@@ -13203,19 +13217,6 @@ document.addEventListener("DOMContentLoaded", () => {
         return dn && (dn.includes(curCust) || curCust.includes(dn));
       });
       return matched.length > 0 ? matched : allList;
-    }
-
-    const btnSyncInvDesktop = document.getElementById("btnSyncCloudInventory");
-    if (btnSyncInvDesktop) {
-      btnSyncInvDesktop.addEventListener("click", () => {
-        syncCloudInventoryNow({ forceRefresh: true, silent: false });
-      });
-    }
-    const btnSyncInvMobile = document.getElementById("btnMobileSyncCloudInventory");
-    if (btnSyncInvMobile) {
-      btnSyncInvMobile.addEventListener("click", () => {
-        syncCloudInventoryNow({ forceRefresh: true, silent: false });
-      });
     }
 
     const btnLinkCrm = document.getElementById("btnLinkCrmCase");
@@ -13856,12 +13857,28 @@ document.addEventListener("DOMContentLoaded", () => {
     if (custInput) custInput.value = "";
     const desktopCustInput = document.getElementById("quoteCustomerInput");
     if (desktopCustInput) desktopCustInput.value = "";
+    const contactSel = document.getElementById("quoteContactSelect");
+    if (contactSel) {
+      contactSel.innerHTML = '<option value=""></option>';
+      contactSel.value = "";
+    }
+    const quoteNoMode = document.getElementById("quoteNoMode");
+    const isManualMode = Boolean(quoteNoMode && quoteNoMode.value === "manual");
     const prefixInput = document.getElementById("quotePrefixInput");
-    if (prefixInput) prefixInput.value = "-- 請選擇客戶 --";
     const seqInput = document.getElementById("quoteSeqInput");
-    if (seqInput) seqInput.value = "001";
     const revInput = document.getElementById("quoteRevInput");
-    if (revInput) revInput.value = "00";
+    if (isManualMode) {
+      const savedManualPrefix = (localStorage.getItem("shihlin_quote_manual_prefix") || "").trim();
+      const curPrefix = String(prefixInput?.value || "").trim();
+      if (prefixInput) {
+        prefixInput.value = (curPrefix && curPrefix !== "-- 請選擇客戶 --") ? curPrefix : savedManualPrefix;
+      }
+      if (revInput) revInput.value = "00";
+    } else {
+      if (prefixInput) prefixInput.value = "-- 請選擇客戶 --";
+      if (seqInput) seqInput.value = "001";
+      if (revInput) revInput.value = "00";
+    }
     const taxInput = document.getElementById("quoteTaxId");
     if (taxInput) taxInput.value = "";
     const phoneInput = document.getElementById("quotePhone");
@@ -13884,6 +13901,11 @@ document.addEventListener("DOMContentLoaded", () => {
     calculateTotal();
     if (typeof resetExcelTableEngineState === "function") {
       resetExcelTableEngineState();
+    }
+    if (isManualMode) {
+      updateQuoteNoPreview({ forceAuto: false, refreshSeq: true });
+    } else {
+      updateQuoteNoPreview({ forceAuto: true, refreshSeq: false });
     }
   }
 
@@ -24547,8 +24569,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-10）｜手動編號改前綴自動帶最新流水號與撞號換號直接存檔</span>
-        <span class="help-changelog-tag">最新版本・雙端手動編號邏輯齊一與防覆蓋保護</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-10）｜新建報價單保留自行輸入前綴與同步庫存按鈕移至主設定頁</span>
+        <span class="help-changelog-tag">最新版本・介面精簡與手動編號體驗修復</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>新建報價單洗掉自行輸入前綴</strong>：先前點擊「新建報價單」或「重設」時，<code>resetQuotationEditor</code> 直接將前綴覆寫回 <code>-- 請選擇客戶 --</code>，且未清空上筆聯絡人下拉選單。<br>
+          2. <strong>報價單上方工具列精簡與設定收納</strong>：依手機與電腦日常操作動線，將「同步庫存」按鈕統一移至主選單「設定」頁，報價單電腦視角上方僅保留「L廠庫存更新時間」唯讀提示。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：移除報價單電腦工具列 <code>#btnSyncCloudInventory</code> 與手機標題列 <code>#btnMobileSyncCloudInventory</code>；保留電腦視角 <code>#quoteDesktopStockTimeBadge</code>；於主選單 <code>#panelSettings</code> 新增「L廠成品倉庫存同步」區塊並配置 <code>#btnSyncCloudInventory</code>；同步更新資源參數 <code>?v=20261210_v1_3_3</code>。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.3.3</code>；新增 <code>shihlin_quote_manual_prefix</code> 本機記憶並修正 <code>resetQuotationEditor</code>（清空聯絡人、保留自行輸入前綴並立即查詢最新可用流水號）；調整 <code>switchPage</code> 進入設定頁即同步更新時間，並於頂層綁定 <code>#btnSyncCloudInventory</code> 確保未開啟報價單前即可同步庫存。<br>
+          3. <code>web/sw.js</code>：更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.3.3</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>手動前綴與預設記憶隔離</strong>：僅記憶「自行輸入」模式所輸入的前綴文字至本機 <code>localStorage</code>，絕不回寫客戶主檔「專屬單號簡稱」，也不影響「自動擷取」模式選客戶配號。<br>
+          2. <strong>全域設定頁同步安全檢查</strong>：設定頁點擊「同步庫存」仍沿用既有 <code>syncCloudInventoryNow</code>，維持需具備有效 Google 存取權杖與雲端授權之保護。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 全站庫存更新時間統一透過 <code>.stock-update-time-text</code> 類別雙向渲染，日後若新增顯示庫存更新時間的頁面，掛載此類別即可同步更新。<br>
+          2. 本次為純前端調整，未異動 Python 後端與 <code>cloud_backend/cloud_gateway.gs</code>。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.3.2（2026-12-10）｜手動編號改前綴自動帶最新流水號與撞號換號直接存檔</span>
+        <span class="help-changelog-tag">歷史版本・雙端手動編號邏輯齊一與防覆蓋保護</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

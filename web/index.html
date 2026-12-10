@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261210_v1_3_2" />
+  <link rel="stylesheet" href="css/style.css?v=20261210_v1_3_3" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -735,8 +735,6 @@
                   L廠庫存更新：<span class="stock-update-time-text">尚未同步</span>
                 </span>
                 <div class="pyside-action-btn-group">
-                  <button type="button" id="btnSyncCloudInventory" class="btn-pyside-gray"
-                    title="從雲端重新抓取 L廠成品倉庫存與更新時間">同步庫存</button>
                   <button type="button" id="btnNewQuoteTop" class="btn-pyside-gray"
                     title="清空目前畫面，開始建立一張全新的報價單">新建報價單</button>
                   <button type="button" id="btnSaveQuoteTop" class="btn-pyside-green" title="儲存報價單至資料庫">儲存報價</button>
@@ -762,7 +760,6 @@
                 <div class="mobile-pwa-header-top">
                   <h1>快速報價單擬稿</h1>
                   <div class="mobile-pwa-header-btns">
-                    <button type="button" id="btnMobileSyncCloudInventory" class="btn-mobile-header-reset">同步庫存</button>
                     <button type="button" id="btnMobileResetQuote" class="btn-mobile-header-reset">重設</button>
                   </div>
                 </div>
@@ -2450,6 +2447,29 @@
               </svg>
               <span>清除快取</span>
             </button>
+          </div>
+        </div>
+
+        <!-- 【區塊二：雲端庫存同步設定】 -->
+        <div class="fluent-card">
+          <div class="card-header">
+            <div class="card-title-group">
+              <svg class="icon-svg" style="width:20px; height:20px; color:var(--color-accent);" viewBox="0 0 24 24">
+                <path
+                  d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z" />
+              </svg>
+              <div>
+                <h2 class="card-title">L廠成品倉庫存同步</h2>
+                <p class="card-desc">從雲端重新抓取最新成品倉庫存數量並更新各處時間標記</p>
+              </div>
+            </div>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px;">
+            <span class="stock-sync-badge">
+              L廠庫存更新：<span class="stock-update-time-text">尚未同步</span>
+            </span>
+            <button type="button" id="btnSyncCloudInventory" class="fluent-btn primary"
+              title="從雲端重新抓取 L廠成品倉庫存與更新時間">同步庫存</button>
           </div>
         </div>
       </section>
@@ -5129,13 +5149,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261210_v1_3_2"></script>
+  <script src="js/app.js?v=20261210_v1_3_3"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261210_v1_3_2')
+        navigator.serviceWorker.register('./sw.js?v=20261210_v1_3_3')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

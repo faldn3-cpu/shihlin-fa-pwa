@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.2.11";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-10 10:00:00";
-  const SYSTEM_APP_RELEASE_NOTES = "案件管理客戶拜訪日報新增「LINE 日報」一鍵產生今日實際行程與下一工作日預計行程並複製";
+  const SYSTEM_APP_VERSION = "v1.3.0";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-10 15:00:00";
+  const SYSTEM_APP_RELEASE_NOTES = "報價單新增獨立「圖片草稿」超大圖文對照工作區（右側大圖縮放拖曳旋轉與免費本機辨識、左側三欄極簡編輯）";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -12575,6 +12575,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const draftSec = document.getElementById("quoteDraftSection");
     const histSec = document.getElementById("quoteHistorySection");
     const draftsInboxSec = document.getElementById("quoteDraftsInboxSection");
+    const imgDraftSec = document.getElementById("quoteImageDraftSection");
     const analysisSec = document.getElementById("quoteAnalysisSection");
     const specialSec = document.getElementById("quoteSpecialProductsSection");
     if (normalizedTab === "help") {
@@ -12592,7 +12593,7 @@ document.addEventListener("DOMContentLoaded", () => {
       btn.setAttribute("aria-selected", isMatch ? "true" : "false");
     });
 
-    [draftSec, histSec, draftsInboxSec, analysisSec, specialSec, dashSec, custSec, setSec].forEach(sec => {
+    [draftSec, histSec, draftsInboxSec, imgDraftSec, analysisSec, specialSec, dashSec, custSec, setSec].forEach(sec => {
       if (sec) sec.classList.add("hidden");
     });
 
@@ -12606,6 +12607,11 @@ document.addEventListener("DOMContentLoaded", () => {
     } else if (normalizedTab === "drafts") {
       if (draftsInboxSec) draftsInboxSec.classList.remove("hidden");
       loadQuotationDraftsInbox();
+    } else if (normalizedTab === "image_draft") {
+      if (imgDraftSec) imgDraftSec.classList.remove("hidden");
+      if (typeof window.__shihlinOnOpenImageDraftTab === "function") {
+        window.__shihlinOnOpenImageDraftTab();
+      }
     } else if (normalizedTab === "dashboard") {
       if (dashSec) dashSec.classList.remove("hidden");
       loadQuotationDashboard();
@@ -19783,6 +19789,795 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // ============================================================================
+  // 子分頁 C2：圖片草稿（左側三欄極簡編輯 / 右側超大圖片檢視與免費本機辨識 v1.3.0）
+  // ============================================================================
+  function initImageDraftWorkspace() {
+    const ALLOWED_IMG_MIMES = new Set([
+      "image/png",
+      "image/jpeg",
+      "image/jpg",
+      "image/webp",
+      "image/bmp",
+      "image/gif"
+    ]);
+    const ALLOWED_IMG_EXT_RE = /\.(png|jpe?g|webp|bmp|gif)$/i;
+    const MAX_IMG_COUNT = 10;
+    const MAX_IMG_BYTES = 15 * 1024 * 1024;
+    const DEFAULT_ROW_COUNT = 5;
+
+    let imgDraftPhotos = [];
+    let imgDraftActiveIdx = -1;
+    let imgDraftRows = [];
+    let imgDraftOcrBusy = false;
+
+    const sectionEl = document.getElementById("quoteImageDraftSection");
+    const custInput = document.getElementById("imgDraftCustomerInput");
+    const custDatalist = document.getElementById("imgDraftCustomerDatalist");
+    const modelDatalist = document.getElementById("imgDraftModelDatalist");
+    const itemsBody = document.getElementById("imgDraftItemsBody");
+    const rowCountEl = document.getElementById("imgDraftRowCount");
+    const statusHintEl = document.getElementById("imgDraftStatusHint");
+    const ocrProgressBox = document.getElementById("imgDraftOcrProgress");
+    const ocrProgressText = document.getElementById("imgDraftOcrProgressText");
+    const ocrProgressPct = document.getElementById("imgDraftOcrProgressPct");
+    const ocrProgressBar = document.getElementById("imgDraftOcrProgressBar");
+
+    const fileInput = document.getElementById("imgDraftFileInput");
+    const thumbsBar = document.getElementById("imgDraftThumbsBar");
+    const viewport = document.getElementById("imgDraftViewport");
+    const emptyHint = document.getElementById("imgDraftEmptyHint");
+    const previewImg = document.getElementById("imgDraftPreviewImg");
+    const zoomPctLabel = document.getElementById("lblImgDraftZoomPct");
+    const splitWrap = document.getElementById("imgDraftSplitWrap");
+    const leftPane = document.getElementById("imgDraftLeftPane");
+    const splitter = document.getElementById("imgDraftSplitter");
+
+    function createEmptyRow() {
+      return { model_no: "", quantity: "1", price: "" };
+    }
+
+    function ensureInitialRows() {
+      imgDraftRows = [];
+      for (let i = 0; i < DEFAULT_ROW_COUNT; i++) {
+        imgDraftRows.push(createEmptyRow());
+      }
+    }
+
+    function setStatusHint(msg) {
+      if (statusHintEl) statusHintEl.textContent = msg;
+    }
+
+    function updateOcrProgress(pct, text) {
+      if (!ocrProgressBox) return;
+      if (pct === null || pct === undefined) {
+        ocrProgressBox.classList.add("hidden");
+        return;
+      }
+      ocrProgressBox.classList.remove("hidden");
+      const safePct = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+      if (ocrProgressText && text) ocrProgressText.textContent = text;
+      if (ocrProgressPct) ocrProgressPct.textContent = `${safePct}%`;
+      if (ocrProgressBar) ocrProgressBar.style.width = `${safePct}%`;
+    }
+
+    function getActivePhoto() {
+      if (imgDraftActiveIdx < 0 || imgDraftActiveIdx >= imgDraftPhotos.length) return null;
+      return imgDraftPhotos[imgDraftActiveIdx];
+    }
+
+    function applyImageTransform() {
+      const p = getActivePhoto();
+      if (!p || !previewImg) {
+        if (zoomPctLabel) zoomPctLabel.textContent = "100%";
+        return;
+      }
+      previewImg.style.transform = `translate(${p.panX}px, ${p.panY}px) scale(${p.zoom}) rotate(${p.rot}deg)`;
+      if (zoomPctLabel) zoomPctLabel.textContent = `${Math.round(p.zoom * 100)}%`;
+    }
+
+    function renderThumbsBar() {
+      if (!thumbsBar) return;
+      thumbsBar.innerHTML = "";
+      imgDraftPhotos.forEach((p, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `img-draft-thumb-pill${idx === imgDraftActiveIdx ? " active" : ""}`;
+        btn.textContent = `圖片 ${idx + 1}`;
+        btn.title = p.name || `圖片 ${idx + 1}`;
+        btn.addEventListener("click", () => {
+          imgDraftActiveIdx = idx;
+          renderPhotoViewer();
+        });
+        thumbsBar.appendChild(btn);
+      });
+    }
+
+    function renderPhotoViewer() {
+      const p = getActivePhoto();
+      renderThumbsBar();
+      if (!p) {
+        if (previewImg) {
+          previewImg.classList.add("hidden");
+          previewImg.removeAttribute("src");
+          previewImg.style.transform = "";
+        }
+        if (emptyHint) emptyHint.classList.remove("hidden");
+        if (zoomPctLabel) zoomPctLabel.textContent = "100%";
+        return;
+      }
+      if (emptyHint) emptyHint.classList.add("hidden");
+      if (previewImg) {
+        if (previewImg.getAttribute("src") !== p.url) {
+          previewImg.setAttribute("src", p.url);
+        }
+        previewImg.classList.remove("hidden");
+      }
+      applyImageTransform();
+    }
+
+    function isValidRasterImageFile(file) {
+      if (!file) return false;
+      const mime = String(file.type || "").toLowerCase();
+      if (mime === "image/svg+xml") return false;
+      if (ALLOWED_IMG_MIMES.has(mime)) return true;
+      return !mime && ALLOWED_IMG_EXT_RE.test(String(file.name || ""));
+    }
+
+    function addImageDraftFiles(fileList) {
+      const files = Array.from(fileList || []);
+      if (files.length === 0) return;
+      let added = 0;
+      let rejectedMsg = "";
+      for (const file of files) {
+        if (imgDraftPhotos.length >= MAX_IMG_COUNT) {
+          rejectedMsg = `最多只能載入 ${MAX_IMG_COUNT} 張圖片`;
+          break;
+        }
+        if (!isValidRasterImageFile(file)) {
+          rejectedMsg = "僅支援 JPG / PNG / WEBP / BMP / GIF 點陣圖片格式";
+          continue;
+        }
+        if (file.size > MAX_IMG_BYTES) {
+          rejectedMsg = `「${file.name || "圖片"}」超過 15MB 上限，請縮小後再載入`;
+          continue;
+        }
+        const url = URL.createObjectURL(file);
+        imgDraftPhotos.push({
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          name: file.name || `貼上圖片_${imgDraftPhotos.length + 1}.png`,
+          file,
+          url,
+          zoom: 1,
+          panX: 0,
+          panY: 0,
+          rot: 0
+        });
+        imgDraftActiveIdx = imgDraftPhotos.length - 1;
+        added++;
+      }
+      renderPhotoViewer();
+      if (added > 0) {
+        setStatusHint(`已載入 ${added} 張圖片（目前共 ${imgDraftPhotos.length} 張）。可直接拖曳放大查看，或按「免費辨識圖片」。`);
+      }
+      if (rejectedMsg) {
+        showAuthToast(rejectedMsg);
+      }
+    }
+
+    function removeActivePhoto() {
+      if (imgDraftActiveIdx < 0 || imgDraftActiveIdx >= imgDraftPhotos.length) return;
+      const removed = imgDraftPhotos.splice(imgDraftActiveIdx, 1)[0];
+      if (removed && removed.url) {
+        try { URL.revokeObjectURL(removed.url); } catch (e) {}
+      }
+      if (imgDraftPhotos.length === 0) {
+        imgDraftActiveIdx = -1;
+      } else if (imgDraftActiveIdx >= imgDraftPhotos.length) {
+        imgDraftActiveIdx = imgDraftPhotos.length - 1;
+      }
+      renderPhotoViewer();
+    }
+
+    function adjustZoom(delta, resetIfZero = false) {
+      const p = getActivePhoto();
+      if (!p) return;
+      if (resetIfZero) {
+        p.zoom = 1;
+        p.panX = 0;
+        p.panY = 0;
+        p.rot = 0;
+      } else {
+        p.zoom = Math.max(0.25, Math.min(5.0, Math.round((p.zoom + delta) * 100) / 100));
+      }
+      applyImageTransform();
+    }
+
+    function rotateActivePhoto(degDelta) {
+      const p = getActivePhoto();
+      if (!p) return;
+      p.rot = (p.rot + degDelta) % 360;
+      applyImageTransform();
+    }
+
+    function renderImageDraftRows(focusIdx = -1) {
+      if (!itemsBody) return;
+      itemsBody.innerHTML = "";
+      imgDraftRows.forEach((row, idx) => {
+        const tr = document.createElement("tr");
+
+        const tdIdx = document.createElement("td");
+        tdIdx.style.textAlign = "center";
+        tdIdx.style.color = "var(--text-secondary)";
+        tdIdx.textContent = String(idx + 1);
+
+        const tdModel = document.createElement("td");
+        const inModel = document.createElement("input");
+        inModel.type = "text";
+        inModel.className = "img-draft-cell-input";
+        inModel.setAttribute("list", "imgDraftModelDatalist");
+        inModel.placeholder = "輸入型號...";
+        inModel.value = row.model_no || "";
+        inModel.addEventListener("input", (e) => {
+          imgDraftRows[idx].model_no = e.target.value;
+        });
+        inModel.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            if (idx === imgDraftRows.length - 1) {
+              imgDraftRows.push(createEmptyRow());
+              renderImageDraftRows(idx + 1);
+            }
+          }
+        });
+        tdModel.appendChild(inModel);
+
+        const tdQty = document.createElement("td");
+        const inQty = document.createElement("input");
+        inQty.type = "number";
+        inQty.min = "1";
+        inQty.step = "1";
+        inQty.className = "img-draft-cell-input img-draft-cell-num";
+        inQty.value = row.quantity !== undefined && row.quantity !== "" ? String(row.quantity) : "1";
+        inQty.addEventListener("input", (e) => {
+          imgDraftRows[idx].quantity = e.target.value;
+        });
+        tdQty.appendChild(inQty);
+
+        const tdPrice = document.createElement("td");
+        const inPrice = document.createElement("input");
+        inPrice.type = "number";
+        inPrice.min = "0";
+        inPrice.step = "any";
+        inPrice.placeholder = "選填";
+        inPrice.className = "img-draft-cell-input img-draft-cell-price";
+        inPrice.value = row.price !== undefined && row.price !== null ? String(row.price) : "";
+        inPrice.addEventListener("input", (e) => {
+          imgDraftRows[idx].price = e.target.value;
+        });
+        inPrice.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && idx === imgDraftRows.length - 1) {
+            e.preventDefault();
+            imgDraftRows.push(createEmptyRow());
+            renderImageDraftRows(idx + 1);
+          }
+        });
+        tdPrice.appendChild(inPrice);
+
+        const tdDel = document.createElement("td");
+        tdDel.style.textAlign = "center";
+        const btnDel = document.createElement("button");
+        btnDel.type = "button";
+        btnDel.className = "img-draft-row-del-btn";
+        btnDel.title = "刪除此列";
+        btnDel.textContent = "×";
+        btnDel.addEventListener("click", () => {
+          if (imgDraftRows.length <= 1) {
+            imgDraftRows[0] = createEmptyRow();
+          } else {
+            imgDraftRows.splice(idx, 1);
+          }
+          renderImageDraftRows();
+        });
+        tdDel.appendChild(btnDel);
+
+        tr.appendChild(tdIdx);
+        tr.appendChild(tdModel);
+        tr.appendChild(tdQty);
+        tr.appendChild(tdPrice);
+        tr.appendChild(tdDel);
+        itemsBody.appendChild(tr);
+
+        if (idx === focusIdx) {
+          setTimeout(() => inModel.focus(), 0);
+        }
+      });
+
+      if (rowCountEl) {
+        const filled = imgDraftRows.filter(r => String(r.model_no || "").trim() !== "").length;
+        rowCountEl.textContent = filled > 0 ? `已填 ${filled} / ${imgDraftRows.length} 列` : `共 ${imgDraftRows.length} 列`;
+      }
+    }
+
+    async function refreshImageDraftDatalists() {
+      if (custDatalist) {
+        custDatalist.innerHTML = "";
+        const frag = document.createDocumentFragment();
+        const seenCust = new Set();
+        (customersCache || []).slice(0, 1500).forEach(c => {
+          const name = String(c?.name || "").trim();
+          if (!name || seenCust.has(name)) return;
+          seenCust.add(name);
+          const opt = document.createElement("option");
+          opt.value = name;
+          frag.appendChild(opt);
+        });
+        custDatalist.appendChild(frag);
+      }
+      try {
+        await ensureDesktopProductsCacheLoaded();
+        if (modelDatalist) {
+          modelDatalist.innerHTML = "";
+          const frag = document.createDocumentFragment();
+          const seenModels = new Set();
+          const activeSales = getActiveSalesName();
+          let specials = [];
+          try {
+            const resp = await fetch(`/api/special-products?sales_name=${encodeURIComponent(activeSales)}`);
+            if (resp.ok) {
+              const sData = await resp.json();
+              specials = Array.isArray(sData) ? sData : (sData.active || []);
+            }
+          } catch (e) {}
+          const merged = [...(specials || []), ...(desktopFullProductsCache || [])];
+          for (const p of merged) {
+            const model = String(p?.model_no || "").trim();
+            if (!model || seenModels.has(model)) continue;
+            seenModels.add(model);
+            const opt = document.createElement("option");
+            opt.value = model;
+            if (p.spec) opt.label = String(p.spec).slice(0, 60);
+            frag.appendChild(opt);
+            if (seenModels.size >= 3000) break;
+          }
+          modelDatalist.appendChild(frag);
+        }
+      } catch (e) {}
+    }
+
+    async function createRotatedImageFileIfNeeded(photoObj) {
+      const rot = ((photoObj.rot % 360) + 360) % 360;
+      if (rot === 0) return photoObj.file;
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("圖片讀取失敗"));
+        el.src = photoObj.url;
+      });
+      const swap = rot === 90 || rot === 270;
+      const canvas = document.createElement("canvas");
+      canvas.width = swap ? img.height : img.width;
+      canvas.height = swap ? img.width : img.height;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.rotate((rot * Math.PI) / 180);
+      ctx.drawImage(img, -img.width / 2, -img.height / 2);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+      if (!blob) return photoObj.file;
+      return new File([blob], "rotated_scan.png", { type: "image/png" });
+    }
+
+    async function runImageDraftFreeOcr() {
+      if (imgDraftOcrBusy) return;
+      const photo = getActivePhoto();
+      if (!photo) {
+        showAuthToast("請先在右側載入或貼上圖片");
+        return;
+      }
+      imgDraftOcrBusy = true;
+      const btnOcr = document.getElementById("btnImgDraftRunOcr");
+      if (btnOcr) btnOcr.disabled = true;
+      try {
+        updateOcrProgress(5, "準備免費圖片文字辨識...");
+        const targetFile = await createRotatedImageFileIfNeeded(photo);
+        const parsed = await parseImageFileViaOcrInBrowser(targetFile, updateOcrProgress);
+        const maps = await buildImportProductLookupMaps();
+        const rawItems = Array.isArray(parsed?.items) ? parsed.items : [];
+        const matchedItems = rawItems
+          .map(it => matchSingleImportItemWithMaps(it, maps))
+          .filter(it => String(it.model_no || "").trim() !== "");
+
+        if (parsed?.header?.customer_name && custInput && !custInput.value.trim()) {
+          custInput.value = String(parsed.header.customer_name).trim();
+        }
+
+        if (matchedItems.length === 0) {
+          setStatusHint("本次未從圖片自動切出型號，若為手寫字體可直接放大右側圖片並在左側手動輸入型號、數量與價格。");
+          showAuthToast("未自動辨識出明確明細，建議直接看右圖於左側輸入");
+        } else {
+          const nonEmptyExisting = imgDraftRows.filter(r => String(r.model_no || "").trim() !== "");
+          const importedRows = matchedItems.map(it => ({
+            model_no: String(it.model_no || "").trim(),
+            quantity: String(Math.max(1, parseInt(it.quantity, 10) || 1)),
+            price: Number(it.final_unit_price) > 0 ? String(Math.round(Number(it.final_unit_price))) : ""
+          }));
+          imgDraftRows = [...nonEmptyExisting, ...importedRows];
+          if (imgDraftRows.length < DEFAULT_ROW_COUNT) {
+            while (imgDraftRows.length < DEFAULT_ROW_COUNT) {
+              imgDraftRows.push(createEmptyRow());
+            }
+          }
+          renderImageDraftRows();
+          setStatusHint(`已免費辨識並填入 ${matchedItems.length} 筆品項，請對照右側圖片核對型號、數量與價格。`);
+          showAuthToast(`已辨識填入 ${matchedItems.length} 筆品項`);
+        }
+      } catch (err) {
+        showAuthToast(`免費辨識失敗：${err.message || "請稍後再試"}`);
+      } finally {
+        imgDraftOcrBusy = false;
+        if (btnOcr) btnOcr.disabled = false;
+        setTimeout(() => updateOcrProgress(null, ""), 800);
+      }
+    }
+
+    async function resolveEnrichedDraftItems() {
+      const filled = imgDraftRows.filter(r => String(r.model_no || "").trim() !== "");
+      if (filled.length === 0) return [];
+      const maps = await buildImportProductLookupMaps();
+      return filled.map(r => {
+        const rawQty = parseInt(String(r.quantity || "1"), 10);
+        const qty = Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 1;
+        const rawPriceStr = String(r.price ?? "").replace(/,/g, "").trim();
+        const customPrice = rawPriceStr !== "" ? parseFloat(rawPriceStr) : 0;
+        const matched = matchSingleImportItemWithMaps({
+          model_no: String(r.model_no || "").trim(),
+          quantity: qty,
+          final_unit_price: Number.isFinite(customPrice) && customPrice > 0 ? customPrice : 0,
+          spec: "",
+          note_lead_time: ""
+        }, maps);
+        if (Number.isFinite(customPrice) && customPrice > 0) {
+          matched.final_unit_price = customPrice;
+          const dp = Number(matched.dealer_price) || 0;
+          if (dp > 0) {
+            matched.discount_pct = Math.round((customPrice / dp) * 10000) / 100;
+          }
+        }
+        return matched;
+      });
+    }
+
+    async function applyImageDraftToFormalQuote() {
+      const items = await resolveEnrichedDraftItems();
+      if (items.length === 0) {
+        showAuthToast("請先在左側至少填寫一筆產品型號");
+        return;
+      }
+
+      const existingModels = Array.from(document.querySelectorAll("#itemsContainer .item-row")).some(r => {
+        return (document.getElementById(`${r.id}-code`)?.value || "").trim() !== "";
+      });
+      const existingCust = (document.getElementById("quoteCustomerInput")?.value || "").trim();
+      if (existingModels || existingCust) {
+        const ok = await promptConfirmDeleteCustomer({
+          title: "帶入新建報價",
+          message: "確定要以目前「圖片草稿」內容取代「新建報價」頁面的現有客戶與品項明細？",
+          confirmText: "確定帶入",
+          danger: true
+        });
+        if (!ok) return;
+      }
+
+      resetQuotationEditor();
+      const desktopBody = document.getElementById("quoteDesktopTableBody");
+      const itemsContainer = document.getElementById("itemsContainer");
+      if (desktopBody) desktopBody.innerHTML = "";
+      if (itemsContainer) itemsContainer.innerHTML = "";
+      quoteItemCount = 0;
+
+      const typedCust = String(custInput?.value || "").trim();
+      if (typedCust) {
+        if (!customersCache || customersCache.length === 0) {
+          try { await populateCustomerSelectDropdown(false); } catch (e) {}
+        }
+        const matchedCust = (customersCache || []).find(c =>
+          String(c?.name || "").trim() === typedCust ||
+          String(c?.name || "").includes(typedCust)
+        );
+        if (matchedCust) {
+          applySelectedCustomerToQuoteUI(matchedCust);
+        } else {
+          const desktopCustInput = document.getElementById("quoteCustomerInput");
+          if (desktopCustInput) desktopCustInput.value = typedCust;
+          const mobCustInput = document.getElementById("customerName");
+          if (mobCustInput) mobCustInput.value = typedCust;
+        }
+      }
+
+      const defaultRowCount = Math.max(1, parseInt(localStorage.getItem("shihlin_quote_default_rows") || "5", 10) || 5);
+      items.forEach(it => {
+        addBlankItem({
+          model_no: it.model_no,
+          spec: it.spec || "",
+          stock_qty: it.stock_qty,
+          dealer_price: it.dealer_price || 0,
+          discount_pct: it.discount_pct || 100,
+          final_unit_price: it.final_unit_price || 0,
+          quantity: it.quantity || 1,
+          note_lead_time: "",
+          is_special: Boolean(it.is_special)
+        }, { skipRecalc: true });
+      });
+      if (items.length < defaultRowCount) {
+        for (let i = items.length; i < defaultRowCount; i++) {
+          addBlankItem(null, { skipRecalc: true });
+        }
+      }
+
+      refreshItemIndices();
+      calculateTotal();
+      if (typeof resetExcelTableEngineState === "function") {
+        resetExcelTableEngineState();
+      }
+      if (typeof syncDesktopDateButtons === "function") {
+        syncDesktopDateButtons();
+      }
+      if (typeof updateQuoteNoPreview === "function") {
+        updateQuoteNoPreview();
+      }
+      switchQuoteSubTab("create");
+      showAuthToast(`已從圖片草稿帶入 ${items.length} 筆品項至新建報價`);
+    }
+
+    async function saveImageDraftToMobileDrafts() {
+      const items = await resolveEnrichedDraftItems();
+      if (items.length === 0) {
+        showAuthToast("請先在左側至少填寫一筆產品型號");
+        return;
+      }
+      const activeSales = getActiveSalesName();
+      if (!activeSales) {
+        showAuthToast("尚未取得業務身分，請重新登入後再試");
+        return;
+      }
+      const typedCust = String(custInput?.value || "").trim() || "圖片對照草稿";
+      const matchedCust = (customersCache || []).find(c => String(c?.name || "").trim() === typedCust);
+      const subtotal = items.reduce((sum, it) => sum + Math.round((Number(it.final_unit_price) || 0) * (Number(it.quantity) || 1)), 0);
+
+      try {
+        const resp = await fetch("/api/quotation-drafts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sales_name: activeSales,
+            customer_id: matchedCust?.id || null,
+            customer_name: typedCust,
+            tax_id: matchedCust?.tax_id || "",
+            phone: matchedCust?.phone || "",
+            delivery_address: matchedCust?.address || "",
+            project_name: "圖片對照草稿",
+            items: items.map(it => ({
+              model_no: it.model_no,
+              spec: it.spec || "",
+              quantity: it.quantity || 1,
+              dealer_price: it.dealer_price || 0,
+              discount_pct: it.discount_pct || 100,
+              final_unit_price: it.final_unit_price || 0,
+              est_unit_price: it.final_unit_price || 0,
+              delivery_note: "無"
+            })),
+            subtotal
+          })
+        });
+        if (!resp.ok) throw new Error("儲存草稿失敗");
+        updateQuoteDraftsBadge();
+        if (window.__shihlinDataGateway && typeof window.__shihlinDataGateway.pushSalesBucket === "function") {
+          window.__shihlinDataGateway.pushSalesBucket(activeSales).catch(() => {});
+        }
+        showAuthToast(`已存成待處理草稿（「${typedCust}」，共 ${items.length} 項，照片僅留本機不上傳）`);
+      } catch (err) {
+        showAuthToast(`儲存草稿失敗：${err.message}`);
+      }
+    }
+
+    function clearImageDraftWorkspaceState() {
+      imgDraftPhotos.forEach(p => {
+        if (p && p.url) {
+          try { URL.revokeObjectURL(p.url); } catch (e) {}
+        }
+      });
+      imgDraftPhotos = [];
+      imgDraftActiveIdx = -1;
+      if (custInput) custInput.value = "";
+      ensureInitialRows();
+      renderImageDraftRows();
+      renderPhotoViewer();
+      updateOcrProgress(null, "");
+      setStatusHint("右側可拖入照片、點「載入圖片」或直接按 Ctrl + V 貼上圖片；左側只需對照填寫產品型號、數量與價格。");
+    }
+
+    async function clearImageDraftAllWithConfirm() {
+      const hasContent = imgDraftPhotos.length > 0 ||
+        Boolean(custInput?.value.trim()) ||
+        imgDraftRows.some(r => String(r.model_no || "").trim() !== "" || String(r.price || "").trim() !== "");
+      if (!hasContent) {
+        clearImageDraftWorkspaceState();
+        return;
+      }
+      const ok = await promptConfirmDeleteCustomer({
+        title: "清空圖片草稿",
+        message: "確定要清空右側全部已載入圖片與左側填寫的明細內容？",
+        confirmText: "確定清空",
+        danger: true
+      });
+      if (!ok) return;
+      clearImageDraftWorkspaceState();
+      showAuthToast("已清空圖片草稿區");
+    }
+
+    // 綁定工具列與互動事件
+    const btnPick = document.getElementById("btnImgDraftPickFiles");
+    if (btnPick && fileInput) btnPick.addEventListener("click", () => fileInput.click());
+    if (emptyHint && fileInput) {
+      emptyHint.addEventListener("click", () => fileInput.click());
+      emptyHint.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          fileInput.click();
+        }
+      });
+    }
+    if (fileInput) {
+      fileInput.addEventListener("change", (e) => {
+        addImageDraftFiles(e.target.files);
+        e.target.value = "";
+      });
+    }
+
+    document.getElementById("btnImgDraftZoomIn")?.addEventListener("click", () => adjustZoom(0.25));
+    document.getElementById("btnImgDraftZoomOut")?.addEventListener("click", () => adjustZoom(-0.25));
+    document.getElementById("btnImgDraftRotateLeft")?.addEventListener("click", () => rotateActivePhoto(-90));
+    document.getElementById("btnImgDraftRotateRight")?.addEventListener("click", () => rotateActivePhoto(90));
+    document.getElementById("btnImgDraftResetView")?.addEventListener("click", () => adjustZoom(0, true));
+    document.getElementById("btnImgDraftRemovePhoto")?.addEventListener("click", removeActivePhoto);
+
+    document.getElementById("btnImgDraftAddRow")?.addEventListener("click", () => {
+      imgDraftRows.push(createEmptyRow());
+      renderImageDraftRows(imgDraftRows.length - 1);
+    });
+    document.getElementById("btnImgDraftRunOcr")?.addEventListener("click", runImageDraftFreeOcr);
+    document.getElementById("btnImgDraftApplyToQuote")?.addEventListener("click", applyImageDraftToFormalQuote);
+    document.getElementById("btnImgDraftSaveDraft")?.addEventListener("click", saveImageDraftToMobileDrafts);
+    document.getElementById("btnImgDraftClearAll")?.addEventListener("click", clearImageDraftAllWithConfirm);
+
+    // 圖片視區：滾輪縮放、拖曳平移、雙擊放大/還原、檔案拖放
+    if (viewport) {
+      viewport.addEventListener("wheel", (e) => {
+        if (!getActivePhoto()) return;
+        e.preventDefault();
+        adjustZoom(e.deltaY < 0 ? 0.2 : -0.2);
+      }, { passive: false });
+
+      viewport.addEventListener("dblclick", () => {
+        const p = getActivePhoto();
+        if (!p) return;
+        if (Math.abs(p.zoom - 1) < 0.05) {
+          p.zoom = 2;
+        } else {
+          p.zoom = 1;
+          p.panX = 0;
+          p.panY = 0;
+        }
+        applyImageTransform();
+      });
+
+      let dragState = null;
+      viewport.addEventListener("pointerdown", (e) => {
+        const p = getActivePhoto();
+        if (!p || e.button !== 0) return;
+        dragState = {
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          origPanX: p.panX,
+          origPanY: p.panY
+        };
+        viewport.classList.add("is-dragging");
+        try { viewport.setPointerCapture(e.pointerId); } catch (err) {}
+      });
+      viewport.addEventListener("pointermove", (e) => {
+        if (!dragState || e.pointerId !== dragState.pointerId) return;
+        const p = getActivePhoto();
+        if (!p) return;
+        p.panX = dragState.origPanX + (e.clientX - dragState.startX);
+        p.panY = dragState.origPanY + (e.clientY - dragState.startY);
+        applyImageTransform();
+      });
+      const endDrag = (e) => {
+        if (!dragState || e.pointerId !== dragState.pointerId) return;
+        dragState = null;
+        viewport.classList.remove("is-dragging");
+      };
+      viewport.addEventListener("pointerup", endDrag);
+      viewport.addEventListener("pointercancel", endDrag);
+
+      viewport.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        viewport.classList.add("is-dragover");
+      });
+      viewport.addEventListener("dragleave", () => {
+        viewport.classList.remove("is-dragover");
+      });
+      viewport.addEventListener("drop", (e) => {
+        e.preventDefault();
+        viewport.classList.remove("is-dragover");
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          addImageDraftFiles(e.dataTransfer.files);
+        }
+      });
+    }
+
+    // 支援於「圖片草稿」分頁內直接 Ctrl + V 貼上 LINE 複製的截圖／照片
+    document.addEventListener("paste", (e) => {
+      if (!sectionEl || sectionEl.classList.contains("hidden")) return;
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      const pastedImages = [];
+      for (const item of items) {
+        if (item.kind === "file" && item.type && item.type.startsWith("image/")) {
+          const f = item.getAsFile();
+          if (f) pastedImages.push(f);
+        }
+      }
+      if (pastedImages.length > 0) {
+        e.preventDefault();
+        addImageDraftFiles(pastedImages);
+      }
+    });
+
+    // 左右欄可拖曳寬度分隔條
+    if (splitter && splitWrap && leftPane) {
+      let splitDrag = null;
+      splitter.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        const wrapRect = splitWrap.getBoundingClientRect();
+        splitDrag = {
+          pointerId: e.pointerId,
+          wrapLeft: wrapRect.left,
+          wrapWidth: wrapRect.width
+        };
+        splitter.classList.add("is-resizing");
+        try { splitter.setPointerCapture(e.pointerId); } catch (err) {}
+      });
+      splitter.addEventListener("pointermove", (e) => {
+        if (!splitDrag || e.pointerId !== splitDrag.pointerId) return;
+        const pct = ((e.clientX - splitDrag.wrapLeft) / Math.max(1, splitDrag.wrapWidth)) * 100;
+        const clamped = Math.max(22, Math.min(65, pct));
+        leftPane.style.width = `${clamped.toFixed(1)}%`;
+      });
+      const endSplitDrag = (e) => {
+        if (!splitDrag || e.pointerId !== splitDrag.pointerId) return;
+        splitDrag = null;
+        splitter.classList.remove("is-resizing");
+      };
+      splitter.addEventListener("pointerup", endSplitDrag);
+      splitter.addEventListener("pointercancel", endSplitDrag);
+    }
+
+    window.__shihlinClearImageDraftUI = clearImageDraftWorkspaceState;
+    window.__shihlinOnOpenImageDraftTab = () => {
+      refreshImageDraftDatalists();
+    };
+
+    ensureInitialRows();
+    renderImageDraftRows();
+    renderPhotoViewer();
+  }
+
+  initImageDraftWorkspace();
+
+  // ============================================================================
   // 第 5 頁：歷史單價分析 (100% 對標電腦版 _QuotationApp gui_page2.py & 截圖 5)
   // ============================================================================
   let p5AnalysisRecordsCache = [];
@@ -23409,8 +24204,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-10）｜案件管理新增 LINE 業務匯報日報一鍵產生與複製</span>
-        <span class="help-changelog-tag">最新版本・LINE 日報對齊電腦版 OGSM 格式</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-10）｜報價單新增獨立「圖片草稿」超大圖文對照工作區</span>
+        <span class="help-changelog-tag">最新版本・右看大圖左編三欄與免費本機辨識</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>客戶手寫規格拍照對照輸入不便</strong>：客戶常以 LINE 傳送手寫規格照片或現場銘牌圖片，原先業務需在看圖視窗與報價系統間反覆切換，且付費 AI 辨識需額外費用並有外傳風險。<br>
+          2. <strong>精簡對照欄位與放大看圖區</strong>：於報價管理獨立設立寬螢幕左右對照分頁，右側配置佔畫面多數面積的可縮放／拖曳／旋轉看圖區，左側僅保留「產品型號、數量、價格」三欄極簡編輯，並附選擇性免費本機文字辨識功能。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：於 <code>#panelQuotes .quote-sub-tabs</code> 新增 <code>#tabQuoteImageDraft</code> 頁籤；新增雙欄工作區 <code>#quoteImageDraftSection</code>（左側極簡三欄表 <code>#imgDraftItemsTable</code>、中間可拖曳分隔條 <code>#imgDraftSplitter</code>、右側看圖工具列與 <code>#imgDraftViewport</code>）；更新資源參數至 <code>?v=20261210_v1_3_0</code>。<br>
+          2. <code>web/css/style.css</code>：新增 <code>.img-draft-*</code> 寬螢幕滿版對照與手機端上下響應式樣式，未更動既有元件樣式。<br>
+          3. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.3.0</code>；於 <code>switchQuoteSubTab</code> 加入 <code>image_draft</code> 分頁；新增獨立模組 <code>initImageDraftWorkspace</code>（含選檔／拖放／Ctrl+V 貼圖、縮放平移旋轉、旋轉後再送本機 <code>parseImageFileViaOcrInBrowser</code> 免費辨識、<code>applyImageDraftToFormalQuote</code> 帶入新建報價、<code>saveImageDraftToMobileDrafts</code> 存成草稿及 <code>clearImageDraftWorkspaceState</code>）；於切換業務身分與登出清場掛鉤 <code>window.__shihlinClearImageDraftUI</code>。<br>
+          4. <code>web/sw.js</code>：更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.3.0</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>點陣圖片白名單與記憶體保護</strong>：僅允許 JPG／PNG／WEBP／BMP／GIF（明確阻擋 SVG 腳本風險），單次上限 10 張、單張上限 15MB；移除或清空圖片時自動呼叫 <code>URL.revokeObjectURL</code> 釋放記憶體。<br>
+          2. <strong>零外傳與跨帳號清場隔離</strong>：照片僅留於本機瀏覽器記憶體，不傳至任何外部伺服器亦不上傳 Google 雲端；切換業務身分或登出時自動清空右側原圖與左側草稿內容防止跨帳號洩漏。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 若日後需擴充「圖片草稿」欄位或調整左右預設比例，僅需維護 <code>#quoteImageDraftSection</code>、<code>style.css</code> 之 <code>.img-draft-*</code> 區段及獨立函式 <code>initImageDraftWorkspace</code>，不會牽動第 1 頁新建報價單主程式。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.2.11（2026-12-10）｜案件管理新增 LINE 業務匯報日報一鍵產生與複製</span>
+        <span class="help-changelog-tag">歷史版本・LINE 日報對齊電腦版 OGSM 格式</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">
@@ -25692,6 +26517,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (typeof window.__shihlinClearSpecialPriceUI === "function") {
       window.__shihlinClearSpecialPriceUI();
     }
+    if (typeof window.__shihlinClearImageDraftUI === "function") {
+      window.__shihlinClearImageDraftUI();
+    }
 
     const selectActiveSales = document.getElementById("selectActiveSales");
     if (selectActiveSales && selectActiveSales.value !== targetSales) {
@@ -26127,8 +26955,14 @@ document.addEventListener("DOMContentLoaded", () => {
     if (typeof window.__shihlinClearSpecialPriceUI === "function") {
       window.__shihlinClearSpecialPriceUI();
     }
+    if (typeof window.__shihlinClearImageDraftUI === "function") {
+      window.__shihlinClearImageDraftUI();
+    }
     if (typeof window.__shihlinClearForecastUI === "function") {
       window.__shihlinClearForecastUI();
+    }
+    if (typeof window.__shihlinClearImageDraftUI === "function") {
+      window.__shihlinClearImageDraftUI();
     }
 
     const topAdminWrap = document.getElementById("topAdminImpersonateWrap");

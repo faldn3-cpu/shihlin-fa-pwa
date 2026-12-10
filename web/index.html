@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261210_v1_2_11" />
+  <link rel="stylesheet" href="css/style.css?v=20261210_v1_3_0" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -529,6 +529,14 @@
             <span>手機草稿</span>
             <span id="quoteDraftsCountBadge" class="quote-nav-badge hidden">0</span>
             <span id="quoteMobileDraftDot" class="quote-nav-red-dot hidden" title="有待覆核手機草稿"></span>
+          </button>
+          <button type="button" id="tabQuoteImageDraft" class="sub-tab-btn quote-nav-btn" data-quote-page="image_draft"
+            role="tab" aria-selected="false">
+            <svg class="icon-svg" viewBox="0 0 24 24">
+              <path
+                d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z" />
+            </svg>
+            <span>圖片草稿</span>
           </button>
           <button type="button" id="tabQuoteHistory" class="sub-tab-btn quote-nav-btn" data-quote-page="history"
             role="tab" aria-selected="false">
@@ -1114,6 +1122,103 @@
                 <button type="button" id="btnConvertDraftToFormal" class="btn-pyside-convert-pill" disabled>
                   <span>覆核並轉為正式報價單</span>
                 </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ====================================================================
+           子分頁 C2：圖片草稿 (左側極簡三欄編輯 / 右側超大圖片檢視與免費本機辨識)
+           ==================================================================== -->
+        <div id="quoteImageDraftSection" class="hidden pyside-page-wrapper img-draft-page">
+          <div class="img-draft-topbar">
+            <div class="img-draft-top-left">
+              <span class="img-draft-title">圖片對照草稿</span>
+              <input type="text" id="imgDraftCustomerInput" list="imgDraftCustomerDatalist"
+                class="pyside-input img-draft-cust-input" placeholder="客戶名稱 (選填)" autocomplete="off">
+              <datalist id="imgDraftCustomerDatalist"></datalist>
+            </div>
+            <div class="img-draft-top-actions">
+              <button type="button" id="btnImgDraftRunOcr" class="btn-pyside-outline-blue"
+                title="使用本機免費辨識目前顯示圖片，圖片絕不傳至外部">免費辨識圖片</button>
+              <button type="button" id="btnImgDraftSaveDraft" class="btn-pyside-blue">存成草稿</button>
+              <button type="button" id="btnImgDraftApplyToQuote" class="btn-pyside-green">帶入新建報價</button>
+              <button type="button" id="btnImgDraftClearAll" class="btn-pyside-outline">清空</button>
+            </div>
+          </div>
+
+          <div id="imgDraftOcrProgress" class="old-import-progress-box hidden" style="margin-bottom:6px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.82rem; margin-bottom:4px;">
+              <span id="imgDraftOcrProgressText" style="font-weight:600; color:var(--text-primary);">正在免費辨識圖片文字...</span>
+              <span id="imgDraftOcrProgressPct" style="font-family:Consolas, monospace; font-weight:700; color:var(--color-accent);">0%</span>
+            </div>
+            <div class="old-import-progress-track">
+              <div id="imgDraftOcrProgressBar" class="old-import-progress-bar" style="width:0%;"></div>
+            </div>
+          </div>
+          <div id="imgDraftStatusHint" class="img-draft-status-hint">
+            右側可拖入照片、點「載入圖片」或直接按 Ctrl + V 貼上圖片；左側只需對照填寫產品型號、數量與價格。
+          </div>
+
+          <div id="imgDraftSplitWrap" class="img-draft-split-wrap">
+            <!-- 左側極簡三欄編輯區 -->
+            <div id="imgDraftLeftPane" class="img-draft-left-pane">
+              <div class="img-draft-left-header">
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <span style="font-weight:700; font-size:0.92rem;">品項編輯</span>
+                  <span id="imgDraftRowCount" class="img-draft-count-badge">共 5 列</span>
+                </div>
+                <button type="button" id="btnImgDraftAddRow" class="btn-pyside-outline"
+                  style="height:28px; padding:0 10px; font-size:0.82rem;">+ 新增一列</button>
+              </div>
+              <div class="img-draft-table-wrap">
+                <table class="pyside-excel-table img-draft-table" id="imgDraftItemsTable">
+                  <thead>
+                    <tr>
+                      <th style="width:34px; text-align:center;">#</th>
+                      <th>產品型號</th>
+                      <th style="width:76px; text-align:center;">數量</th>
+                      <th style="width:108px; text-align:right;">價格</th>
+                      <th style="width:36px; text-align:center;">刪</th>
+                    </tr>
+                  </thead>
+                  <tbody id="imgDraftItemsBody"></tbody>
+                </table>
+                <datalist id="imgDraftModelDatalist"></datalist>
+              </div>
+            </div>
+
+            <!-- 中間可左右拖曳分隔線 -->
+            <div id="imgDraftSplitter" class="img-draft-splitter" title="左右拖曳調整編輯區與圖片區寬度">
+              <div class="img-draft-splitter-grip"></div>
+            </div>
+
+            <!-- 右側超大原圖檢視區 -->
+            <div id="imgDraftRightPane" class="img-draft-right-pane">
+              <div class="img-draft-viewer-toolbar">
+                <div class="img-draft-toolbar-left">
+                  <button type="button" id="btnImgDraftPickFiles" class="btn-pyside-teal"
+                    style="height:30px; padding:0 12px; font-size:0.82rem;">載入圖片</button>
+                  <input type="file" id="imgDraftFileInput" accept="image/png,image/jpeg,image/webp,image/bmp,image/gif"
+                    multiple style="display:none;">
+                  <div id="imgDraftThumbsBar" class="img-draft-thumbs-bar"></div>
+                </div>
+                <div class="img-draft-toolbar-right">
+                  <button type="button" id="btnImgDraftZoomOut" class="img-draft-tool-btn" title="縮小圖片">-</button>
+                  <span id="lblImgDraftZoomPct" class="img-draft-zoom-pct">100%</span>
+                  <button type="button" id="btnImgDraftZoomIn" class="img-draft-tool-btn" title="放大圖片">+</button>
+                  <button type="button" id="btnImgDraftRotateLeft" class="img-draft-tool-btn" title="逆時針旋轉 90 度">左轉</button>
+                  <button type="button" id="btnImgDraftRotateRight" class="img-draft-tool-btn" title="順時針旋轉 90 度">右轉</button>
+                  <button type="button" id="btnImgDraftResetView" class="img-draft-tool-btn" title="復原預設大小與角度">復原</button>
+                  <button type="button" id="btnImgDraftRemovePhoto" class="img-draft-tool-btn danger" title="移除目前圖片">移除</button>
+                </div>
+              </div>
+              <div id="imgDraftViewport" class="img-draft-viewport">
+                <div id="imgDraftEmptyHint" class="img-draft-empty-hint" role="button" tabindex="0">
+                  <div class="img-draft-empty-title">點擊「載入圖片」、拖曳照片至此，或直接按 Ctrl + V 貼上圖片</div>
+                  <div class="img-draft-empty-sub">支援 JPG / PNG / WEBP（最多 10 張），照片僅留在本機瀏覽器不上傳雲端</div>
+                </div>
+                <img id="imgDraftPreviewImg" class="img-draft-preview-img hidden" alt="客戶規格照片預覽" draggable="false" />
               </div>
             </div>
           </div>
@@ -5019,13 +5124,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261210_v1_2_11"></script>
+  <script src="js/app.js?v=20261210_v1_3_0"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261210_v1_2_11')
+        navigator.serviceWorker.register('./sw.js?v=20261210_v1_3_0')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

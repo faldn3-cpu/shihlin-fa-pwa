@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.2.10";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-10 09:10:00";
-  const SYSTEM_APP_RELEASE_NOTES = "修復最後一筆手機草稿轉正式報價或手動刪除後重整網頁復活之問題，並即時更新草稿徽章與同步雲端";
+  const SYSTEM_APP_VERSION = "v1.2.11";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-10 10:00:00";
+  const SYSTEM_APP_RELEASE_NOTES = "案件管理客戶拜訪日報新增「LINE 日報」一鍵產生今日實際行程與下一工作日預計行程並複製";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -9335,6 +9335,148 @@ document.addEventListener("DOMContentLoaded", () => {
   setDailyReportViewMode(getSafeDailyReportViewMode(), false);
   renderDailyReportCalendar();
   renderSelectedDateReportDetails();
+
+  // ============================================================================
+  // LINE 業務匯報日報：依選取日期（今日實際行程）與下一個工作日（明日預計行程）產生主管標準格式文字
+  // ============================================================================
+  // 計算下一個工作日（週五、週六自動跳到下週一）
+  function getNextWorkdayYmd(baseYmd) {
+    const norm = normalizeDailyReportYmd(baseYmd) || formatYmdDashLocal(new Date());
+    const parts = norm.split("-");
+    const dt = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+    do {
+      dt.setDate(dt.getDate() + 1);
+    } while (dt.getDay() === 0 || dt.getDay() === 6);
+    return formatYmdDashLocal(dt);
+  }
+
+  // 將單一欄位整理成單行純文字（移除換行與前後空白，空值給預設字）
+  function cleanLineReportField(rawVal, fallbackText) {
+    const txt = String(rawVal === undefined || rawVal === null ? "" : rawVal).replace(/\s*[\r\n]+\s*/g, " ").trim();
+    if (!txt || txt.toLowerCase() === "none" || txt.toLowerCase() === "null") return fallbackText;
+    return txt;
+  }
+
+  // 取得指定日期且屬於目前業務本人的日報（依建立順序排列）
+  function getOwnDailyReportsForYmd(targetYmd, curSales) {
+    const list = dailyReportsCache.filter(r => {
+      if (!r || normalizeDailyReportYmd(r.report_date) !== targetYmd) return false;
+      const owner = String(r.sales_name || "").trim();
+      return !owner || owner === curSales;
+    });
+    return list.slice().sort((a, b) => {
+      const ca = String(a.created_at || "");
+      const cb = String(b.created_at || "");
+      if (ca !== cb) return ca.localeCompare(cb);
+      return (Number(a.id) || 0) - (Number(b.id) || 0);
+    });
+  }
+
+  // 組合 LINE 業務匯報文字（格式比照電腦版 OGSM 日報）
+  function buildDailyLineReportText() {
+    const curSales = getActiveSalesName().trim();
+    if (!curSales) return "";
+    const baseYmd = normalizeDailyReportYmd(dailyCalSelectedDate) || formatYmdDashLocal(new Date());
+    const nextYmd = getNextWorkdayYmd(baseYmd);
+    const SEP = "--------------";
+
+    const buildBlock = (reports, emptyText) => {
+      const lines = [SEP];
+      if (reports.length === 0) {
+        lines.push(emptyText);
+        lines.push(SEP);
+        return lines;
+      }
+      reports.forEach(r => {
+        const cust = cleanLineReportField(r.customer_name, "未命名客戶");
+        const cls = cleanLineReportField(r.client_type, "(O) 其它");
+        const plan = cleanLineReportField(r.content_summary || r.visit_type || r.action_plan, "無");
+        const actual = cleanLineReportField(r.actual_result, "無");
+        lines.push(`客戶：${cust} ，客戶分類：${cls}`);
+        lines.push(`計畫：${plan}`);
+        lines.push(`實際：${actual}`);
+        lines.push(SEP);
+      });
+      return lines;
+    };
+
+    const out = [`【${curSales} 業務匯報】`, ""];
+    out.push(`${baseYmd} (今日實際行程)`);
+    buildBlock(getOwnDailyReportsForYmd(baseYmd, curSales), "本日尚無拜訪行程紀錄").forEach(l => out.push(l));
+    out.push("");
+    out.push(`${nextYmd} (明日預計行程)`);
+    buildBlock(getOwnDailyReportsForYmd(nextYmd, curSales), "尚未排定明日預計拜訪行程").forEach(l => out.push(l));
+    return out.join("\n");
+  }
+
+  // 開啟 LINE 日報預覽視窗（文字以 value 純文字填入，不解析任何 HTML）
+  function openDailyLineReportModal() {
+    const text = buildDailyLineReportText();
+    if (!text) {
+      showAuthToast("尚未取得業務身分，請重新登入後再試");
+      return;
+    }
+    const ta = document.getElementById("dailyLineReportText");
+    if (ta) ta.value = text;
+    const modal = document.getElementById("dailyLineReportModal");
+    if (modal) modal.classList.remove("hidden");
+  }
+
+  function closeDailyLineReportModal() {
+    const modal = document.getElementById("dailyLineReportModal");
+    if (modal) modal.classList.add("hidden");
+    const ta = document.getElementById("dailyLineReportText");
+    if (ta) ta.value = "";
+  }
+
+  // 複製文字：先用剪貼簿 API，失敗時改用備用選取複製
+  async function copyDailyLineReportText() {
+    const ta = document.getElementById("dailyLineReportText");
+    const text = ta ? String(ta.value || "").trim() : "";
+    if (!text) {
+      showAuthToast("沒有可複製的日報內容");
+      return;
+    }
+    let copied = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch (e) {
+      copied = false;
+    }
+    if (!copied) {
+      try {
+        const tmp = document.createElement("textarea");
+        tmp.value = text;
+        tmp.setAttribute("readonly", "");
+        tmp.style.position = "fixed";
+        tmp.style.left = "-9999px";
+        document.body.appendChild(tmp);
+        tmp.select();
+        copied = document.execCommand("copy");
+        document.body.removeChild(tmp);
+      } catch (e2) {
+        copied = false;
+      }
+    }
+    if (copied) {
+      showAuthToast("已複製 LINE 業務匯報，可直接貼到 LINE");
+      closeDailyLineReportModal();
+    } else {
+      showAuthToast("複製失敗，請在預覽框內手動全選複製");
+    }
+  }
+
+  const btnOpenDailyLineReport = document.getElementById("btnOpenDailyLineReport");
+  if (btnOpenDailyLineReport) btnOpenDailyLineReport.addEventListener("click", openDailyLineReportModal);
+  const btnCloseDailyLineReport = document.getElementById("btnCloseDailyLineReport");
+  if (btnCloseDailyLineReport) btnCloseDailyLineReport.addEventListener("click", closeDailyLineReportModal);
+  const btnCancelDailyLineReport = document.getElementById("btnCancelDailyLineReport");
+  if (btnCancelDailyLineReport) btnCancelDailyLineReport.addEventListener("click", closeDailyLineReportModal);
+  const btnCopyDailyLineReport = document.getElementById("btnCopyDailyLineReport");
+  if (btnCopyDailyLineReport) btnCopyDailyLineReport.addEventListener("click", copyDailyLineReportText);
 
   async function loadDailyReports() {
     const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
@@ -23267,8 +23409,37 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-10）｜修復最後一筆手機草稿轉單或刪除後重整復活問題</span>
-        <span class="help-changelog-tag">最新版本・手機草稿顯式清空與即時雲端同步</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-10）｜案件管理新增 LINE 業務匯報日報一鍵產生與複製</span>
+        <span class="help-changelog-tag">最新版本・LINE 日報對齊電腦版 OGSM 格式</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>網頁版缺少 LINE 日報回報</strong>：電腦版 OGSM 系統與舊版手機 PWA 皆可一鍵產生「【姓名 業務匯報】」格式文字貼至 LINE 群組回報主管，網頁版案件管理原本僅能檢視月曆與清單，業務需手動逐筆打字回報。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：於「客戶拜訪日報」標題列新增 <code>#btnOpenDailyLineReport</code>（LINE 日報）按鈕，並新增預覽視窗 <code>#dailyLineReportModal</code>（可編輯文字框 <code>#dailyLineReportText</code>、取消與一鍵複製並關閉按鈕）；資源版號更新至 <code>?v=20261210_v1_2_11</code>。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.2.11</code>；新增獨立函式 <code>getNextWorkdayYmd</code>、<code>cleanLineReportField</code>、<code>getOwnDailyReportsForYmd</code>、<code>buildDailyLineReportText</code>、<code>openDailyLineReportModal</code>、<code>closeDailyLineReportModal</code>、<code>copyDailyLineReportText</code>，未更動既有日報月曆、清單與新增流程。<br>
+          3. <code>web/sw.js</code>：更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.2.11</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>日期規則</strong>：「今日實際行程」取月曆目前選取日期（預設今天）；「明日預計行程」取下一個工作日（週五、週六自動跳至下週一）。同日多筆依建立時間排序。<br>
+          2. <strong>欄位對應與空值</strong>：客戶＝客戶名稱、客戶分類＝客戶分類（空白顯示 (O) 其它）、計畫＝工作內容、實際＝實際行程（空白或舊系統殘留 None 一律顯示「無」）；無行程時顯示「本日尚無拜訪行程紀錄」或「尚未排定明日預計拜訪行程」。<br>
+          3. <strong>資料隔離與防注入</strong>：僅取目前登入業務本人之日報（另比對紀錄所屬業務姓名防止切換身分殘留），未取得業務身分時拒絕產生；文字一律以純文字填入預覽框，不解析 HTML；內容不含任何價格、折數、成本或聯絡電話。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 若主管要求改為固定「隔天」而非下一工作日，只需修改 <code>getNextWorkdayYmd</code> 迴圈條件；若要調整分隔線或標題字樣，集中修改 <code>buildDailyLineReportText</code> 即可，切勿於其他函式複製第二份格式邏輯。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.2.10（2026-12-10）｜修復最後一筆手機草稿轉單或刪除後重整復活問題</span>
+        <span class="help-changelog-tag">歷史版本・手機草稿顯式清空與即時雲端同步</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

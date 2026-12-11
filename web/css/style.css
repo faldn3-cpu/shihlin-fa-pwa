@@ -3168,7 +3168,7 @@ input[type="checkbox"] {
   /* 電腦端 Excel 試算表格展開滿版高密度 */
   .quote-desktop-table-wrapper {
     width: 100% !important;
-    max-height: calc(100vh - 350px) !important;
+    max-height: calc(100vh - 305px) !important;
     min-height: 280px !important;
     overflow-y: auto !important;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08) !important;
@@ -10765,6 +10765,295 @@ html[data-theme="dark"] .sim-badge.pass {
 }
 
 /* ==========================================================================
+   報價單 PDF 專用 A4 列印視圖 (#quotePrintSheet)
+   ========================================================================== */
+#quotePrintSheet {
+  display: none;
+}
+
+@page quoteA4 {
+  size: A4 portrait;
+  margin: 8mm 8mm 10mm;
+  @bottom-right {
+    content: "報價頁數：" counter(page) "/" counter(pages);
+    font-size: 9pt;
+    color: #000000;
+  }
+}
+
+@media print {
+  body:has(#quotePrintSheet.print-active) > *:not(#quotePrintSheet) {
+    display: none !important;
+  }
+
+  #quotePrintSheet.print-active {
+    display: block !important;
+    page: quoteA4;
+    width: 100% !important;
+    color: #000000 !important;
+    background: #ffffff !important;
+    font-family: "Microsoft JhengHei", "微軟正黑體", sans-serif !important;
+    font-size: 10pt !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  #quotePrintSheet.print-active * {
+    color: #000000 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  #quotePrintSheet.print-active .qp-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+
+  #quotePrintSheet.print-active .qp-table thead {
+    display: table-header-group;
+  }
+
+  #quotePrintSheet.print-active .qp-header-td {
+    padding: 0 0 4px 0;
+    border: none;
+    vertical-align: top;
+  }
+
+  #quotePrintSheet.print-active .qp-top-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  #quotePrintSheet.print-active .qp-brand-left {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+  }
+
+  #quotePrintSheet.print-active .qp-logo-img {
+    max-height: 50px;
+    max-width: 240px;
+    object-fit: contain;
+    display: block;
+  }
+
+  #quotePrintSheet.print-active .qp-doc-title {
+    font-size: 16pt;
+    font-weight: 700;
+    line-height: 1.25;
+    margin-top: 2px;
+  }
+
+  #quotePrintSheet.print-active .qp-doc-subtitle {
+    font-size: 10pt;
+    font-weight: 400;
+    line-height: 1.3;
+  }
+
+  #quotePrintSheet.print-active .qp-meta-right {
+    width: 245px;
+    flex-shrink: 0;
+    font-size: 9.5pt;
+    line-height: 1.45;
+  }
+
+  #quotePrintSheet.print-active .qp-meta-line {
+    display: flex;
+    align-items: baseline;
+  }
+
+  #quotePrintSheet.print-active .qp-meta-label {
+    width: 80px;
+    text-align: right;
+    flex-shrink: 0;
+  }
+
+  #quotePrintSheet.print-active .qp-meta-val {
+    flex: 1;
+    word-break: break-word;
+  }
+
+  #quotePrintSheet.print-active .qp-sep-double {
+    border-top: 2px solid #000000;
+    border-bottom: 0.5px solid #000000;
+    height: 3px;
+    margin: 6px 0 8px 0;
+  }
+
+  #quotePrintSheet.print-active .qp-parties-grid {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    font-size: 9.5pt;
+    line-height: 1.45;
+    margin-bottom: 8px;
+  }
+
+  #quotePrintSheet.print-active .qp-party-col {
+    width: 49%;
+    min-width: 0;
+  }
+
+  #quotePrintSheet.print-active .qp-party-line {
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  #quotePrintSheet.print-active .qp-col-hdr th {
+    border-top: 1px solid #000000;
+    border-bottom: 1px solid #000000;
+    padding: 4px 4px;
+    font-size: 9.5pt;
+    font-weight: 700;
+    text-align: left;
+  }
+
+  #quotePrintSheet.print-active .qp-col-hdr th.qp-num,
+  #quotePrintSheet.print-active .qp-item-row td.qp-num,
+  #quotePrintSheet.print-active .qp-subtotal-row td.qp-num {
+    text-align: right;
+  }
+
+  #quotePrintSheet.print-active .qp-item-row {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  #quotePrintSheet.print-active .qp-item-row td {
+    border-bottom: 0.5px solid #b3b3b3;
+    padding: 4px 4px;
+    font-size: 9pt;
+    vertical-align: top;
+    word-break: break-word;
+  }
+
+  #quotePrintSheet.print-active .qp-subtotal-row {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  #quotePrintSheet.print-active .qp-subtotal-row td {
+    background: #ebebeb !important;
+    border-bottom: 0.5px solid #b3b3b3;
+    padding: 4px 4px;
+    font-size: 9.5pt;
+    font-weight: 700;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  #quotePrintSheet.print-active .qp-subtotal-title {
+    text-align: center;
+  }
+
+  #quotePrintSheet.print-active .qp-images-row {
+    display: flex;
+    gap: 10px;
+    margin-top: 10px;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  #quotePrintSheet.print-active .qp-attach-box {
+    flex: 1 1 0;
+    min-width: 0;
+    text-align: center;
+  }
+
+  #quotePrintSheet.print-active .qp-attach-box img {
+    max-width: 100%;
+    max-height: 200px;
+    object-fit: contain;
+  }
+
+  #quotePrintSheet.print-active .qp-footer-block {
+    margin-top: 10px;
+    border-top: 1px solid #000000;
+    padding-top: 8px;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  #quotePrintSheet.print-active .qp-footer-main {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+  }
+
+  #quotePrintSheet.print-active .qp-terms-col {
+    flex: 1;
+    font-size: 9pt;
+    line-height: 1.45;
+    min-width: 0;
+  }
+
+  #quotePrintSheet.print-active .qp-term-line {
+    margin-bottom: 2px;
+    word-break: break-word;
+  }
+
+  #quotePrintSheet.print-active .qp-term-numbered {
+    display: flex;
+    align-items: flex-start;
+  }
+
+  #quotePrintSheet.print-active .qp-term-num {
+    width: 16px;
+    flex-shrink: 0;
+  }
+
+  #quotePrintSheet.print-active .qp-term-body {
+    flex: 1;
+    min-width: 0;
+  }
+
+  #quotePrintSheet.print-active .qp-totals-col {
+    width: 210px;
+    flex-shrink: 0;
+    font-size: 11pt;
+    line-height: 1.6;
+  }
+
+  #quotePrintSheet.print-active .qp-total-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+
+  #quotePrintSheet.print-active .qp-total-grand {
+    font-size: 12pt;
+    font-weight: 700;
+    margin-top: 4px;
+  }
+
+  #quotePrintSheet.print-active .qp-stamps-row {
+    display: flex;
+    justify-content: flex-end;
+    align-items: flex-end;
+    gap: 15px;
+    margin-top: 10px;
+  }
+
+  #quotePrintSheet.print-active .qp-stamp-img {
+    max-width: 100px;
+    max-height: 100px;
+    object-fit: contain;
+  }
+
+  #quotePrintSheet.print-active .qp-qrcode-img {
+    max-width: 75px;
+    max-height: 75px;
+    object-fit: contain;
+  }
+}
+
+/* ==========================================================================
    業績預測中心 (#panelForecast)：雙軌極簡填報 RWD 與圖二凍結總表樣式 (v1.0.85)
    ========================================================================== */
 .fc-header-controls {
@@ -11403,6 +11692,87 @@ html[data-theme="dark"] .top-admin-tag {
 
 .quote-nav-red-dot.hidden {
   display: none !important;
+}
+
+#panelQuotes .quote-sub-tabs .quote-tabs-header-toggle {
+  margin-left: auto;
+  flex-shrink: 0;
+  align-self: center;
+  margin-bottom: 6px;
+}
+
+.quote-tabs-header-toggle.hidden {
+  display: none !important;
+}
+
+@media (max-width: 1099px) {
+  #panelQuotes .quote-tabs-header-toggle {
+    display: none !important;
+  }
+}
+
+.qset-print-assets-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.qset-print-asset-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-card, #e2e8f0);
+  border-radius: 8px;
+  background: var(--bg-subtle, rgba(15, 23, 42, 0.02));
+  flex-wrap: wrap;
+}
+
+.qset-print-asset-info {
+  min-width: 140px;
+}
+
+.qset-print-asset-title {
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: var(--text-primary);
+}
+
+.qset-print-asset-pos {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.qset-print-asset-preview-box {
+  flex: 1;
+  min-width: 140px;
+  min-height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed var(--border-color, #cbd5e1);
+  border-radius: 6px;
+  padding: 6px 10px;
+  background: #ffffff;
+}
+
+.qset-print-asset-img {
+  max-height: 56px;
+  max-width: 200px;
+  object-fit: contain;
+}
+
+.qset-print-asset-empty {
+  font-size: 0.84rem;
+  color: #94a3b8;
+}
+
+.qset-print-asset-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 /* 首頁快捷操作膠囊列與進行中案件速覽卡 */

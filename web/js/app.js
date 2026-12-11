@@ -14,7 +14,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.3.4";
+  const SYSTEM_APP_VERSION = "v1.3.5";
   const SYSTEM_APP_RELEASE_DATE = "2026-12-10 16:45:00";
   const SYSTEM_APP_RELEASE_NOTES = "圖片草稿免費辨識新增手機翻拍螢幕去紗窗紋與局部背景漂白，並支援 PS 單位與「以上數量各N」批量數量解析";
 
@@ -12691,6 +12691,9 @@ document.addEventListener("DOMContentLoaded", () => {
       btn.setAttribute("aria-selected", isMatch ? "true" : "false");
     });
 
+    const headerToggleBtn = document.getElementById("btnToggleHeaderCompact");
+    if (headerToggleBtn) headerToggleBtn.classList.toggle("hidden", normalizedTab !== "create");
+
     [draftSec, histSec, draftsInboxSec, imgDraftSec, analysisSec, specialSec, dashSec, custSec, setSec].forEach(sec => {
       if (sec) sec.classList.add("hidden");
     });
@@ -17331,8 +17334,396 @@ document.addEventListener("DOMContentLoaded", () => {
     link.click();
   }
 
-  function printQuotePDF() {
+  const ALLOWED_PRINT_ASSET_KINDS = new Set(["logo", "stamp", "qrcode"]);
+  let isQuotePrintAssetsBound = false;
+
+  // 依登入業務隔離本機列印圖檔儲存鍵值
+  function getQuotePrintAssetKey(kind) {
+    if (!ALLOWED_PRINT_ASSET_KINDS.has(kind)) return "";
+    const sales = (typeof getActiveSalesName === "function" ? getActiveSalesName() : "") || "_";
+    return `shihlin_quote_print_asset_v1__${kind}__${sales}`;
+  }
+
+  // 安全讀取本機列印圖檔（僅允許 PNG/JPEG Data URL 且限制長度）
+  function loadQuotePrintAsset(kind) {
+    const key = getQuotePrintAssetKey(kind);
+    if (!key) return "";
+    try {
+      const val = localStorage.getItem(key) || "";
+      if (!val || val.length > 1500000) return "";
+      if (val.startsWith("data:image/png;base64,") || val.startsWith("data:image/jpeg;base64,")) {
+        return val;
+      }
+    } catch (e) {}
+    return "";
+  }
+
+  // 刷新報價參數「列印圖檔」分頁的三組預覽畫面
+  function renderQuotePrintAssetPreviews() {
+    ["logo", "stamp", "qrcode"].forEach(kind => {
+      const img = document.getElementById(`qSetAssetPreview_${kind}`);
+      const emptyEl = document.getElementById(`qSetAssetEmpty_${kind}`);
+      const dataUrl = loadQuotePrintAsset(kind);
+      if (img && emptyEl) {
+        if (dataUrl) {
+          img.src = dataUrl;
+          img.classList.remove("hidden");
+          emptyEl.classList.add("hidden");
+        } else {
+          img.removeAttribute("src");
+          img.classList.add("hidden");
+          emptyEl.classList.remove("hidden");
+        }
+      }
+    });
+  }
+
+  // 驗證並縮放上傳圖檔（限制 PNG/JPG/WEBP、<=2MB、長邊<=800px，僅存於本機瀏覽器）
+  function saveQuotePrintAssetFromFile(kind, file) {
+    if (!ALLOWED_PRINT_ASSET_KINDS.has(kind) || !file) return;
+    const allowedTypes = ["image/png", "image/jpeg", "image/webp"];
+    if (!allowedTypes.includes(file.type)) {
+      showAuthToast("僅支援 PNG、JPG、WEBP 圖檔格式");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      showAuthToast("圖檔大小不可超過 2MB");
+      return;
+    }
+    const key = getQuotePrintAssetKey(kind);
+    if (!key) return;
+
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      const rawUrl = String(evt.target?.result || "");
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxSide = 800;
+          let targetW = img.naturalWidth || img.width || 1;
+          let targetH = img.naturalHeight || img.height || 1;
+          if (Math.max(targetW, targetH) > maxSide) {
+            const scale = maxSide / Math.max(targetW, targetH);
+            targetW = Math.max(1, Math.round(targetW * scale));
+            targetH = Math.max(1, Math.round(targetH * scale));
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext("2d");
+          ctx.clearRect(0, 0, targetW, targetH);
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+
+          let outUrl = canvas.toDataURL("image/png");
+          if (outUrl.length > 1500000) {
+            outUrl = canvas.toDataURL("image/jpeg", 0.85);
+          }
+          if (outUrl.length > 1500000) {
+            showAuthToast("圖檔壓縮後仍過大，請改用較小尺寸的圖片");
+            return;
+          }
+          try {
+            localStorage.setItem(key, outUrl);
+          } catch (storageErr) {
+            showAuthToast("瀏覽器儲存空間不足");
+            return;
+          }
+          renderQuotePrintAssetPreviews();
+          showAuthToast("已儲存列印圖檔");
+        } catch (err) {
+          showAuthToast("圖檔處理失敗，請重新選擇");
+        }
+      };
+      img.onerror = () => showAuthToast("無法讀取圖檔內容");
+      img.src = rawUrl;
+    };
+    reader.onerror = () => showAuthToast("讀取檔案失敗");
+    reader.readAsDataURL(file);
+  }
+
+  // 清除指定列印圖檔（含二次確認防誤觸）
+  async function clearQuotePrintAsset(kind) {
+    if (!ALLOWED_PRINT_ASSET_KINDS.has(kind)) return;
+    const key = getQuotePrintAssetKey(kind);
+    if (!key) return;
+    const ok = await promptConfirmDeleteCustomer({
+      title: "清除列印圖檔",
+      message: "確定要清除此圖檔？",
+      confirmText: "確定清除",
+      danger: true
+    });
+    if (!ok) return;
+    try {
+      localStorage.removeItem(key);
+    } catch (e) {}
+    renderQuotePrintAssetPreviews();
+    showAuthToast("已清除列印圖檔");
+  }
+
+  // 綁定「列印圖檔」上傳與清除事件（僅綁定一次）
+  function setupQuotePrintAssetEvents() {
+    if (isQuotePrintAssetsBound) return;
+    isQuotePrintAssetsBound = true;
+    ["logo", "stamp", "qrcode"].forEach(kind => {
+      const btnUp = document.getElementById(`btnQSetAssetUpload_${kind}`);
+      const fileIn = document.getElementById(`qSetAssetFile_${kind}`);
+      const btnClr = document.getElementById(`btnQSetAssetClear_${kind}`);
+      if (btnUp && fileIn) {
+        btnUp.addEventListener("click", () => fileIn.click());
+      }
+      if (fileIn) {
+        fileIn.addEventListener("change", (e) => {
+          const file = e.target.files && e.target.files[0];
+          e.target.value = "";
+          if (file) saveQuotePrintAssetFromFile(kind, file);
+        });
+      }
+      if (btnClr) {
+        btnClr.addEventListener("click", () => clearQuotePrintAsset(kind));
+      }
+    });
+    renderQuotePrintAssetPreviews();
+  }
+
+  // 產生並開啟對標電腦版 A4 格式之報價單 PDF 列印視圖（不輸出經銷價與折數）
+  async function printQuoteAsDesktopPdf() {
+    const printRows = [];
+    let subtotalSum = 0;
+
+    const desktopTbody = document.getElementById("quoteDesktopTableBody");
+    const desktopAllTrs = desktopTbody ? Array.from(desktopTbody.querySelectorAll("tr")) : [];
+
+    if (desktopAllTrs.length > 0) {
+      desktopAllTrs.forEach(tr => {
+        if (tr.classList.contains("subtotal-divider-row")) {
+          const title = (tr.querySelector(".subtotal-title-input")?.value || "").trim() || "--- 方案小計 ---";
+          const rawSub = (tr.querySelector(".segment-subtotal-val")?.textContent || "0").replace(/,/g, "").trim();
+          const subVal = Math.round(parseFloat(rawSub) || 0);
+          const note = (tr.querySelector(".subtotal-note-input")?.value || "").trim();
+          printRows.push({ type: "subtotal", title, subtotal: subVal, note });
+        } else if (tr.classList.contains("desktop-item-row")) {
+          const id = tr.getAttribute("data-itemid") || "";
+          if (!id) return;
+          const model = (document.getElementById(`d-${id}-model-input`)?.value || document.getElementById(`${id}-code`)?.value || "").trim();
+          const specEl = document.getElementById(`d-${id}-spec`);
+          const mRowEl = document.getElementById(id);
+          const spec = (specEl ? getCellVal(specEl) : "").trim() || (mRowEl?.dataset?.spec || "").trim();
+          const priceRaw = document.getElementById(`${id}-unit-price-num`)?.value || document.getElementById(`d-${id}-price`)?.value || "0";
+          const price = parseFloat(String(priceRaw).replace(/,/g, "")) || 0;
+          const qtyRaw = document.getElementById(`d-${id}-qty`)?.value || document.getElementById(`${id}-qty`)?.value || "1";
+          const qty = parseInt(qtyRaw, 10) || 1;
+          const delivery = (document.getElementById(`d-${id}-delivery`)?.value || document.getElementById(`${id}-delivery`)?.value || "").trim();
+          const rowSub = Math.round(price * qty);
+          subtotalSum += rowSub;
+          if (!model || price === 0) return;
+          printRows.push({ type: "item", model, spec, qty, unit_price: price, subtotal: rowSub, delivery });
+        }
+      });
+    } else {
+      const itemsContainer = document.getElementById("itemsContainer");
+      const mRows = itemsContainer ? Array.from(itemsContainer.querySelectorAll(".item-row")) : [];
+      mRows.forEach(r => {
+        const id = r.id;
+        if (!id) return;
+        const model = (document.getElementById(`d-${id}-model-input`)?.value || document.getElementById(`${id}-code`)?.value || "").trim();
+        const spec = (r.dataset?.spec || "").trim();
+        const priceRaw = document.getElementById(`${id}-unit-price-num`)?.value || document.getElementById(`d-${id}-price`)?.value || "0";
+        const price = parseFloat(String(priceRaw).replace(/,/g, "")) || 0;
+        const qtyRaw = document.getElementById(`d-${id}-qty`)?.value || document.getElementById(`${id}-qty`)?.value || "1";
+        const qty = parseInt(qtyRaw, 10) || 1;
+        const delivery = (document.getElementById(`d-${id}-delivery`)?.value || document.getElementById(`${id}-delivery`)?.value || "").trim();
+        const rowSub = Math.round(price * qty);
+        subtotalSum += rowSub;
+        if (!model || price === 0) return;
+        printRows.push({ type: "item", model, spec, qty, unit_price: price, subtotal: rowSub, delivery });
+      });
+    }
+
+    if (printRows.length === 0) {
+      showAuthToast("無資料可匯出");
+      return;
+    }
+
+    const parsedTaxRate = parseFloat(quoteFinanceSettings.tax_rate);
+    const effectiveTaxRate = Number.isFinite(parsedTaxRate) && parsedTaxRate >= 0 ? parsedTaxRate : 5;
+    const tax = Math.round(subtotalSum * (effectiveTaxRate / 100));
+    const grandTotal = subtotalSum + tax;
+    const taxRateLabel = Number.isInteger(effectiveTaxRate) ? String(effectiveTaxRate) : String(effectiveTaxRate);
+
+    const quoteNo = `${document.getElementById("quotePrefixInput")?.value || ""}-${document.getElementById("quoteSeqInput")?.value || ""}-${document.getElementById("quoteRevInput")?.value || ""}`.replace(/^-+|-+$/g, "");
+    const qDate = (document.getElementById("quoteDate")?.value || "").trim() || new Date().toISOString().split("T")[0];
+    const validDate = (document.getElementById("quoteValidDate")?.value || "").trim();
+    const projectName = (document.getElementById("quoteProjectName")?.value || "").trim();
+    const projectType = (document.getElementById("quoteProjectAttribute")?.value || "").trim();
+    let custName = (document.getElementById("quoteCustomerInput")?.value || document.getElementById("customerName")?.value || "").trim();
+    if (custName === "-- 請選擇客戶 --") custName = "";
+    const taxId = (document.getElementById("quoteTaxId")?.value || "").trim();
+    const contactName = (document.getElementById("quoteContactSelect")?.value || "").trim();
+    const clientPhone = (document.getElementById("quotePhone")?.value || "").trim();
+    const clientFax = (document.getElementById("quoteFax")?.value || "").trim();
+    const location = (document.getElementById("quoteDeliveryLocation")?.value || "").trim();
+    const payment = (document.getElementById("quotePaymentTerms")?.value || "").trim();
+
+    const activeSales = getActiveSalesName();
+    let supplier = {};
+    try {
+      const resp = await fetch(`/api/quotation-supplier?sales_name=${encodeURIComponent(activeSales)}`);
+      if (resp.ok) supplier = await resp.json();
+    } catch (e) {}
+    const salesName = String(supplier.sales || activeSales || "").trim();
+
+    const rawTerms = quoteFinanceSettings.quote_terms || DEFAULT_QUOTE_TERMS_8_CLAUSES;
+    const termsText = Array.isArray(rawTerms) ? rawTerms.join("\n") : String(rawTerms || "");
+    const termsLinesHtml = termsText
+      .split("\n")
+      .map(line => line.trim())
+      .filter(Boolean)
+      .map(line => {
+        const m = line.match(/^(\d+\.)\s*(.*)$/);
+        if (m) {
+          return `<div class="qp-term-line qp-term-numbered"><span class="qp-term-num">${escapeHtml(m[1])}</span><span class="qp-term-body">${escapeHtml(m[2])}</span></div>`;
+        }
+        return `<div class="qp-term-line">${escapeHtml(line)}</div>`;
+      })
+      .join("");
+
+    const logoUrl = loadQuotePrintAsset("logo");
+    const stampUrl = loadQuotePrintAsset("stamp");
+    const qrcodeUrl = loadQuotePrintAsset("qrcode");
+
+    const attachImgs = (Array.isArray(quoteAttachedImages) ? quoteAttachedImages : [])
+      .map(x => String(x?.dataUrl || ""))
+      .filter(u => u.startsWith("data:image/"));
+    let attachHtml = "";
+    for (let i = 0; i < attachImgs.length; i += 4) {
+      const chunk = attachImgs.slice(i, i + 4);
+      attachHtml += `<div class="qp-images-row">${chunk.map(src => `<div class="qp-attach-box"><img src="${escapeHtml(src)}" alt="附加圖片" /></div>`).join("")}</div>`;
+    }
+
+    let seqNum = 0;
+    const tbodyHtml = printRows.map(row => {
+      if (row.type === "subtotal") {
+        return `<tr class="qp-subtotal-row"><td colspan="3" class="qp-subtotal-title">${escapeHtml(row.title)}</td><td></td><td></td><td class="qp-num">${row.subtotal.toLocaleString()}</td><td>${escapeHtml(row.note || "")}</td></tr>`;
+      }
+      seqNum += 1;
+      return `<tr class="qp-item-row"><td>${seqNum}</td><td>${escapeHtml(row.model)}</td><td>${escapeHtml(row.spec)}</td><td class="qp-num">${row.qty.toLocaleString()}</td><td class="qp-num">${row.unit_price.toLocaleString()}</td><td class="qp-num">${row.subtotal.toLocaleString()}</td><td>${escapeHtml(row.delivery)}</td></tr>`;
+    }).join("");
+
+    const stampsHtml = (stampUrl || qrcodeUrl)
+      ? `<div class="qp-stamps-row">${stampUrl ? `<img class="qp-stamp-img" src="${escapeHtml(stampUrl)}" alt="報價專用章" />` : ""}${qrcodeUrl ? `<img class="qp-qrcode-img" src="${escapeHtml(qrcodeUrl)}" alt="QR Code" />` : ""}</div>`
+      : "";
+
+    const html = `
+      <table class="qp-table">
+        <colgroup>
+          <col style="width:5.3%">
+          <col style="width:20.4%">
+          <col style="width:23.9%">
+          <col style="width:7.1%">
+          <col style="width:10.6%">
+          <col style="width:12.4%">
+          <col style="width:20.3%">
+        </colgroup>
+        <thead>
+          <tr>
+            <td colspan="7" class="qp-header-td">
+              <div class="qp-top-row">
+                <div class="qp-brand-left">
+                  ${logoUrl ? `<img class="qp-logo-img" src="${escapeHtml(logoUrl)}" alt="公司Logo" />` : ""}
+                  <div class="qp-doc-title">士林電機FA產品報價單</div>
+                  <div class="qp-doc-subtitle">(報價單簽回視同訂單)</div>
+                </div>
+                <div class="qp-meta-right">
+                  <div class="qp-meta-line"><span class="qp-meta-label">報價單編號：</span><span class="qp-meta-val">${escapeHtml(quoteNo)}</span></div>
+                  <div class="qp-meta-line"><span class="qp-meta-label">報價日期：</span><span class="qp-meta-val">${escapeHtml(qDate)}</span></div>
+                  <div class="qp-meta-line"><span class="qp-meta-label">有效日期：</span><span class="qp-meta-val">${escapeHtml(validDate)}</span></div>
+                  <div class="qp-meta-line"><span class="qp-meta-label">營業員：</span><span class="qp-meta-val">${escapeHtml(salesName)}</span></div>
+                  <div class="qp-meta-line"><span class="qp-meta-label">專案名稱：</span><span class="qp-meta-val">${escapeHtml(projectName)}</span></div>
+                  <div class="qp-meta-line"><span class="qp-meta-label">專案屬性：</span><span class="qp-meta-val">${escapeHtml(projectType)}</span></div>
+                </div>
+              </div>
+              <div class="qp-sep-double"></div>
+              <div class="qp-parties-grid">
+                <div class="qp-party-col">
+                  <div class="qp-party-line">客戶統編：${escapeHtml(taxId)}</div>
+                  <div class="qp-party-line">客戶名稱：${escapeHtml(custName)}</div>
+                  <div class="qp-party-line">聯絡人　：${escapeHtml(contactName)}</div>
+                  <div class="qp-party-line">電話　　：${escapeHtml(clientPhone)}</div>
+                  <div class="qp-party-line">傳真　　：${escapeHtml(clientFax)}</div>
+                  <div class="qp-party-line">交貨地點：${escapeHtml(location)}</div>
+                  <div class="qp-party-line">付款方式：${escapeHtml(payment)}</div>
+                </div>
+                <div class="qp-party-col">
+                  <div class="qp-party-line">供應商統編：${escapeHtml(String(supplier.tax || ""))}</div>
+                  <div class="qp-party-line">電話　　　：${escapeHtml(String(supplier.phone || ""))}</div>
+                  <div class="qp-party-line">傳真　　　：${escapeHtml(String(supplier.fax || ""))}</div>
+                  <div class="qp-party-line">手機　　　：${escapeHtml(String(supplier.mobile || ""))}</div>
+                  <div class="qp-party-line">Email 　　：${escapeHtml(String(supplier.email || ""))}</div>
+                  <div class="qp-party-line">地址　　　：${escapeHtml(String(supplier.address || ""))}</div>
+                </div>
+              </div>
+            </td>
+          </tr>
+          <tr class="qp-col-hdr">
+            <th>序號</th>
+            <th>品名</th>
+            <th>規格</th>
+            <th class="qp-num">數量/EA</th>
+            <th class="qp-num">單價</th>
+            <th class="qp-num">小計</th>
+            <th>備註/交期</th>
+          </tr>
+        </thead>
+        <tbody>${tbodyHtml}</tbody>
+      </table>
+      ${attachHtml}
+      <div class="qp-footer-block">
+        <div class="qp-footer-main">
+          <div class="qp-terms-col">${termsLinesHtml}</div>
+          <div class="qp-totals-col">
+            <div class="qp-total-row"><span>合計(未稅)：</span><span>${subtotalSum.toLocaleString()} 元</span></div>
+            <div class="qp-total-row"><span>營業稅(${escapeHtml(taxRateLabel)}%)：</span><span>${tax.toLocaleString()} 元</span></div>
+            <div class="qp-total-row qp-total-grand"><span>總計(含稅)：</span><span>${grandTotal.toLocaleString()} 元</span></div>
+          </div>
+        </div>
+        ${stampsHtml}
+      </div>
+    `;
+
+    const datePart = qDate.replace(/-/g, "");
+    const rawBase = [datePart, custName, projectName].filter(Boolean).join("_") || "報價單";
+    const fileBase = rawBase.replace(/[\\/:*?"<>|\r\n\t]/g, "").trim().slice(0, 120) || "報價單";
+
+    const sheet = document.getElementById("quotePrintSheet");
+    if (!sheet) {
+      window.print();
+      return;
+    }
+
+    sheet.innerHTML = html;
+    const oldTitle = document.title;
+    document.title = fileBase;
+    sheet.classList.add("print-active");
+    showAuthToast("請於列印視窗選擇「另存為 PDF」");
+
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      document.title = oldTitle;
+      sheet.classList.remove("print-active");
+      sheet.innerHTML = "";
+    };
+    window.addEventListener("afterprint", cleanup, { once: true });
+    setTimeout(cleanup, 60000);
+
+    const imgs = Array.from(sheet.querySelectorAll("img"));
+    await Promise.all(imgs.map(im => (typeof im.decode === "function" ? im.decode().catch(() => {}) : Promise.resolve())));
     window.print();
+  }
+
+  function printQuotePDF() {
+    printQuoteAsDesktopPdf();
   }
 
   // ============================================================================
@@ -23760,8 +24151,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const qSetPaneMap = {
       general: "qSetPaneGeneral",
       batch: "qSetPaneBatch",
-      terms: "qSetPaneTerms"
+      terms: "qSetPaneTerms",
+      printassets: "qSetPanePrintAssets"
     };
+    setupQuotePrintAssetEvents();
     if (tabBar) {
       tabBar.querySelectorAll(".pyside-tab-btn").forEach(btn => {
         btn.addEventListener("click", () => {
@@ -24361,6 +24754,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (termsTxt) {
       termsTxt.value = quoteFinanceSettings.quote_terms || DEFAULT_QUOTE_TERMS_8_CLAUSES;
     }
+    renderQuotePrintAssetPreviews();
   }
 
   async function saveQuotationFinanceSettingsFromUI() {
@@ -24540,7 +24934,7 @@ document.addEventListener("DOMContentLoaded", () => {
     `,
     `
       <h2 class="help-h2">[財務] 報價財務設定、驗收條款與三階段批次匯入</h2>
-      <p>於「報價管理系統 ➔ 系統設定」中管理公司報價計算標準與歷史資料整批轉移。</p>
+      <p>於「報價單 → 報價參數」中管理公司報價計算標準、列印圖檔與歷史資料整批轉移。</p>
       <div class="help-section-title">[1] 財務捨入與條款設定</div>
       <p>・支援設定營業稅率（預設 5%）、金額捨入位數（個位數／十位數／百位數／千位數）與捨入方式（無條件捨去／無條件進位／四捨五入），切換後可即時重算整張報價單。<br>
       ・可自訂「新建預設空白行數（安全上限保護防止過大當機）」、「客戶預設排序方式」以及「報價單交貨與驗收條款」。</p>
@@ -24674,8 +25068,42 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-10）｜圖片草稿新增螢幕翻拍去紋漂白與 PS／以上各 N 數量解析</span>
-        <span class="help-changelog-tag">最新版本・翻拍去紗窗紋與批量數量回填</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-11）｜報價參數改名與頁籤排序、收合抬頭整合至頁籤列、列印 PDF 比照電腦版並新增列印圖檔設定</span>
+        <span class="help-changelog-tag">最新版本・操作動線統一與電腦版格式 PDF 列印</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>設定名稱辨識與頁籤動線調整</strong>：將報價內層的「報價設定」更名為「報價參數」，與外層左側「設定」區隔；並將較常使用之正式功能置前，將「手機草稿」與「圖片草稿」移至「報價參數」之後。<br>
+          2. <strong>收合抬頭佔用垂直空間</strong>：原本「收合抬頭」獨立佔用一整列工具列高度，現移至頁籤列最右側（僅於電腦版新建報價分頁顯示），並放寬桌面報價明細表最大高度上限，讓報價單作業區往上補滿空間。<br>
+          3. <strong>網頁版列印 PDF 未比照電腦版格式</strong>：先前僅呼叫原畫面列印導致側邊欄與按鈕一併入鏡且無預設檔名；現重構為 A4 報價單專用列印視圖並於「報價參數」新增 Logo／印章／QR Code 本機圖檔設定。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：更名 <code>#tabQuoteSettings</code> 為「報價參數」並調整頁籤順序；將 <code>#btnToggleHeaderCompact</code> 移入 <code>.quote-sub-tabs</code> 最右側並移除舊獨立工具列；於 <code>#quoteSettingsTabBar</code> 新增「列印圖檔」子分頁 <code>#qSetPanePrintAssets</code>（Logo／印章／QR Code 上傳、預覽與清除）；於 <code>&lt;/body&gt;</code> 前新增專用列印容器 <code>#quotePrintSheet</code>，並更新資源快取參數至 <code>?v=20261211_v1_3_5</code>。<br>
+          2. <code>web/css/style.css</code>：放寬 <code>.quote-desktop-table-wrapper</code> 高度上限至 <code>calc(100vh - 305px)</code>；新增 <code>.quote-tabs-header-toggle</code> 與 <code>.qset-print-assets-*</code> 樣式；於既有 <code>@media print</code> 之後新增獨立的 <code>@page quoteA4</code> 與 <code>#quotePrintSheet.print-active</code> 專用 A4 列印樣式（含每頁重複表頭、方案小計灰底與深色模式強制黑字白底隔離）。<br>
+          3. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.3.5</code>；於 <code>switchQuoteSubTab</code> 控制「收合抬頭」按鈕僅在 <code>create</code> 分頁顯示；於 <code>setupQuotationSettingsTabsAndEvents</code> 與 <code>loadQuotationSettingsPage</code> 整合 <code>qSetPaneMap.printassets</code>、<code>setupQuotePrintAssetEvents</code> 與 <code>renderQuotePrintAssetPreviews</code>；新增 <code>getQuotePrintAssetKey</code>、<code>loadQuotePrintAsset</code>、<code>saveQuotePrintAssetFromFile</code>、<code>clearQuotePrintAsset</code>；改寫 <code>printQuotePDF</code> 呼叫新增之 <code>printQuoteAsDesktopPdf</code>；同步更新使用說明文字與本履歷。<br>
+          4. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.3.5</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>列印明細與稅額規則</strong>：照電腦版 <code>pdf_handler.py</code> 規則略過品名為空或單價為 0 之明細列，依「報價參數」實際營業稅率計算稅額與總計，絕不讀取或輸出經銷牌價與折數。<br>
+          2. <strong>檔名與文字安全</strong>：預設檔名為 <code>日期_客戶名稱_專案名稱</code>（全空時為「報價單」），自動過濾作業系統禁止之檔名字元；所有填入列印 HTML 之文字均經 <code>escapeHtml</code> 轉義，印後立即還原 <code>document.title</code> 與清空 <code>#quotePrintSheet</code> 防止跨業務資料殘留。<br>
+          3. <strong>列印圖檔本機隔離與上傳防護</strong>：圖檔僅接受 PNG／JPG／WEBP（嚴禁 SVG 防止指令碼夾帶）、單張上限 2MB，上傳後縮放至長邊 800px 以內並依業務帳號隔離存於本機 <code>localStorage</code>，不上傳雲端或進入 GitHub；清除前設有二次確認對話框。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 瀏覽器列印預設檔名係透過暫時切換 <code>document.title</code> 實現，使用者仍需於瀏覽器列印視窗選擇「另存為 PDF」完成存檔。<br>
+          2. A4 頁尾頁碼「報價頁數：n/N」依賴 CSS <code>@page</code> 之 <code>@bottom-right</code> 與 <code>counter(page)/counter(pages)</code>，若特定瀏覽器不支援該規範則不顯示頁碼但不影響主體列印。<br>
+          3. Logo、印章與 QR Code 採本機瀏覽器儲存，業務更換電腦或清除瀏覽器網站資料後需重新至「報價參數 → 列印圖檔」上傳。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.3.4（2026-12-10）｜圖片草稿新增螢幕翻拍去紋漂白與 PS／以上各 N 數量解析</span>
+        <span class="help-changelog-tag">歷史版本・翻拍去紗窗紋與批量數量回填</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261210_v1_3_4" />
+  <link rel="stylesheet" href="css/style.css?v=20261211_v1_3_5" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -510,7 +510,7 @@
          分頁二：報價單管理 (舊版報價單完整移植升級版)
          ==================================================================== -->
       <section id="panelQuotes" class="hidden">
-        <!-- 頂部八大報價功能橫向頁籤 (桌面與行動裝置皆可一鍵切換，維持同一套主導覽) -->
+        <!-- 頂部報價功能橫向頁籤 (桌面與行動裝置皆可一鍵切換，維持同一套主導覽) -->
         <div class="quote-sub-tabs" role="tablist" aria-label="報價管理子功能切換">
           <button type="button" id="tabQuoteCreate" class="sub-tab-btn quote-nav-btn active" data-quote-page="create"
             role="tab" aria-selected="true">
@@ -519,24 +519,6 @@
                 d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" />
             </svg>
             <span>新建報價</span>
-          </button>
-          <button type="button" id="tabQuoteDrafts" class="sub-tab-btn quote-nav-btn" data-quote-page="drafts"
-            role="tab" aria-selected="false">
-            <svg class="icon-svg" viewBox="0 0 24 24">
-              <path
-                d="M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z" />
-            </svg>
-            <span>手機草稿</span>
-            <span id="quoteDraftsCountBadge" class="quote-nav-badge hidden">0</span>
-            <span id="quoteMobileDraftDot" class="quote-nav-red-dot hidden" title="有待覆核手機草稿"></span>
-          </button>
-          <button type="button" id="tabQuoteImageDraft" class="sub-tab-btn quote-nav-btn" data-quote-page="image_draft"
-            role="tab" aria-selected="false">
-            <svg class="icon-svg" viewBox="0 0 24 24">
-              <path
-                d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z" />
-            </svg>
-            <span>圖片草稿</span>
           </button>
           <button type="button" id="tabQuoteHistory" class="sub-tab-btn quote-nav-btn" data-quote-page="history"
             role="tab" aria-selected="false">
@@ -583,7 +565,29 @@
               <path
                 d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z" />
             </svg>
-            <span>報價設定</span>
+            <span>報價參數</span>
+          </button>
+          <button type="button" id="tabQuoteDrafts" class="sub-tab-btn quote-nav-btn" data-quote-page="drafts"
+            role="tab" aria-selected="false">
+            <svg class="icon-svg" viewBox="0 0 24 24">
+              <path
+                d="M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z" />
+            </svg>
+            <span>手機草稿</span>
+            <span id="quoteDraftsCountBadge" class="quote-nav-badge hidden">0</span>
+            <span id="quoteMobileDraftDot" class="quote-nav-red-dot hidden" title="有待覆核手機草稿"></span>
+          </button>
+          <button type="button" id="tabQuoteImageDraft" class="sub-tab-btn quote-nav-btn" data-quote-page="image_draft"
+            role="tab" aria-selected="false">
+            <svg class="icon-svg" viewBox="0 0 24 24">
+              <path
+                d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z" />
+            </svg>
+            <span>圖片草稿</span>
+          </button>
+          <button type="button" id="btnToggleHeaderCompact" class="btn-pyside-subtle quote-tabs-header-toggle" title="展開或收合報價單基本資料">
+            <span id="headerToggleIcon"></span>
+            <span id="headerToggleLabel">收合抬頭</span>
           </button>
         </div>
 
@@ -592,16 +596,6 @@
            ==================================================================== -->
         <div id="quoteDraftSection" class="quote-draft-container">
           <form id="draftForm" onsubmit="return false;">
-
-            <!-- 電腦端 _QuotationApp 頂部工具列 (右側收合抬頭) -->
-            <div class="pyside-top-toggle-bar quote-desktop-only">
-              <div class="pyside-top-toggle-inner">
-                <button type="button" id="btnToggleHeaderCompact" class="btn-pyside-subtle" title="展開或收合報價單基本資料">
-                  <span id="headerToggleIcon"></span>
-                  <span id="headerToggleLabel">收合抬頭</span>
-                </button>
-              </div>
-            </div>
 
             <!-- 1. 報價單基本資料 (1050px GroupBox，100% 對標 gui_page1.py 6 列結構) -->
             <fieldset id="quoteHeaderContainer" class="pyside-groupbox pyside-header-container quote-desktop-only">
@@ -1936,7 +1930,7 @@
         </div>
 
         <!-- ====================================================================
-           子分頁 H：系統設定 (100% 還原 _QuotationApp gui_page6.py 5 大子分頁與附圖 7, 8, 9, 10, 12)
+           子分頁 H：報價參數（報價計算與操作／批次資料管理／交貨驗收條款／列印圖檔 4 個子分頁）
            ==================================================================== -->
         <div id="quoteSettingsSection" class="hidden pyside-page-wrapper">
           <div class="pyside-tab-widget">
@@ -1944,6 +1938,7 @@
               <button type="button" class="pyside-tab-btn active" data-qset-tab="general">報價計算與操作</button>
               <button type="button" class="pyside-tab-btn" data-qset-tab="batch">批次資料管理</button>
               <button type="button" class="pyside-tab-btn" data-qset-tab="terms">交貨驗收條款</button>
+              <button type="button" class="pyside-tab-btn" data-qset-tab="printassets">列印圖檔</button>
             </div>
 
             <!-- 子分頁 1：報價計算與操作 -->
@@ -2015,7 +2010,7 @@
               </fieldset>
 
               <button type="button" id="btnSaveQuoteSettings" class="btn-pyside-green-pill">
-                <span>儲存並立即套用報價設定</span>
+                <span>儲存並立即套用報價參數</span>
               </button>
             </div>
 
@@ -2059,6 +2054,63 @@
               <button type="button" id="btnSaveQuoteTerms" class="btn-pyside-blue-pill" style="margin-top:12px;">
                 <span>儲存條款內容</span>
               </button>
+            </div>
+
+            <!-- 子分頁 4：列印圖檔 -->
+            <div class="pyside-tab-pane hidden" id="qSetPanePrintAssets">
+              <fieldset class="pyside-groupbox pyside-full-groupbox">
+                <legend class="pyside-groupbox-legend">PDF 報價單圖檔</legend>
+                <div class="qset-print-assets-list">
+                  <div class="qset-print-asset-row">
+                    <div class="qset-print-asset-info">
+                      <div class="qset-print-asset-title">公司 Logo</div>
+                      <div class="qset-print-asset-pos">每頁左上角</div>
+                    </div>
+                    <div class="qset-print-asset-preview-box">
+                      <img id="qSetAssetPreview_logo" class="qset-print-asset-img hidden" alt="Logo預覽" />
+                      <span id="qSetAssetEmpty_logo" class="qset-print-asset-empty">尚未設定</span>
+                    </div>
+                    <div class="qset-print-asset-actions">
+                      <input type="file" id="qSetAssetFile_logo" accept="image/png,image/jpeg,image/webp" class="hidden" />
+                      <button type="button" id="btnQSetAssetUpload_logo" class="btn-pyside-outline-blue">上傳</button>
+                      <button type="button" id="btnQSetAssetClear_logo" class="btn-pyside-subtle">清除</button>
+                    </div>
+                  </div>
+                  <div class="qset-print-asset-row">
+                    <div class="qset-print-asset-info">
+                      <div class="qset-print-asset-title">報價專用章</div>
+                      <div class="qset-print-asset-pos">末頁右下角（左側）</div>
+                    </div>
+                    <div class="qset-print-asset-preview-box">
+                      <img id="qSetAssetPreview_stamp" class="qset-print-asset-img hidden" alt="印章預覽" />
+                      <span id="qSetAssetEmpty_stamp" class="qset-print-asset-empty">尚未設定</span>
+                    </div>
+                    <div class="qset-print-asset-actions">
+                      <input type="file" id="qSetAssetFile_stamp" accept="image/png,image/jpeg,image/webp" class="hidden" />
+                      <button type="button" id="btnQSetAssetUpload_stamp" class="btn-pyside-outline-blue">上傳</button>
+                      <button type="button" id="btnQSetAssetClear_stamp" class="btn-pyside-subtle">清除</button>
+                    </div>
+                  </div>
+                  <div class="qset-print-asset-row">
+                    <div class="qset-print-asset-info">
+                      <div class="qset-print-asset-title">QR Code</div>
+                      <div class="qset-print-asset-pos">末頁右下角（右側）</div>
+                    </div>
+                    <div class="qset-print-asset-preview-box">
+                      <img id="qSetAssetPreview_qrcode" class="qset-print-asset-img hidden" alt="QR Code預覽" />
+                      <span id="qSetAssetEmpty_qrcode" class="qset-print-asset-empty">尚未設定</span>
+                    </div>
+                    <div class="qset-print-asset-actions">
+                      <input type="file" id="qSetAssetFile_qrcode" accept="image/png,image/jpeg,image/webp" class="hidden" />
+                      <button type="button" id="btnQSetAssetUpload_qrcode" class="btn-pyside-outline-blue">上傳</button>
+                      <button type="button" id="btnQSetAssetClear_qrcode" class="btn-pyside-subtle">清除</button>
+                    </div>
+                  </div>
+                </div>
+                <div style="font-size:13px; color:#64748b; line-height:1.6; margin-top:12px;">
+                  圖檔只存在這台電腦的瀏覽器，換電腦需重新上傳
+                </div>
+              </fieldset>
             </div>
           </div>
         </div>
@@ -5149,13 +5201,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261210_v1_3_4"></script>
+  <script src="js/app.js?v=20261211_v1_3_5"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261210_v1_3_4')
+        navigator.serviceWorker.register('./sw.js?v=20261211_v1_3_5')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);
@@ -5166,6 +5218,7 @@
       });
     }
   </script>
+  <div id="quotePrintSheet" aria-hidden="true"></div>
 </body>
 
 </html>

@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.4.0";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 12:00:00";
-  const SYSTEM_APP_RELEASE_NOTES = "核心快取全面搬移至瀏覽器大倉庫、產品附圖可選上傳 Google 硬碟資料夾，報價清單新增 Excel 與 PDF 快捷鈕";
+  const SYSTEM_APP_VERSION = "v1.4.1";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 13:15:00";
+  const SYSTEM_APP_RELEASE_NOTES = "報價單匯出全面升級為對標電腦版標準 .xlsx，支援動態多頁重複表頭、活公式與內嵌 Logo／印章／QR Code 及附圖";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -17420,159 +17420,674 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // 共用匯出報價單為 Excel (CSV UTF-8 BOM 防亂碼格式，內含系統完整還原標記)
-  function exportQuoteDataToExcel(docData) {
-    const csvCell = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
-    const custName = String(docData.customer_name || "").trim() || "士林電機報價客戶";
-    const projName = String(docData.project_name || "").trim();
-    const qDate = String(docData.quote_date || "").trim() || new Date().toISOString().split("T")[0];
-    const taxId = String(docData.tax_id || "").trim();
-    const contactName = String(docData.contact_name || "").trim();
-    const phone = String(docData.phone || "").trim();
-    const fax = String(docData.fax || "").trim();
-    const location = String(docData.delivery_address || "").trim();
-    const payment = String(docData.payment_terms || "").trim();
-    const validDate = String(docData.valid_date || "").trim();
-    const projectType = String(docData.project_type || "").trim();
-    const quoteNo = String(docData.quote_no || "").trim();
-    const rawItems = Array.isArray(docData.items) ? docData.items : [];
+  // XML 安全純文字轉義（移除非法控制字元並防止特殊符號破壞結構）
+  function escapeXmlText(str) {
+    return String(str ?? "")
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;");
+  }
 
-    if (rawItems.length === 0) {
-      showAuthToast("報價單目前無品項可匯出");
-      return;
+  // 解析 PNG / JPEG Data URL 為二進位位元組
+  function decodeQuoteDataUrlToBytes(dataUrl) {
+    const raw = String(dataUrl || "").trim();
+    let ext = "";
+    let mime = "";
+    if (raw.startsWith("data:image/png;base64,")) {
+      ext = "png";
+      mime = "image/png";
+    } else if (raw.startsWith("data:image/jpeg;base64,")) {
+      ext = "jpg";
+      mime = "image/jpeg";
+    } else {
+      return null;
+    }
+    const b64 = raw.slice(raw.indexOf("base64,") + 7);
+    if (!b64) return null;
+    try {
+      const binStr = atob(b64);
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) {
+        bytes[i] = binStr.charCodeAt(i);
+      }
+      return bytes.length > 0 ? { bytes, ext, mime } : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // 從 PNG/JPEG 位元組標頭讀取原始像素寬高
+  function parseRasterImageDimensions(bytes, ext) {
+    const fallback = { width: 200, height: 100 };
+    if (!bytes || bytes.length < 24) return fallback;
+    if (ext === "png") {
+      if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47) {
+        const w = ((bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19]) >>> 0;
+        const h = ((bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23]) >>> 0;
+        if (w > 0 && h > 0) return { width: w, height: h };
+      }
+      return fallback;
+    }
+    if (ext === "jpg" && bytes[0] === 0xFF && bytes[1] === 0xD8) {
+      let i = 2;
+      while (i + 9 < bytes.length) {
+        if (bytes[i] !== 0xFF) {
+          i += 1;
+          continue;
+        }
+        while (i < bytes.length && bytes[i] === 0xFF) i += 1;
+        if (i >= bytes.length) break;
+        const marker = bytes[i];
+        i += 1;
+        if (marker === 0xD9 || marker === 0xDA) break;
+        if (marker === 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+        if (i + 1 >= bytes.length) break;
+        const segLen = (bytes[i] << 8) | bytes[i + 1];
+        if (segLen < 2 || i + segLen > bytes.length) break;
+        if (marker >= 0xC0 && marker <= 0xCF && marker !== 0xC4 && marker !== 0xC8 && marker !== 0xCC) {
+          if (i + 6 < bytes.length) {
+            const h = (bytes[i + 3] << 8) | bytes[i + 4];
+            const w = (bytes[i + 5] << 8) | bytes[i + 6];
+            if (w > 0 && h > 0) return { width: w, height: h };
+          }
+          break;
+        }
+        i += segLen;
+      }
+    }
+    return fallback;
+  }
+
+  // 等比例縮放圖片至指定像素框並換算成 Excel EMU 單位
+  function fitImageEmuBox(origW, origH, maxPxW, maxPxH) {
+    const w = Math.max(1, Number(origW) || 200);
+    const h = Math.max(1, Number(origH) || 100);
+    const ratio = Math.min(maxPxW / w, maxPxH / h, 1);
+    const pxW = Math.max(12, Math.round(w * ratio));
+    const pxH = Math.max(12, Math.round(h * ratio));
+    return {
+      pxW,
+      pxH,
+      cx: Math.round(pxW * 9525),
+      cy: Math.round(pxH * 9525)
+    };
+  }
+
+  /**
+   * 產生對標電腦版圖二結構之標準多頁報價單 .xlsx 二進位資料 (Uint8Array)
+   * 支援動態無限列明細、方案小計灰底、活公式、A4 鎖定 1 頁寬＋每頁重複表頭，並內嵌 Logo／印章／QR Code 與附圖。
+   * 所有文字格均為純文字 (inlineStr)，統編保留開頭 0 且絕不寫入經銷價與折數。
+   */
+  function buildQuotationDesktopXlsxBytes(docData, supplier, termsText, printAssets, attachUrls) {
+    const rowsList = Array.isArray(docData?.rows) ? docData.rows : [];
+    const parsedTaxRate = docData?.tax_rate != null ? parseFloat(docData.tax_rate) : parseFloat(quoteFinanceSettings.tax_rate);
+    const effectiveTaxRate = Number.isFinite(parsedTaxRate) && parsedTaxRate >= 0 ? parsedTaxRate : 5;
+    const taxRatio = effectiveTaxRate / 100;
+    const taxRateLabel = Number.isInteger(effectiveTaxRate) ? String(effectiveTaxRate) : String(effectiveTaxRate);
+
+    const quoteNo = String(docData?.quote_no || "").trim();
+    const qDate = String(docData?.quote_date || "").trim() || new Date().toISOString().split("T")[0];
+    const validDate = String(docData?.valid_date || "").trim();
+    const projectName = String(docData?.project_name || "").trim();
+    const projectType = String(docData?.project_type || "").trim();
+    let custName = String(docData?.customer_name || "").trim();
+    if (custName === "-- 請選擇客戶 --") custName = "";
+    const taxId = String(docData?.tax_id || "").trim();
+    const contactName = String(docData?.contact_name || "").trim();
+    const clientPhone = String(docData?.phone || "").trim();
+    const clientFax = String(docData?.fax || "").trim();
+    const location = String(docData?.delivery_address || "").trim();
+    const payment = String(docData?.payment_terms || "").trim();
+    const salesName = String(supplier?.sales || docData?.sales_name || "").trim();
+
+    const colLetter = (idx1) => String.fromCharCode(64 + idx1);
+    const xlStr = (ref, sId, val) =>
+      `<c r="${ref}" s="${sId}" t="inlineStr"><is><t xml:space="preserve">${escapeXmlText(val)}</t></is></c>`;
+    const xlNum = (ref, sId, num) =>
+      `<c r="${ref}" s="${sId}"><v>${Number.isFinite(Number(num)) ? Number(num) : 0}</v></c>`;
+    const xlFormula = (ref, sId, formula, cachedVal) =>
+      `<c r="${ref}" s="${sId}"><f>${escapeXmlText(formula)}</f><v>${Number.isFinite(Number(cachedVal)) ? Number(cachedVal) : 0}</v></c>`;
+    const xlBlank = (ref, sId) => `<c r="${ref}" s="${sId}"/>`;
+
+    const merges = [];
+    const sheetRowsXml = [];
+    const pushRow = (rIdx, cellsXml, ht = 0) => {
+      const htAttr = ht > 0 ? ` ht="${ht}" customHeight="1"` : "";
+      sheetRowsXml.push(`<row r="${rIdx}"${htAttr}>${cellsXml}</row>`);
+    };
+
+    // --- 第 1～3 列：右側單號日期，上方 C1:D3 預留給公司 Logo ---
+    pushRow(1, xlStr("E1", 3, "報價單編號：") + xlStr("F1", 4, quoteNo) + xlBlank("G1", 4), 20);
+    merges.push("F1:G1");
+    pushRow(2, xlStr("E2", 3, "報價日期：") + xlStr("F2", 4, qDate.replace(/-/g, "/")) + xlBlank("G2", 4), 20);
+    merges.push("F2:G2");
+    pushRow(3, xlStr("E3", 3, "有效日期：") + xlStr("F3", 4, validDate.replace(/-/g, "/")) + xlBlank("G3", 4), 20);
+    merges.push("F3:G3");
+
+    // --- 第 4 列：專案名稱 ＋ 「報價單」主標題 ＋ 營業員 ---
+    pushRow(4,
+      xlStr("A4", 3, "專案名稱：") +
+      xlStr("B4", 4, projectName) +
+      xlStr("C4", 1, "報價單") +
+      xlBlank("D4", 1) +
+      xlStr("E4", 3, "營業員：") +
+      xlStr("F4", 4, salesName) +
+      xlBlank("G4", 4),
+      26
+    );
+    merges.push("C4:D4", "F4:G4");
+
+    // --- 第 5 列：專案屬性 ＋ 法律聲明 ＋ 雙底線分隔 ---
+    pushRow(5,
+      xlStr("A5", 5, projectType) +
+      xlBlank("B5", 5) +
+      xlStr("C5", 21, "(報價單簽回視同訂單)") +
+      xlBlank("D5", 21) +
+      xlBlank("E5", 5) +
+      xlBlank("F5", 5) +
+      xlBlank("G5", 5),
+      20
+    );
+    merges.push("A5:B5", "C5:D5");
+
+    // --- 第 6 列：空白緩衝 ---
+    pushRow(6, "", 8);
+
+    // --- 第 7～13 列：左欄客戶資料（A 標籤 / B:D 值）＋ 右欄供應商資料（E 標籤 / F:G 值） ---
+    const leftFields = [
+      ["客戶統編：", taxId],
+      ["客戶名稱：", custName],
+      ["聯絡人：", contactName],
+      ["電話：", clientPhone],
+      ["傳真：", clientFax],
+      ["交貨地點：", location],
+      ["付款方式：", payment]
+    ];
+    const rightFields = [
+      ["供應商統編：", String(supplier?.tax || "")],
+      ["電話：", String(supplier?.phone || "")],
+      ["傳真：", String(supplier?.fax || "")],
+      ["手機：", String(supplier?.mobile || "")],
+      ["Email：", String(supplier?.email || "")],
+      ["地址：", String(supplier?.address || "")],
+      ["", ""]
+    ];
+    for (let i = 0; i < 7; i++) {
+      const r = 7 + i;
+      const [lLbl, lVal] = leftFields[i];
+      const [rLbl, rVal] = rightFields[i];
+      const rowHt = (i === 5 && (location.length > 26 || String(supplier?.address || "").length > 20)) ? 32 : 20;
+      const cells =
+        xlStr(`A${r}`, 3, lLbl) +
+        xlStr(`B${r}`, 4, lVal) + xlBlank(`C${r}`, 4) + xlBlank(`D${r}`, 4) +
+        (rLbl ? xlStr(`E${r}`, 3, rLbl) + xlStr(`F${r}`, 4, rVal) + xlBlank(`G${r}`, 4) : "");
+      pushRow(r, cells, rowHt);
+      merges.push(`B${r}:D${r}`);
+      if (rLbl) merges.push(`F${r}:G${r}`);
     }
 
-    let csvContent = "\uFEFF";
-    csvContent += "士林電機 FA 業務報價單\n";
-    csvContent += `客戶名稱,${csvCell(custName)},報價日期,${csvCell(qDate)}\n`;
-    csvContent += `專案名稱,${csvCell(projName)},統一編號,${csvCell(taxId)}\n`;
-    csvContent += `聯絡人,${csvCell(contactName)},電話,${csvCell(phone)}\n`;
-    csvContent += `付款條件,${csvCell(payment)},有效日期,${csvCell(validDate)}\n\n`;
+    // --- 第 14 列：空白緩衝 ---
+    pushRow(14, "", 8);
 
-    csvContent += "項次,產品型號,規格說明,經銷牌價,折數%,最終單價(未稅),數量,小計(未稅),備註交期\n";
+    // --- 第 15 列：7 欄明細標題 ---
+    pushRow(15,
+      xlStr("A15", 8, "序號") +
+      xlStr("B15", 6, "品名") +
+      xlStr("C15", 6, "規格") +
+      xlStr("D15", 7, "數量/EA") +
+      xlStr("E15", 7, "單價") +
+      xlStr("F15", 7, "小計") +
+      xlStr("G15", 6, "備註/交期"),
+      22
+    );
 
-    let subtotal = 0;
-    const metaItems = [];
-    rawItems.forEach((it, idx) => {
-      const model = String(it.model_no || "-").trim() || "-";
-      const spec = String(it.spec || "");
-      const dpNum = parseFloat(String(it.dealer_price ?? "0").replace(/[^0-9.]/g, "")) || 0;
-      const discNum = it.discount_pct != null && it.discount_pct !== "" ? String(it.discount_pct) : "100";
-      const price = parseFloat(it.final_unit_price) || 0;
-      const qty = parseInt(it.quantity, 10) || 1;
-      const rowSub = Math.round(price * qty);
-      subtotal += rowSub;
-      const delivery = String(it.note_lead_time || "");
+    // --- 第 16 列起：動態明細（最少 15 列空白格線，超過則無限往下延伸） ---
+    const detailStartRow = 16;
+    let curRow = detailStartRow;
+    let seqNum = 0;
+    let subtotalSum = 0;
+    const itemSegments = [];
+    let segStart = null;
 
-      csvContent += `${idx + 1},${csvCell(model)},${csvCell(spec)},${dpNum},${discNum}%,${price},${qty},${rowSub},${csvCell(delivery)}\n`;
-      if (model !== "-" || spec || price > 0) {
-        metaItems.push({
-          model_no: model === "-" ? "" : model,
-          spec,
-          dealer_price: dpNum,
-          discount_pct: parseFloat(discNum) || 100,
-          final_unit_price: price,
-          quantity: qty,
-          note_lead_time: delivery
-        });
+    rowsList.forEach(item => {
+      if (item.type === "subtotal") {
+        let segFormula = "";
+        if (segStart !== null && curRow - 1 >= segStart) {
+          itemSegments.push(`F${segStart}:F${curRow - 1}`);
+          segFormula = `SUM(F${segStart}:F${curRow - 1})`;
+        }
+        segStart = null;
+        const subVal = Math.round(Number(item.subtotal) || 0);
+        const cells =
+          xlStr(`A${curRow}`, 12, item.title || "--- 方案小計 ---") +
+          xlBlank(`B${curRow}`, 12) +
+          xlBlank(`C${curRow}`, 12) +
+          xlBlank(`D${curRow}`, 12) +
+          xlBlank(`E${curRow}`, 12) +
+          (segFormula ? xlFormula(`F${curRow}`, 13, segFormula, subVal) : xlNum(`F${curRow}`, 13, subVal)) +
+          xlStr(`G${curRow}`, 12, item.note || "");
+        pushRow(curRow, cells, 21);
+        merges.push(`A${curRow}:C${curRow}`);
+        curRow += 1;
+      } else {
+        if (segStart === null) segStart = curRow;
+        seqNum += 1;
+        const qty = Number(item.qty) || 0;
+        const unitPrice = Number(item.unit_price) || 0;
+        const rowSub = Math.round(qty * unitPrice);
+        subtotalSum += rowSub;
+        const specLen = String(item.spec || "").length;
+        const noteLen = String(item.delivery || "").length;
+        const rowHt = (specLen > 24 || noteLen > 20) ? 30 : 21;
+        const cells =
+          xlNum(`A${curRow}`, 10, seqNum) +
+          xlStr(`B${curRow}`, 9, item.model || "") +
+          xlStr(`C${curRow}`, 9, item.spec || "") +
+          xlNum(`D${curRow}`, 11, qty) +
+          xlNum(`E${curRow}`, 11, unitPrice) +
+          xlFormula(`F${curRow}`, 11, `ROUND(D${curRow}*E${curRow},0)`, rowSub) +
+          xlStr(`G${curRow}`, 9, item.delivery || "");
+        pushRow(curRow, cells, rowHt);
+        curRow += 1;
       }
     });
 
-    const parsedTax = parseFloat(docData.tax_rate);
-    const taxRatePct = Number.isFinite(parsedTax) && parsedTax >= 0 ? parsedTax : 5;
-    const tax = Math.round(subtotal * (taxRatePct / 100));
-    const grandTotal = subtotal + tax;
+    if (segStart !== null && curRow - 1 >= segStart) {
+      itemSegments.push(`F${segStart}:F${curRow - 1}`);
+    }
 
-    csvContent += `\n未稅小計,,,,,,,${subtotal}\n`;
-    csvContent += `營業稅(${taxRatePct}%),,,,,,,${tax}\n`;
-    csvContent += `含稅總計,,,,,,,${grandTotal}\n`;
+    const minDetailRows = 15;
+    while (curRow < detailStartRow + minDetailRows) {
+      let blankCells = "";
+      for (let c = 1; c <= 7; c++) {
+        blankCells += xlBlank(`${colLetter(c)}${curRow}`, 9);
+      }
+      pushRow(curRow, blankCells, 20);
+      curRow += 1;
+    }
 
-    const metaPayload = {
-      header: {
-        quote_no: quoteNo,
-        quote_date: qDate,
-        valid_date: validDate,
-        customer_name: custName,
-        tax_id: taxId,
-        contact_name: contactName,
-        phone,
-        fax,
-        location,
-        payment,
-        project_name: projName,
-        project_type: projectType
-      },
-      items: metaItems
+    // --- 頁尾合計區 ＋ 交貨驗收條款 ---
+    const sepRow = curRow;
+    let sepCells = "";
+    for (let c = 1; c <= 7; c++) {
+      sepCells += xlBlank(`${colLetter(c)}${sepRow}`, 19);
+    }
+    pushRow(sepRow, sepCells, 8);
+    curRow += 1;
+
+    const footerStartRow = curRow;
+    const taxAmt = Math.round(subtotalSum * taxRatio);
+    const grandTotal = subtotalSum + taxAmt;
+    const totalFormula = itemSegments.length > 0 ? `SUM(${itemSegments.join(",")})` : "";
+
+    const cleanTermsLines = String(termsText || "")
+      .split("\n")
+      .map(l => l.trim())
+      .filter(Boolean);
+    const totalFooterRows = Math.max(cleanTermsLines.length, 3);
+
+    for (let i = 0; i < totalFooterRows; i++) {
+      const r = footerStartRow + i;
+      const tLine = cleanTermsLines[i] || "";
+      let rowCells = "";
+      if (tLine) {
+        rowCells += xlStr(`A${r}`, 14, tLine) + xlBlank(`B${r}`, 14) + xlBlank(`C${r}`, 14) + xlBlank(`D${r}`, 14);
+        merges.push(`A${r}:D${r}`);
+      }
+      if (i === 0) {
+        rowCells += xlStr(`E${r}`, 15, "合計(未稅)：") +
+          (totalFormula ? xlFormula(`F${r}`, 16, totalFormula, subtotalSum) : xlNum(`F${r}`, 16, subtotalSum)) +
+          xlBlank(`G${r}`, 16);
+        merges.push(`F${r}:G${r}`);
+      } else if (i === 1) {
+        rowCells += xlStr(`E${r}`, 15, `營業稅(${taxRateLabel}%)：`) +
+          xlFormula(`F${r}`, 16, `ROUND(F${footerStartRow}*${taxRatio},0)`, taxAmt) +
+          xlBlank(`G${r}`, 16);
+        merges.push(`F${r}:G${r}`);
+      } else if (i === 2) {
+        rowCells += xlStr(`E${r}`, 17, "總計(含稅)：") +
+          xlFormula(`F${r}`, 18, `F${footerStartRow}+F${footerStartRow + 1}`, grandTotal) +
+          xlBlank(`G${r}`, 18);
+        merges.push(`F${r}:G${r}`);
+      }
+      const lineHt = tLine.length > 42 ? 28 : 19;
+      pushRow(r, rowCells, Math.max(lineHt, i < 3 ? 22 : 19));
+      curRow = r + 1;
+    }
+
+    const stampAnchorRow0 = (footerStartRow + 3) - 1; // 0-based 列索引
+    const mediaFiles = [];
+    const drawingRels = [];
+    const drawingAnchors = [];
+
+    const addDrawingImage = (nameLabel, decoded, col0, row0, colOffEmu, rowOffEmu, maxPxW, maxPxH) => {
+      if (!decoded) return null;
+      const dims = parseRasterImageDimensions(decoded.bytes, decoded.ext);
+      const box = fitImageEmuBox(dims.width, dims.height, maxPxW, maxPxH);
+      const idx = mediaFiles.length + 1;
+      const rId = `rId${idx}`;
+      const mediaFileName = `image${idx}.${decoded.ext}`;
+      mediaFiles.push({ name: `xl/media/${mediaFileName}`, data: decoded.bytes });
+      drawingRels.push(
+        `<Relationship Id="${rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${mediaFileName}"/>`
+      );
+      drawingAnchors.push(`
+  <xdr:oneCellAnchor>
+    <xdr:from>
+      <xdr:col>${col0}</xdr:col>
+      <xdr:colOff>${colOffEmu}</xdr:colOff>
+      <xdr:row>${row0}</xdr:row>
+      <xdr:rowOff>${rowOffEmu}</xdr:rowOff>
+    </xdr:from>
+    <xdr:ext cx="${box.cx}" cy="${box.cy}"/>
+    <xdr:pic>
+      <xdr:nvPicPr>
+        <xdr:cNvPr id="${idx}" name="${escapeXmlText(nameLabel)}"/>
+        <xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr>
+      </xdr:nvPicPr>
+      <xdr:blipFill>
+        <a:blip r:embed="${rId}"/>
+        <a:stretch><a:fillRect/></a:stretch>
+      </xdr:blipFill>
+      <xdr:spPr>
+        <a:xfrm><a:off x="0" y="0"/><a:ext cx="${box.cx}" cy="${box.cy}"/></a:xfrm>
+        <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+      </xdr:spPr>
+    </xdr:pic>
+    <xdr:clientData/>
+  </xdr:oneCellAnchor>`);
+      return box;
     };
-    csvContent += `\n\n系統還原資料標記,___SHIHLIN_META___,${csvCell(JSON.stringify(metaPayload))}\n`;
 
-    const safeCustFile = custName.replace(/[\\/:*?"<>|\r\n\t]/g, "").trim() || "士林電機報價客戶";
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = `報價單_${safeCustFile}_${qDate}.csv`;
-    link.click();
+    const logoDecoded = decodeQuoteDataUrlToBytes(printAssets?.logo);
+    const stampDecoded = decodeQuoteDataUrlToBytes(printAssets?.stamp);
+    const qrcodeDecoded = decodeQuoteDataUrlToBytes(printAssets?.qrcode);
+
+    addDrawingImage("CompanyLogo", logoDecoded, 2, 0, 190500, 38100, 220, 56);
+    addDrawingImage("QuoteStamp", stampDecoded, 4, stampAnchorRow0, 152400, 76200, 100, 100);
+    addDrawingImage("QuoteQRCode", qrcodeDecoded, 6, stampAnchorRow0, 190500, 76200, 75, 75);
+
+    // --- 附加產品外觀圖（置於條款與印章下方） ---
+    const validAttachList = (Array.isArray(attachUrls) ? attachUrls : [])
+      .map(u => decodeQuoteDataUrlToBytes(u))
+      .filter(Boolean);
+    if (validAttachList.length > 0) {
+      let attachCursorRow = Math.max(curRow, stampAnchorRow0 + 7) + 1;
+      pushRow(attachCursorRow, xlStr(`A${attachCursorRow}`, 20, "附加產品外觀圖："), 22);
+      merges.push(`A${attachCursorRow}:C${attachCursorRow}`);
+      attachCursorRow += 1;
+
+      validAttachList.forEach((dec, idx) => {
+        const box = addDrawingImage(`ProductImage_${idx + 1}`, dec, 1, attachCursorRow - 1, 0, 38100, 420, 240);
+        const rowsNeeded = box ? (Math.ceil(box.pxH / 20) + 2) : 14;
+        attachCursorRow += rowsNeeded;
+      });
+    }
+
+    const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="2">
+    <numFmt numFmtId="164" formatCode="#,##0"/>
+    <numFmt numFmtId="165" formatCode="#,##0&quot; 元&quot;"/>
+  </numFmts>
+  <fonts count="8">
+    <font><sz val="10"/><name val="微軟正黑體"/><family val="2"/></font>
+    <font><b/><sz val="18"/><name val="微軟正黑體"/><family val="2"/></font>
+    <font><sz val="9.5"/><name val="微軟正黑體"/><family val="2"/></font>
+    <font><b/><sz val="10"/><name val="微軟正黑體"/><family val="2"/></font>
+    <font><sz val="9"/><name val="微軟正黑體"/><family val="2"/></font>
+    <font><sz val="11"/><name val="微軟正黑體"/><family val="2"/></font>
+    <font><b/><sz val="12"/><name val="微軟正黑體"/><family val="2"/></font>
+    <font><b/><sz val="9.5"/><name val="微軟正黑體"/><family val="2"/></font>
+  </fonts>
+  <fills count="4">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFEBEBEB"/></patternFill></fill>
+  </fills>
+  <borders count="5">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border><left/><right/><top/><bottom style="thin"><color rgb="FFBFBFBF"/></bottom><diagonal/></border>
+    <border><left/><right/><top/><bottom style="double"><color rgb="FF000000"/></bottom><diagonal/></border>
+    <border><left/><right/><top style="thin"><color rgb="FF000000"/></top><bottom style="thin"><color rgb="FF000000"/></bottom><diagonal/></border>
+    <border><left/><right/><top style="thin"><color rgb="FF000000"/></top><bottom/><diagonal/></border>
+  </borders>
+  <cellStyleXfs count="1">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
+  </cellStyleXfs>
+  <cellXfs count="22">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="2" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="2" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="2" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="2" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="7" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="7" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="top" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="5" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="5" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="6" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="6" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="4" xfId="0" applyBorder="1"/>
+    <xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>`;
+
+    const colWidths = [11, 24, 28, 10, 13, 15, 22];
+    const colsXml = `<cols>${colWidths.map((w, idx) => `<col min="${idx + 1}" max="${idx + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>`;
+    const mergeXml = merges.length > 0 ? `<mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${m}"/>`).join("")}</mergeCells>` : "";
+    const hasDrawings = drawingAnchors.length > 0;
+    const drawingTag = hasDrawings ? `<drawing r:id="rId1"/>` : "";
+
+    const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>
+  <sheetViews><sheetView workbookViewId="0"/></sheetViews>
+  ${colsXml}
+  <sheetData>${sheetRowsXml.join("")}</sheetData>
+  ${mergeXml}
+  <pageMargins left="0.3" right="0.3" top="0.4" bottom="0.5" header="0.2" footer="0.2"/>
+  <pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/>
+  <headerFooter><oddFooter>&amp;R第 &amp;P 頁 / 共 &amp;N 頁</oddFooter></headerFooter>
+  ${drawingTag}
+</worksheet>`;
+
+    const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-officedocument.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="png" ContentType="image/png"/>
+  <Default Extension="jpg" ContentType="image/jpeg"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  ${hasDrawings ? '<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>' : ''}
+</Types>`;
+
+    const files = [
+      { name: "[Content_Types].xml", data: contentTypesXml },
+      {
+        name: "_rels/.rels",
+        data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'
+      },
+      {
+        name: "xl/workbook.xml",
+        data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="報價單" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">&apos;報價單&apos;!$1:$15</definedName></definedNames></workbook>'
+      },
+      {
+        name: "xl/_rels/workbook.xml.rels",
+        data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'
+      },
+      { name: "xl/styles.xml", data: stylesXml },
+      { name: "xl/worksheets/sheet1.xml", data: sheetXml }
+    ];
+
+    if (hasDrawings) {
+      files.push(
+        {
+          name: "xl/worksheets/_rels/sheet1.xml.rels",
+          data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>'
+        },
+        {
+          name: "xl/drawings/drawing1.xml",
+          data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${drawingAnchors.join("")}\n</xdr:wsDr>`
+        },
+        {
+          name: "xl/drawings/_rels/drawing1.xml.rels",
+          data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${drawingRels.join("")}</Relationships>`
+        },
+        ...mediaFiles
+      );
+    }
+
+    return packZipEntriesToUint8Array(files);
   }
 
-  // 編輯區匯出報價單為 Excel
-  function exportQuoteToExcel() {
-    const custName = (document.getElementById("quoteCustomerInput")?.value || document.getElementById("customerName")?.value || "").trim() || "士林電機報價客戶";
-    const projName = document.getElementById("quoteProjectName")?.value.trim() || "";
-    const qDate = document.getElementById("quoteDate")?.value || new Date().toISOString().split("T")[0];
-    const taxId = document.getElementById("quoteTaxId")?.value.trim() || "";
-    const contactName = document.getElementById("quoteContactSelect")?.value.trim() || "";
-    const phone = document.getElementById("quotePhone")?.value.trim() || "";
-    const fax = document.getElementById("quoteFax")?.value.trim() || "";
-    const location = document.getElementById("quoteDeliveryLocation")?.value.trim() || "";
-    const payment = document.getElementById("quotePaymentTerms")?.value.trim() || "";
-    const validDate = document.getElementById("quoteValidDate")?.value || "";
-    const projectType = document.getElementById("quoteProjectAttribute")?.value || "";
-    const quoteNo = `${document.getElementById("quotePrefixInput")?.value || ""}-${document.getElementById("quoteSeqInput")?.value || ""}-${document.getElementById("quoteRevInput")?.value || ""}`.replace(/^-+|-+$/g, "");
-
-    const itemsContainer = document.getElementById("itemsContainer");
-    const mRows = itemsContainer ? itemsContainer.querySelectorAll('.item-row') : [];
-    if (mRows.length === 0) {
+  // 共用匯出報價單為電腦版圖二標準 .xlsx（含三張列印圖檔、產品附圖、多頁重複表頭與活公式，絕不輸出經銷價與折數）
+  async function exportQuoteDataToExcel(docData, attachUrls = []) {
+    const rowsList = Array.isArray(docData?.rows) ? docData.rows : [];
+    if (rowsList.length === 0) {
       showAuthToast("報價單目前無品項可匯出");
       return;
     }
 
-    const items = [];
-    mRows.forEach(r => {
-      const itemId = r.id;
-      const model = document.getElementById(`${itemId}-code`)?.value || "-";
-      const spec = r.dataset.spec || "";
-      const dpStr = (document.getElementById(`${itemId}-dealer-price`)?.value || "0").replace(/[^0-9.]/g, '');
-      const disc = document.getElementById(`${itemId}-sug-discount`)?.value || "100";
-      const price = parseFloat(document.getElementById(`${itemId}-unit-price-num`)?.value) || 0;
-      const qty = parseInt(document.getElementById(`${itemId}-qty`)?.value, 10) || 1;
-      const delivery = document.getElementById(`${itemId}-delivery`)?.value || "";
-      items.push({
-        model_no: model,
-        spec,
-        dealer_price: parseFloat(dpStr) || 0,
-        discount_pct: parseFloat(disc) || 100,
-        final_unit_price: price,
-        quantity: qty,
-        note_lead_time: delivery
-      });
-    });
+    const activeSales = String(docData.sales_name || "").trim() || getActiveSalesName();
+    let supplier = {};
+    try {
+      const resp = await fetch(`/api/quotation-supplier?sales_name=${encodeURIComponent(activeSales)}`);
+      if (resp.ok) supplier = await resp.json();
+    } catch (e) {}
 
-    exportQuoteDataToExcel({
+    const rawTerms = quoteFinanceSettings.quote_terms || DEFAULT_QUOTE_TERMS_8_CLAUSES;
+    const termsText = Array.isArray(rawTerms) ? rawTerms.join("\n") : String(rawTerms || "");
+    const [logoUrl, stampUrl, qrcodeUrl] = await Promise.all([
+      loadQuotePrintAsset("logo"),
+      loadQuotePrintAsset("stamp"),
+      loadQuotePrintAsset("qrcode")
+    ]);
+
+    const xlsxBytes = buildQuotationDesktopXlsxBytes(
+      docData,
+      supplier,
+      termsText,
+      { logo: logoUrl, stamp: stampUrl, qrcode: qrcodeUrl },
+      attachUrls
+    );
+
+    const qDate = String(docData.quote_date || "").trim() || new Date().toISOString().split("T")[0];
+    let custName = String(docData.customer_name || "").trim();
+    if (custName === "-- 請選擇客戶 --") custName = "";
+    const projName = String(docData.project_name || "").trim();
+    const datePart = qDate.replace(/-/g, "");
+    const rawBase = [datePart, custName, projName].filter(Boolean).join("_") || "報價單";
+    const fileBase = rawBase.replace(/[\\/:*?"<>|\r\n\t]/g, "").trim().slice(0, 120) || "報價單";
+
+    const blob = new Blob([xlsxBytes], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    });
+    const objUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objUrl;
+    link.download = `${fileBase}.xlsx`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
+    showAuthToast(`已匯出 Excel：${fileBase}.xlsx`);
+  }
+
+  // 編輯區匯出報價單為標準 .xlsx（比照 PDF 收集桌面明細、方案小計與附圖，絕不輸出經銷價與折數）
+  async function exportQuoteToExcel() {
+    const excelRows = [];
+    const desktopTbody = document.getElementById("quoteDesktopTableBody");
+    const desktopAllTrs = desktopTbody ? Array.from(desktopTbody.querySelectorAll("tr")) : [];
+
+    if (desktopAllTrs.length > 0) {
+      desktopAllTrs.forEach(tr => {
+        if (tr.classList.contains("subtotal-divider-row")) {
+          const title = (tr.querySelector(".subtotal-title-input")?.value || "").trim() || "--- 方案小計 ---";
+          const rawSub = (tr.querySelector(".segment-subtotal-val")?.textContent || "0").replace(/,/g, "").trim();
+          const subVal = Math.round(parseFloat(rawSub) || 0);
+          const note = (tr.querySelector(".subtotal-note-input")?.value || "").trim();
+          excelRows.push({ type: "subtotal", title, subtotal: subVal, note });
+        } else if (tr.classList.contains("desktop-item-row")) {
+          const id = tr.getAttribute("data-itemid") || "";
+          if (!id) return;
+          const model = (document.getElementById(`d-${id}-model-input`)?.value || document.getElementById(`${id}-code`)?.value || "").trim();
+          const specEl = document.getElementById(`d-${id}-spec`);
+          const mRowEl = document.getElementById(id);
+          const spec = (specEl ? getCellVal(specEl) : "").trim() || (mRowEl?.dataset?.spec || "").trim();
+          const priceRaw = document.getElementById(`${id}-unit-price-num`)?.value || document.getElementById(`d-${id}-price`)?.value || "0";
+          const price = parseFloat(String(priceRaw).replace(/,/g, "")) || 0;
+          const qtyRaw = document.getElementById(`d-${id}-qty`)?.value || document.getElementById(`${id}-qty`)?.value || "1";
+          const qty = parseInt(qtyRaw, 10) || 1;
+          const delivery = (document.getElementById(`d-${id}-delivery`)?.value || document.getElementById(`${id}-delivery`)?.value || "").trim();
+          if (!model || price === 0) return;
+          excelRows.push({ type: "item", model, spec, qty, unit_price: price, delivery });
+        }
+      });
+    } else {
+      const itemsContainer = document.getElementById("itemsContainer");
+      const mRows = itemsContainer ? Array.from(itemsContainer.querySelectorAll(".item-row")) : [];
+      mRows.forEach(r => {
+        const id = r.id;
+        if (!id) return;
+        const model = (document.getElementById(`d-${id}-model-input`)?.value || document.getElementById(`${id}-code`)?.value || "").trim();
+        const spec = (r.dataset?.spec || "").trim();
+        const priceRaw = document.getElementById(`${id}-unit-price-num`)?.value || document.getElementById(`d-${id}-price`)?.value || "0";
+        const price = parseFloat(String(priceRaw).replace(/,/g, "")) || 0;
+        const qtyRaw = document.getElementById(`d-${id}-qty`)?.value || document.getElementById(`${id}-qty`)?.value || "1";
+        const qty = parseInt(qtyRaw, 10) || 1;
+        const delivery = (document.getElementById(`d-${id}-delivery`)?.value || document.getElementById(`${id}-delivery`)?.value || "").trim();
+        if (!model || price === 0) return;
+        excelRows.push({ type: "item", model, spec, qty, unit_price: price, delivery });
+      });
+    }
+
+    if (excelRows.length === 0) {
+      showAuthToast("報價單目前無品項可匯出");
+      return;
+    }
+
+    const quoteNo = `${document.getElementById("quotePrefixInput")?.value || ""}-${document.getElementById("quoteSeqInput")?.value || ""}-${document.getElementById("quoteRevInput")?.value || ""}`.replace(/^-+|-+$/g, "");
+    const qDate = (document.getElementById("quoteDate")?.value || "").trim() || new Date().toISOString().split("T")[0];
+    const validDate = (document.getElementById("quoteValidDate")?.value || "").trim();
+    const projectName = (document.getElementById("quoteProjectName")?.value || "").trim();
+    const projectType = (document.getElementById("quoteProjectAttribute")?.value || "").trim();
+    let custName = (document.getElementById("quoteCustomerInput")?.value || document.getElementById("customerName")?.value || "").trim();
+    if (custName === "-- 請選擇客戶 --") custName = "";
+
+    const attachImgs = (Array.isArray(quoteAttachedImages) ? quoteAttachedImages : [])
+      .map(x => String(x?.dataUrl || ""))
+      .filter(u => u.startsWith("data:image/"));
+
+    await exportQuoteDataToExcel({
       quote_no: quoteNo,
       quote_date: qDate,
       valid_date: validDate,
       customer_name: custName,
-      tax_id: taxId,
-      contact_name: contactName,
-      phone,
-      fax,
-      delivery_address: location,
-      payment_terms: payment,
-      project_name: projName,
+      tax_id: (document.getElementById("quoteTaxId")?.value || "").trim(),
+      contact_name: (document.getElementById("quoteContactSelect")?.value || "").trim(),
+      phone: (document.getElementById("quotePhone")?.value || "").trim(),
+      fax: (document.getElementById("quoteFax")?.value || "").trim(),
+      delivery_address: (document.getElementById("quoteDeliveryLocation")?.value || "").trim(),
+      payment_terms: (document.getElementById("quotePaymentTerms")?.value || "").trim(),
+      project_name: projectName,
       project_type: projectType,
-      tax_rate: 5,
-      items
-    });
+      sales_name: getActiveSalesName(),
+      rows: excelRows
+    }, attachImgs);
   }
 
   const ALLOWED_PRINT_ASSET_KINDS = new Set(["logo", "stamp", "qrcode"]);
@@ -20230,7 +20745,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (btnConfirmCloseDetail) btnConfirmCloseDetail.addEventListener("click", closeDetailModal);
   }
 
-  // 報價清單直接匯出指定報價單為 Excel（不動編輯區草稿）
+  // 報價清單直接匯出指定報價單為電腦版圖二標準 .xlsx（不動編輯區草稿，絕不輸出底價或成數）
   async function exportP3QuoteToExcel(quoteNo) {
     try {
       const resp = await fetch(`/api/quotations/${encodeURIComponent(quoteNo)}`);
@@ -20238,12 +20753,57 @@ document.addEventListener("DOMContentLoaded", () => {
       const data = await resp.json();
       const header = data.header || data;
       const rawItems = Array.isArray(data.items) ? data.items : [];
-      const normalItems = rawItems.filter(it => String(it?.model_no || "").trim() !== "[小計]");
-      if (normalItems.length === 0) {
+
+      const excelRows = [];
+      rawItems.forEach(it => {
+        const model = String(it?.model_no || "").trim();
+        const spec = String(it?.spec || "").trim();
+        const isSubtotal = (model === "[小計]") || model.includes("小計") || spec.includes("方案小計");
+        if (isSubtotal) {
+          excelRows.push({
+            type: "subtotal",
+            title: spec || "--- 方案小計 ---",
+            subtotal: Math.round(Number(it?.row_subtotal) || 0),
+            note: String(it?.note_lead_time || "").trim()
+          });
+          return;
+        }
+        const unitPrice = parseFloat(it?.final_unit_price) || 0;
+        const qty = parseInt(it?.quantity, 10) || 1;
+        if (!model || unitPrice === 0) return;
+        excelRows.push({
+          type: "item",
+          model,
+          spec,
+          qty,
+          unit_price: unitPrice,
+          delivery: String(it?.note_lead_time || "").trim()
+        });
+      });
+
+      if (excelRows.length === 0) {
         showAuthToast("此報價單無可匯出的產品明細");
         return;
       }
-      exportQuoteDataToExcel({
+
+      const attachUrls = [];
+      const savedAtts = Array.isArray(header.attachments) ? header.attachments : (Array.isArray(data.attachments) ? data.attachments : []);
+      if (savedAtts.length > 0 && window.__shihlinDataGateway?.getQuoteAttachment) {
+        showAuthToast("正在載入雲端產品附圖...", 2500);
+        const targetSales = String(header.sales_name || getActiveSalesName() || "").trim();
+        for (const att of savedAtts.slice(0, MAX_QUOTE_ATTACHMENTS)) {
+          if (!att || !att.file_id) continue;
+          try {
+            const res = await window.__shihlinDataGateway.getQuoteAttachment({
+              target_sales: att.owner_sales || targetSales,
+              file_id: att.file_id
+            });
+            if (res && res.data_url) attachUrls.push(res.data_url);
+          } catch (attErr) {}
+        }
+      }
+
+      await exportQuoteDataToExcel({
         quote_no: header.quote_no || quoteNo,
         quote_date: header.quote_date || "",
         valid_date: header.valid_date || "",
@@ -20256,9 +20816,10 @@ document.addEventListener("DOMContentLoaded", () => {
         payment_terms: header.payment_terms || "",
         project_name: (header.project_name && header.project_name !== "標準設備報價") ? header.project_name : "",
         project_type: header.project_type || "",
+        sales_name: header.sales_name || getActiveSalesName(),
         tax_rate: header.tax_rate != null ? header.tax_rate : 5,
-        items: normalItems
-      });
+        rows: excelRows
+      }, attachUrls);
     } catch (err) {
       showAuthToast(`匯出失敗：${err.message}`);
     }
@@ -25638,8 +26199,37 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜核心快取移至大容量本機庫、產品附圖可選上傳 Google 硬碟與報價清單快捷匯出列印</span>
-        <span class="help-changelog-tag">最新版本・容量擴容、雲端附圖管理與清單快捷輸出</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜報價單匯出全面升級為對標電腦版標準 .xlsx（含三圖嵌入、多頁重複表頭與活公式）</span>
+        <span class="help-changelog-tag">最新版本・標準 OpenXML 報價單與多頁列印設定</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>原匯出為無排版純文字 CSV</strong>：舊版匯出開啟後日期縮成 <code>#######</code>、統一編號開頭 <code>0</code> 被吃掉、缺乏抬頭與雙欄格式，且誤把經銷牌價、折數與系統內部標記一併匯出。<br>
+          2. <strong>電腦版舊範本有 60 列上限限制</strong>：現改用原生程式動態產生標準 <code>.xlsx</code>，超過 2 頁、3 頁以上明細也能自動延伸不撞底，並設定好 A4 鎖定 1 頁寬與換頁重複表頭。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.4.1</code>；新增 <code>escapeXmlText</code>、<code>decodeQuoteDataUrlToBytes</code>、<code>parseRasterImageDimensions</code>、<code>fitImageEmuBox</code> 與核心 <code>buildQuotationDesktopXlsxBytes</code>（呼叫既有 <code>packZipEntriesToUint8Array</code>，完全未動專案單與業績預測匯出）；改寫 <code>exportQuoteDataToExcel</code>、<code>exportQuoteToExcel</code>、<code>exportP3QuoteToExcel</code> 串接標準 <code>.xlsx</code> 產出；更新本履歷。<br>
+          2. <code>web/index.html</code> 與 <code>web/sw.js</code>：同步更新資源快取參數至 <code>?v=20261214_v1_4_1</code> 與 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.4.1</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>純文字防護與統編保留 0</strong>：所有文字儲存格均採用 <code>inlineStr</code> 寫入，避免 Excel 公式注入風險，且統編、電話前導 <code>0</code> 完整保留。<br>
+          2. <strong>公式計算與圖檔嵌入</strong>：明細小計採 <code>ROUND(數量*單價,0)</code>、方案小計與合計採分段 <code>SUM</code>（不重複加總方案小計列）、營業稅採「報價參數」實際稅率；依需求嵌入公司 Logo、報價專用章、QR Code 及產品附圖，並全面移除經銷牌價、折數與舊 <code>___SHIHLIN_META___</code> 標記。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. <code>buildQuotationDesktopXlsxBytes</code> 之圖片錨點採 OOXML <code>oneCellAnchor</code> 與 0-based 列／欄索引，維持原圖比例並依附圖高度動態換算向下推展列數。<br>
+          2. 列印標題列設定為 <code>_xlnm.Print_Titles</code>（<code>'報價單'!$1:$15</code>），若未來增減抬頭列數需同步調整該範圍。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.4.0（2026-12-14）｜核心快取移至大容量本機庫、產品附圖可選上傳 Google 硬碟與報價清單快捷匯出列印</span>
+        <span class="help-changelog-tag">歷史版本・容量擴容、雲端附圖管理與清單快捷輸出</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

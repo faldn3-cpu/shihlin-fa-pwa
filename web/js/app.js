@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.4.1";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 13:15:00";
-  const SYSTEM_APP_RELEASE_NOTES = "報價單匯出全面升級為對標電腦版標準 .xlsx，支援動態多頁重複表頭、活公式與內嵌 Logo／印章／QR Code 及附圖";
+  const SYSTEM_APP_VERSION = "v1.4.2";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 14:00:00";
+  const SYSTEM_APP_RELEASE_NOTES = "校準 Excel 報價單預覽列印 Logo 置中、字型尺寸、頁尾條款一致行距與 A4 實體公分印章／QR Code，並修正重整網頁先閃現主畫面之資安遮罩保護";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -17528,6 +17528,37 @@ document.addEventListener("DOMContentLoaded", () => {
     const taxRatio = effectiveTaxRate / 100;
     const taxRateLabel = Number.isInteger(effectiveTaxRate) ? String(effectiveTaxRate) : String(effectiveTaxRate);
 
+    // 7 欄欄寬對稱配置（單一來源：供 <cols> 與 A4 縮放比例反推、圖片水平正置中共同計算）
+    const colWidths = [13, 28, 28, 10, 14, 13, 15];
+    const colPxList = colWidths.map(w => w * 8 + 5); // Normal 微軟正黑體 10pt：MDW = 8px
+    const totalSheetPx = colPxList.reduce((acc, px) => acc + px, 0);
+    const a4PrintableWidthCm = 21.0 - (0.3 * 2.54 * 2); // A4 21cm 扣除左右 0.3 英吋邊界
+    const totalSheetCm = totalSheetPx / (96 / 2.54);
+    const a4FitScale = a4PrintableWidthCm / totalSheetCm; // 開啟一頁寬時之等比例縮放係數
+    const a4CmToPx = (cm) => Math.round((cm / a4FitScale) * (96 / 2.54));
+    const pxToColAnchor = (targetXpx) => {
+      const clampedX = Math.max(0, Math.min(totalSheetPx - 1, Math.round(targetXpx)));
+      let acc = 0;
+      for (let c = 0; c < colPxList.length; c++) {
+        const wPx = colPxList[c];
+        if (clampedX < acc + wPx || c === colPxList.length - 1) {
+          return {
+            col0: c,
+            colOffEmu: Math.max(0, Math.round((clampedX - acc) * 9525))
+          };
+        }
+        acc += wPx;
+      }
+      return { col0: 0, colOffEmu: 0 };
+    };
+    const calcDisplayWidth = (str) => {
+      let units = 0;
+      for (const ch of String(str || "")) {
+        units += ch.charCodeAt(0) > 255 ? 2 : 1;
+      }
+      return units;
+    };
+
     const quoteNo = String(docData?.quote_no || "").trim();
     const qDate = String(docData?.quote_date || "").trim() || new Date().toISOString().split("T")[0];
     const validDate = String(docData?.valid_date || "").trim();
@@ -17559,12 +17590,12 @@ document.addEventListener("DOMContentLoaded", () => {
       sheetRowsXml.push(`<row r="${rIdx}"${htAttr}>${cellsXml}</row>`);
     };
 
-    // --- 第 1～3 列：右側單號日期，上方 C1:D3 預留給公司 Logo ---
-    pushRow(1, xlStr("E1", 3, "報價單編號：") + xlStr("F1", 4, quoteNo) + xlBlank("G1", 4), 20);
+    // --- 第 1～3 列：右側單號日期，上方預留足夠垂直高度供公司 Logo 置中顯示 ---
+    pushRow(1, xlStr("E1", 3, "報價單編號：") + xlStr("F1", 4, quoteNo) + xlBlank("G1", 4), 22);
     merges.push("F1:G1");
-    pushRow(2, xlStr("E2", 3, "報價日期：") + xlStr("F2", 4, qDate.replace(/-/g, "/")) + xlBlank("G2", 4), 20);
+    pushRow(2, xlStr("E2", 3, "報價日期：") + xlStr("F2", 4, qDate.replace(/-/g, "/")) + xlBlank("G2", 4), 22);
     merges.push("F2:G2");
-    pushRow(3, xlStr("E3", 3, "有效日期：") + xlStr("F3", 4, validDate.replace(/-/g, "/")) + xlBlank("G3", 4), 20);
+    pushRow(3, xlStr("E3", 3, "有效日期：") + xlStr("F3", 4, validDate.replace(/-/g, "/")) + xlBlank("G3", 4), 22);
     merges.push("F3:G3");
 
     // --- 第 4 列：專案名稱 ＋ 「報價單」主標題 ＋ 營業員 ---
@@ -17576,7 +17607,7 @@ document.addEventListener("DOMContentLoaded", () => {
       xlStr("E4", 3, "營業員：") +
       xlStr("F4", 4, salesName) +
       xlBlank("G4", 4),
-      26
+      30
     );
     merges.push("C4:D4", "F4:G4");
 
@@ -17589,7 +17620,7 @@ document.addEventListener("DOMContentLoaded", () => {
       xlBlank("E5", 5) +
       xlBlank("F5", 5) +
       xlBlank("G5", 5),
-      20
+      22
     );
     merges.push("A5:B5", "C5:D5");
 
@@ -17619,7 +17650,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const r = 7 + i;
       const [lLbl, lVal] = leftFields[i];
       const [rLbl, rVal] = rightFields[i];
-      const rowHt = (i === 5 && (location.length > 26 || String(supplier?.address || "").length > 20)) ? 32 : 20;
+      const rowHt = (i === 5 && (location.length > 26 || String(supplier?.address || "").length > 18)) ? 34 : 21;
       const cells =
         xlStr(`A${r}`, 3, lLbl) +
         xlStr(`B${r}`, 4, lVal) + xlBlank(`C${r}`, 4) + xlBlank(`D${r}`, 4) +
@@ -17632,7 +17663,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // --- 第 14 列：空白緩衝 ---
     pushRow(14, "", 8);
 
-    // --- 第 15 列：7 欄明細標題 ---
+    // --- 第 15 列：7 欄明細標題（備註/交期置中對齊，避免與小計貼齊） ---
     pushRow(15,
       xlStr("A15", 8, "序號") +
       xlStr("B15", 6, "品名") +
@@ -17640,8 +17671,8 @@ document.addEventListener("DOMContentLoaded", () => {
       xlStr("D15", 7, "數量/EA") +
       xlStr("E15", 7, "單價") +
       xlStr("F15", 7, "小計") +
-      xlStr("G15", 6, "備註/交期"),
-      22
+      xlStr("G15", 8, "備註/交期"),
+      24
     );
 
     // --- 第 16 列起：動態明細（最少 15 列空白格線，超過則無限往下延伸） ---
@@ -17669,7 +17700,7 @@ document.addEventListener("DOMContentLoaded", () => {
           xlBlank(`E${curRow}`, 12) +
           (segFormula ? xlFormula(`F${curRow}`, 13, segFormula, subVal) : xlNum(`F${curRow}`, 13, subVal)) +
           xlStr(`G${curRow}`, 12, item.note || "");
-        pushRow(curRow, cells, 21);
+        pushRow(curRow, cells, 22);
         merges.push(`A${curRow}:C${curRow}`);
         curRow += 1;
       } else {
@@ -17681,7 +17712,7 @@ document.addEventListener("DOMContentLoaded", () => {
         subtotalSum += rowSub;
         const specLen = String(item.spec || "").length;
         const noteLen = String(item.delivery || "").length;
-        const rowHt = (specLen > 24 || noteLen > 20) ? 30 : 21;
+        const rowHt = (specLen > 24 || noteLen > 16) ? 32 : 22;
         const cells =
           xlNum(`A${curRow}`, 10, seqNum) +
           xlStr(`B${curRow}`, 9, item.model || "") +
@@ -17705,11 +17736,11 @@ document.addEventListener("DOMContentLoaded", () => {
       for (let c = 1; c <= 7; c++) {
         blankCells += xlBlank(`${colLetter(c)}${curRow}`, 9);
       }
-      pushRow(curRow, blankCells, 20);
+      pushRow(curRow, blankCells, 21);
       curRow += 1;
     }
 
-    // --- 頁尾合計區 ＋ 交貨驗收條款 ---
+    // --- 頁尾合計區 ＋ 交貨驗收條款（全數統一等距行高，並保留足夠空間容納印章） ---
     const sepRow = curRow;
     let sepCells = "";
     for (let c = 1; c <= 7; c++) {
@@ -17727,7 +17758,7 @@ document.addEventListener("DOMContentLoaded", () => {
       .split("\n")
       .map(l => l.trim())
       .filter(Boolean);
-    const totalFooterRows = Math.max(cleanTermsLines.length, 3);
+    const totalFooterRows = Math.max(cleanTermsLines.length, 10);
 
     for (let i = 0; i < totalFooterRows; i++) {
       const r = footerStartRow + i;
@@ -17753,8 +17784,8 @@ document.addEventListener("DOMContentLoaded", () => {
           xlBlank(`G${r}`, 18);
         merges.push(`F${r}:G${r}`);
       }
-      const lineHt = tLine.length > 42 ? 28 : 19;
-      pushRow(r, rowCells, Math.max(lineHt, i < 3 ? 22 : 19));
+      const lineHt = calcDisplayWidth(tLine) > 92 ? 34 : 20;
+      pushRow(r, rowCells, lineHt);
       curRow = r + 1;
     }
 
@@ -17763,10 +17794,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const drawingRels = [];
     const drawingAnchors = [];
 
-    const addDrawingImage = (nameLabel, decoded, col0, row0, colOffEmu, rowOffEmu, maxPxW, maxPxH) => {
-      if (!decoded) return null;
-      const dims = parseRasterImageDimensions(decoded.bytes, decoded.ext);
-      const box = fitImageEmuBox(dims.width, dims.height, maxPxW, maxPxH);
+    const addDrawingImageAtPx = (nameLabel, decoded, box, targetXpx, row0, rowOffEmu) => {
+      if (!decoded || !box) return null;
+      const anchorPos = pxToColAnchor(targetXpx);
       const idx = mediaFiles.length + 1;
       const rId = `rId${idx}`;
       const mediaFileName = `image${idx}.${decoded.ext}`;
@@ -17777,8 +17807,8 @@ document.addEventListener("DOMContentLoaded", () => {
       drawingAnchors.push(`
   <xdr:oneCellAnchor>
     <xdr:from>
-      <xdr:col>${col0}</xdr:col>
-      <xdr:colOff>${colOffEmu}</xdr:colOff>
+      <xdr:col>${anchorPos.col0}</xdr:col>
+      <xdr:colOff>${anchorPos.colOffEmu}</xdr:colOff>
       <xdr:row>${row0}</xdr:row>
       <xdr:rowOff>${rowOffEmu}</xdr:rowOff>
     </xdr:from>
@@ -17806,22 +17836,58 @@ document.addEventListener("DOMContentLoaded", () => {
     const stampDecoded = decodeQuoteDataUrlToBytes(printAssets?.stamp);
     const qrcodeDecoded = decodeQuoteDataUrlToBytes(printAssets?.qrcode);
 
-    addDrawingImage("CompanyLogo", logoDecoded, 2, 0, 190500, 38100, 220, 56);
-    addDrawingImage("QuoteStamp", stampDecoded, 4, stampAnchorRow0, 152400, 76200, 100, 100);
-    addDrawingImage("QuoteQRCode", qrcodeDecoded, 6, stampAnchorRow0, 190500, 76200, 75, 75);
+    // 1. 公司 Logo：自動置於整張報價單 A4 正中央（對齊「報價單」標題）
+    if (logoDecoded) {
+      const logoDims = parseRasterImageDimensions(logoDecoded.bytes, logoDecoded.ext);
+      const logoBox = fitImageEmuBox(logoDims.width, logoDims.height, a4CmToPx(5.2), a4CmToPx(1.3));
+      const logoLeftPx = (totalSheetPx - logoBox.pxW) / 2;
+      const logoRowOffEmu = Math.max(0, Math.round(((88 - logoBox.pxH) / 2) * 9525));
+      addDrawingImageAtPx("CompanyLogo", logoDecoded, logoBox, logoLeftPx, 0, logoRowOffEmu);
+    }
 
-    // --- 附加產品外觀圖（置於條款與印章下方） ---
+    // 2. 發票章（報價專用章）：依 A4 一頁寬縮放反推，目標印出 4.1 x 3.6 cm（依原圖比例置於條款右側）
+    let stampBox = null;
+    let stampRightPx = 0;
+    const rightZoneStartPx = colPxList[0] + colPxList[1] + colPxList[2] + colPxList[3];
+    if (stampDecoded) {
+      const stampDims = parseRasterImageDimensions(stampDecoded.bytes, stampDecoded.ext);
+      const isLandscapeStamp = stampDims.width >= stampDims.height;
+      const stampMaxW = isLandscapeStamp ? a4CmToPx(4.1) : a4CmToPx(3.6);
+      const stampMaxH = isLandscapeStamp ? a4CmToPx(3.6) : a4CmToPx(4.1);
+      stampBox = fitImageEmuBox(stampDims.width, stampDims.height, stampMaxW, stampMaxH);
+      const stampLeftPx = rightZoneStartPx + 8;
+      addDrawingImageAtPx("QuoteStamp", stampDecoded, stampBox, stampLeftPx, stampAnchorRow0, 76200);
+      stampRightPx = stampLeftPx + stampBox.pxW;
+    }
+
+    // 3. QR Code：依 A4 一頁寬縮放反推，目標印出 2.0 x 2.0 cm 正方形，置於右側並與發票章垂直置中
+    if (qrcodeDecoded) {
+      const qrDims = parseRasterImageDimensions(qrcodeDecoded.bytes, qrcodeDecoded.ext);
+      const qrMaxPx = a4CmToPx(2.0);
+      const qrBox = fitImageEmuBox(qrDims.width, qrDims.height, qrMaxPx, qrMaxPx);
+      let qrLeftPx = totalSheetPx - 10 - qrBox.pxW;
+      if (stampBox) {
+        qrLeftPx = Math.min(totalSheetPx - qrBox.pxW, Math.max(qrLeftPx, stampRightPx + 12));
+      }
+      const refStampCy = stampBox ? stampBox.cy : (a4CmToPx(3.6) * 9525);
+      const qrRowOffEmu = 76200 + Math.max(0, Math.round((refStampCy - qrBox.cy) / 2));
+      addDrawingImageAtPx("QuoteQRCode", qrcodeDecoded, qrBox, qrLeftPx, stampAnchorRow0, qrRowOffEmu);
+    }
+
+    // --- 附加產品外觀圖（置於條款與印章下方，預留足夠高度不重疊印章） ---
     const validAttachList = (Array.isArray(attachUrls) ? attachUrls : [])
       .map(u => decodeQuoteDataUrlToBytes(u))
       .filter(Boolean);
     if (validAttachList.length > 0) {
-      let attachCursorRow = Math.max(curRow, stampAnchorRow0 + 7) + 1;
+      let attachCursorRow = Math.max(curRow, stampAnchorRow0 + 8) + 1;
       pushRow(attachCursorRow, xlStr(`A${attachCursorRow}`, 20, "附加產品外觀圖："), 22);
       merges.push(`A${attachCursorRow}:C${attachCursorRow}`);
       attachCursorRow += 1;
 
       validAttachList.forEach((dec, idx) => {
-        const box = addDrawingImage(`ProductImage_${idx + 1}`, dec, 1, attachCursorRow - 1, 0, 38100, 420, 240);
+        const dims = parseRasterImageDimensions(dec.bytes, dec.ext);
+        const box = fitImageEmuBox(dims.width, dims.height, 420, 240);
+        addDrawingImageAtPx(`ProductImage_${idx + 1}`, dec, box, colPxList[0], attachCursorRow - 1, 38100);
         const rowsNeeded = box ? (Math.ceil(box.pxH / 20) + 2) : 14;
         attachCursorRow += rowsNeeded;
       });
@@ -17833,15 +17899,16 @@ document.addEventListener("DOMContentLoaded", () => {
     <numFmt numFmtId="164" formatCode="#,##0"/>
     <numFmt numFmtId="165" formatCode="#,##0&quot; 元&quot;"/>
   </numFmts>
-  <fonts count="8">
+  <fonts count="9">
     <font><sz val="10"/><name val="微軟正黑體"/><family val="2"/></font>
-    <font><b/><sz val="18"/><name val="微軟正黑體"/><family val="2"/></font>
-    <font><sz val="9.5"/><name val="微軟正黑體"/><family val="2"/></font>
-    <font><b/><sz val="10"/><name val="微軟正黑體"/><family val="2"/></font>
-    <font><sz val="9"/><name val="微軟正黑體"/><family val="2"/></font>
+    <font><b/><sz val="20"/><name val="微軟正黑體"/><family val="2"/></font>
     <font><sz val="11"/><name val="微軟正黑體"/><family val="2"/></font>
-    <font><b/><sz val="12"/><name val="微軟正黑體"/><family val="2"/></font>
-    <font><b/><sz val="9.5"/><name val="微軟正黑體"/><family val="2"/></font>
+    <font><b/><sz val="11"/><name val="微軟正黑體"/><family val="2"/></font>
+    <font><sz val="10"/><name val="微軟正黑體"/><family val="2"/></font>
+    <font><sz val="12"/><name val="微軟正黑體"/><family val="2"/></font>
+    <font><b/><sz val="13"/><name val="微軟正黑體"/><family val="2"/></font>
+    <font><b/><sz val="11"/><name val="微軟正黑體"/><family val="2"/></font>
+    <font><sz val="12"/><name val="微軟正黑體"/><family val="2"/></font>
   </fonts>
   <fills count="4">
     <fill><patternFill patternType="none"/></fill>
@@ -17862,10 +17929,10 @@ document.addEventListener("DOMContentLoaded", () => {
   <cellXfs count="22">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="8" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="8" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="8" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
     <xf numFmtId="0" fontId="3" fillId="2" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
     <xf numFmtId="0" fontId="3" fillId="2" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="0" fontId="3" fillId="2" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
@@ -17874,19 +17941,18 @@ document.addEventListener("DOMContentLoaded", () => {
     <xf numFmtId="164" fontId="2" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="0" fontId="7" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="164" fontId="7" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="top" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
     <xf numFmtId="0" fontId="5" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="165" fontId="5" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="0" fontId="6" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="165" fontId="6" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="0" fontId="0" fillId="0" borderId="4" xfId="0" applyBorder="1"/>
     <xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="2" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
 
-    const colWidths = [11, 24, 28, 10, 13, 15, 22];
     const colsXml = `<cols>${colWidths.map((w, idx) => `<col min="${idx + 1}" max="${idx + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>`;
     const mergeXml = merges.length > 0 ? `<mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${m}"/>`).join("")}</mergeCells>` : "";
     const hasDrawings = drawingAnchors.length > 0;
@@ -17899,6 +17965,7 @@ document.addEventListener("DOMContentLoaded", () => {
   ${colsXml}
   <sheetData>${sheetRowsXml.join("")}</sheetData>
   ${mergeXml}
+  <printOptions horizontalCentered="1"/>
   <pageMargins left="0.3" right="0.3" top="0.4" bottom="0.5" header="0.2" footer="0.2"/>
   <pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/>
   <headerFooter><oddFooter>&amp;R第 &amp;P 頁 / 共 &amp;N 頁</oddFooter></headerFooter>
@@ -26199,8 +26266,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜報價單匯出全面升級為對標電腦版標準 .xlsx（含三圖嵌入、多頁重複表頭與活公式）</span>
-        <span class="help-changelog-tag">最新版本・標準 OpenXML 報價單與多頁列印設定</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜校準 Excel 報價單預覽列印置中與實體公分尺寸，並修正重整閃現主畫面資安遮罩</span>
+        <span class="help-changelog-tag">最新版本・Excel A4 實體排版校準與登入前置遮罩保護</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>Excel 預覽列印 Logo 偏左、條款間距不均與印章過小</strong>：原 7 欄寬度左窄右寬且未依 Excel「一頁寬」等比例縮放係數反推尺寸，造成 Logo 偏移、條款前 2 點列高過大，以及發票章／QR Code 在實體 A4 紙上偏小，且字級比桌面範本略小。<br>
+          2. <strong>重整網頁先閃現主畫面再跳出登入認證視窗</strong>：原 <code>#loginOverlaySection</code> 預設帶有 <code>hidden</code> 樣式，重整瞬間在驗證完成前會先露出後方主畫面，存在跨身分暫存瞬間曝光風險。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：移除 <code>#loginOverlaySection</code> 預設 <code>hidden</code> 屬性，確保載入當下優先遮蔽後方畫面；同步更新資源快取參數至 <code>?v=20261214_v1_4_2</code>。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.4.2</code>；新增 <code>hideLoginOverlay</code> 並於 <code>setupAuthAndImpersonationEvents</code> 僅在確認已登入與通行證未過期後解除遮罩；重寫 <code>buildQuotationDesktopXlsxBytes</code> 欄寬配置（<code>[13, 28, 28, 10, 14, 13, 15]</code>）、字級（主標題 <code>20pt</code> 粗體、抬頭資訊 <code>12pt</code>、明細 <code>11pt</code>、條款 <code>10pt</code>）、條款等距列高 <code>20pt</code>、表頭「備註/交期」置中、Logo 自動水平置中、印章／QR Code 依 A4 縮放係數精準換算實體公分尺寸與 <code>&lt;printOptions horizontalCentered="1"/&gt;</code>；更新本履歷。<br>
+          3. <code>web/sw.js</code>：更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.4.2</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>重整先遮罩後放行鐵則</strong>：只要尚未登入、屬於舊版免驗證測試紀錄或 Google 雲端授權已過期，函式即提前結束並維持顯示登入認證遮罩，杜絕重整當下短暫曝光上一次業務畫面之盲點；驗證有效後則先行解除遮罩再於背景完成雲端同步。<br>
+          2. <strong>Excel 實體公分反推與結構防呆</strong>：依總欄寬像素（<code>1003px</code>）與 A4 可列印寬度（<code>19.476cm</code>）推算實際縮放比，再換算發票章（<code>4.1×3.6cm</code>）與 QR Code（<code>2.0×2.0cm</code>）之圖框大小，並保留至少 10 列頁尾空間及附圖安全間距；維持純文字 <code>inlineStr</code> 寫入與不輸出經銷價、折數、成本、毛利及系統還原標記。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. <code>colWidths</code> 為欄寬與圖片座標計算之單一來源，日後調整任何欄寬時，兩側欄寬與 <code>pxToColAnchor</code>／<code>a4FitScale</code> 會自動連動；若變更 <code>fontId="0"</code>（預設 <code>10pt</code> 字型大小），須留意 Excel 基準字元寬度（<code>MDW=8px</code>）是否改變。<br>
+          2. 在 OpenXML 工作表結構中，<code>&lt;printOptions horizontalCentered="1"/&gt;</code> 必須嚴格位於 <code>&lt;mergeCells&gt;</code> 之後、<code>&lt;pageMargins&gt;</code> 之前，不可調換順序。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.4.1（2026-12-14）｜報價單匯出全面升級為對標電腦版標準 .xlsx（含三圖嵌入、多頁重複表頭與活公式）</span>
+        <span class="help-changelog-tag">歷史版本・標準 OpenXML 報價單與多頁列印設定</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">
@@ -29155,6 +29252,14 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  // 關閉登入驗證遮罩（僅於確認已完成登入且雲端授權有效後呼叫，防止重整瞬間外洩畫面）
+  function hideLoginOverlay() {
+    const loginOverlay = document.getElementById("loginOverlaySection");
+    if (loginOverlay) {
+      loginOverlay.classList.add("hidden");
+    }
+  }
+
   async function verifyVaultPasswordBeforeLogin() {
     try {
       if (typeof window.__shihlinVerifyAndUnlockWebVault === "function") {
@@ -29362,6 +29467,7 @@ document.addEventListener("DOMContentLoaded", () => {
           openLoginOverlay("Google 雲端連線授權已過期，請重新登入以讀取最新資料。", false);
           return;
         }
+        hideLoginOverlay();
         try {
           // 啟動即向私人雲端複驗目前帳號真實角色，即時清理非管理員瀏覽器殘留權限並鎖定個人視角
           let verifiedSalesName = "";
@@ -29402,6 +29508,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       }
     }
+    hideLoginOverlay();
   }
 
   // ============================================================================

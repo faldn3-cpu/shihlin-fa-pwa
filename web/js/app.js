@@ -14,15 +14,26 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.4.3";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 14:30:00";
-  const SYSTEM_APP_RELEASE_NOTES = "修正 Excel 報價單圖片垂直偏移超界觸發修復警告、小尺寸 QR Code 縮放至 A4 2 公分，以及地址與產品規格折行列高裁切問題";
+  const SYSTEM_APP_VERSION = "v1.4.4";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 14:50:00";
+  const SYSTEM_APP_RELEASE_NOTES = "實作客戶管理同公司多聯絡人獨立儲存電話、傳真與地址，修改單一聯絡人不再覆蓋其他聯絡人，並同步新建報價連動與備份匯出";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
   function normalizeQuoteCustomerSortMode(rawMode) {
     const val = String(rawMode || "").trim();
     return VALID_QUOTE_CUSTOMER_SORT_MODES.includes(val) ? val : "依筆畫/字母排序";
+  }
+
+  // 解析單一聯絡人獨立欄位（電話／傳真／地址）：優先讀取聯絡人自有值（含刻意清空），舊資料無該欄位時安全回退公司預設值
+  function resolveContactField(ct, cust, fieldName) {
+    if (ct && Object.prototype.hasOwnProperty.call(ct, fieldName) && ct[fieldName] !== undefined) {
+      return String(ct[fieldName] || "").trim();
+    }
+    if (fieldName === "address") {
+      return String(cust?.address || cust?.delivery_address || "").trim();
+    }
+    return String(cust?.[fieldName] || "").trim();
   }
 
   // 通行證安全暫存輔助函式：優先使用關閉分頁即清除之 sessionStorage，並自動無痛移轉既有 localStorage 通行證
@@ -1062,40 +1073,57 @@ document.addEventListener("DOMContentLoaded", () => {
       const contactName = String(payload.contact_name || payload.default_contact || "").trim();
       const contactMobile = String(payload.contact_mobile || "").trim();
       const contactEmail = String(payload.contact_email || "").trim();
+      const hasPhoneInPayload = payload.phone !== undefined;
+      const hasFaxInPayload = payload.fax !== undefined;
+      const hasAddressInPayload = payload.address !== undefined;
+      const contactPhone = hasPhoneInPayload ? String(payload.phone || "").trim() : "";
+      const contactFax = hasFaxInPayload ? String(payload.fax || "").trim() : "";
+      const contactAddress = hasAddressInPayload ? String(payload.address || "").trim() : "";
 
       if (existing) {
         existing._modified = true;
         existing.owner_sales = ownerSales;
+        // 統一編號與付款方式等公司層級欄位維持全公司同步更新
         if (payload.tax_id !== undefined && String(payload.tax_id || "").trim()) existing.tax_id = String(payload.tax_id || "").trim();
         else if (payload.tax_id !== undefined && !options.preserveExistingEmpty) existing.tax_id = String(payload.tax_id || "").trim();
-        if (payload.phone !== undefined && String(payload.phone || "").trim()) existing.phone = String(payload.phone || "").trim();
-        else if (payload.phone !== undefined && !options.preserveExistingEmpty) existing.phone = String(payload.phone || "").trim();
-        if (payload.fax !== undefined && String(payload.fax || "").trim()) existing.fax = String(payload.fax || "").trim();
-        else if (payload.fax !== undefined && !options.preserveExistingEmpty) existing.fax = String(payload.fax || "").trim();
-        if (payload.address !== undefined && String(payload.address || "").trim()) existing.address = String(payload.address || "").trim();
-        else if (payload.address !== undefined && !options.preserveExistingEmpty) existing.address = String(payload.address || "").trim();
         if (payload.payment_terms !== undefined && String(payload.payment_terms || "").trim()) existing.payment_terms = String(payload.payment_terms || "月結 30 天電匯").trim();
         if (payload.is_favorite !== undefined) existing.is_favorite = payload.is_favorite ? 1 : 0;
         if (payload.custom_quote_prefix !== undefined) {
           const nextPrefix = String(payload.custom_quote_prefix || "").trim().replace(/-/g, "_");
           if (nextPrefix || !options.preserveExistingEmpty) existing.custom_quote_prefix = nextPrefix;
         }
-        if (contactName) {
-          if (!Array.isArray(existing.contacts)) existing.contacts = [];
-          const hasValidContactIndex =
-            !payload.copy_as_new_contact &&
-            typeof payload.contact_index === "number" &&
-            Number.isInteger(payload.contact_index) &&
-            payload.contact_index >= 0 &&
-            payload.contact_index < existing.contacts.length;
 
+        if (!Array.isArray(existing.contacts)) existing.contacts = [];
+        // 舊資料遷移保護：先為同公司既有的每一個聯絡人保留原公司電話／傳真／地址快照，防止修改任一人時連帶改動他人
+        const legacyCompanyPhone = String(existing.phone || "").trim();
+        const legacyCompanyFax = String(existing.fax || "").trim();
+        const legacyCompanyAddr = String(existing.address || "").trim();
+        existing.contacts.forEach(ct => {
+          if (!ct || typeof ct !== "object") return;
+          if (ct.phone === undefined) ct.phone = legacyCompanyPhone;
+          if (ct.fax === undefined) ct.fax = legacyCompanyFax;
+          if (ct.address === undefined) ct.address = legacyCompanyAddr;
+        });
+
+        const hasValidContactIndex =
+          !payload.copy_as_new_contact &&
+          typeof payload.contact_index === "number" &&
+          Number.isInteger(payload.contact_index) &&
+          payload.contact_index >= 0 &&
+          payload.contact_index < existing.contacts.length;
+
+        if (contactName || hasValidContactIndex) {
           if (hasValidContactIndex) {
-            // 編輯模式下直接原地更新指定列的聯絡人資料（支援修改姓名與清空手機/信箱）
+            // 編輯模式下僅原地更新指定聯絡人的姓名、手機、Email、電話、傳真與地址，不動其他聯絡人
+            const prevCt = existing.contacts[payload.contact_index] || {};
             existing.contacts[payload.contact_index] = {
-              ...existing.contacts[payload.contact_index],
-              name: contactName,
+              ...prevCt,
+              name: contactName || prevCt.name || "",
               mobile: contactMobile,
-              email: contactEmail
+              email: contactEmail,
+              phone: hasPhoneInPayload ? (contactPhone || (!options.preserveExistingEmpty ? "" : (prevCt.phone ?? legacyCompanyPhone))) : (prevCt.phone ?? legacyCompanyPhone),
+              fax: hasFaxInPayload ? (contactFax || (!options.preserveExistingEmpty ? "" : (prevCt.fax ?? legacyCompanyFax))) : (prevCt.fax ?? legacyCompanyFax),
+              address: hasAddressInPayload ? (contactAddress || (!options.preserveExistingEmpty ? "" : (prevCt.address ?? legacyCompanyAddr))) : (prevCt.address ?? legacyCompanyAddr)
             };
           } else {
             const shouldDedupeByName = !payload.copy_as_new_contact || options.dedupeContactByName;
@@ -1105,12 +1133,47 @@ document.addEventListener("DOMContentLoaded", () => {
             if (ctMatch) {
               ctMatch.mobile = contactMobile || ctMatch.mobile || "";
               ctMatch.email = contactEmail || ctMatch.email || "";
+              if (hasPhoneInPayload && (contactPhone || !options.preserveExistingEmpty)) ctMatch.phone = contactPhone;
+              if (hasFaxInPayload && (contactFax || !options.preserveExistingEmpty)) ctMatch.fax = contactFax;
+              if (hasAddressInPayload && (contactAddress || !options.preserveExistingEmpty)) ctMatch.address = contactAddress;
             } else {
-              existing.contacts.push({ name: contactName, mobile: contactMobile, email: contactEmail });
+              existing.contacts.push({
+                name: contactName,
+                mobile: contactMobile,
+                email: contactEmail,
+                phone: hasPhoneInPayload ? contactPhone : legacyCompanyPhone,
+                fax: hasFaxInPayload ? contactFax : legacyCompanyFax,
+                address: hasAddressInPayload ? contactAddress : legacyCompanyAddr
+              });
             }
           }
           existing.default_contact = existing.contacts[0]?.name || contactName;
         }
+
+        // 僅當公司只有一位聯絡人或正在編輯第 1 位主要聯絡人時同步公司預設電話／傳真／地址（且其餘聯絡人已各自快照獨立欄位，不受影響）
+        const shouldSyncCompanyDefaults = existing.contacts.length <= 1 || (hasValidContactIndex && payload.contact_index === 0);
+        if (hasPhoneInPayload) {
+          if (shouldSyncCompanyDefaults) {
+            if (contactPhone || !options.preserveExistingEmpty) existing.phone = contactPhone;
+          } else if (!existing.phone && contactPhone) {
+            existing.phone = contactPhone;
+          }
+        }
+        if (hasFaxInPayload) {
+          if (shouldSyncCompanyDefaults) {
+            if (contactFax || !options.preserveExistingEmpty) existing.fax = contactFax;
+          } else if (!existing.fax && contactFax) {
+            existing.fax = contactFax;
+          }
+        }
+        if (hasAddressInPayload) {
+          if (shouldSyncCompanyDefaults) {
+            if (contactAddress || !options.preserveExistingEmpty) existing.address = contactAddress;
+          } else if (!existing.address && contactAddress) {
+            existing.address = contactAddress;
+          }
+        }
+
         if (!options.skipPersist) persistLocalDelta(store);
         const saveMsg = (payload.copy_as_new_contact && contactName)
           ? `已新增「${compName}」聯絡人「${contactName}」`
@@ -1129,15 +1192,22 @@ document.addEventListener("DOMContentLoaded", () => {
         owner_sales: ownerSales,
         tax_id: String(payload.tax_id || "").trim(),
         default_contact: contactName,
-        phone: String(payload.phone || "").trim(),
-        fax: String(payload.fax || "").trim(),
-        address: String(payload.address || "").trim(),
+        phone: contactPhone,
+        fax: contactFax,
+        address: contactAddress,
         payment_terms: String(payload.payment_terms || "月結 30 天電匯").trim(),
         status: payload.status || "active",
         default_discount: 1.0,
         is_favorite: payload.is_favorite ? 1 : 0,
         custom_quote_prefix: String(payload.custom_quote_prefix || "").trim().replace(/-/g, "_"),
-        contacts: contactName ? [{ name: contactName, email: contactEmail, mobile: contactMobile }] : []
+        contacts: contactName ? [{
+          name: contactName,
+          email: contactEmail,
+          mobile: contactMobile,
+          phone: contactPhone,
+          fax: contactFax,
+          address: contactAddress
+        }] : []
       };
       bucket.push(newCust);
       if (!options.skipPersist) persistLocalDelta(store);
@@ -1290,9 +1360,9 @@ document.addEventListener("DOMContentLoaded", () => {
                   original_customer_id: custObj.id,
                   cust_name: custObj.name || "",
                   tax_id: custObj.tax_id || "",
-                  phone: custObj.phone || "",
-                  fax: custObj.fax || "",
-                  address: custObj.address || "",
+                  phone: resolveContactField(removedCt, custObj, "phone"),
+                  fax: resolveContactField(removedCt, custObj, "fax"),
+                  address: resolveContactField(removedCt, custObj, "address"),
                   payment_terms: custObj.payment_terms || "月結 30 天電匯",
                   is_favorite: Number(custObj.is_favorite) || 0,
                   contact_name: deletedContactName,
@@ -1317,9 +1387,9 @@ document.addEventListener("DOMContentLoaded", () => {
                   original_customer_id: custObj.id,
                   cust_name: custObj.name || "",
                   tax_id: custObj.tax_id || "",
-                  phone: custObj.phone || "",
-                  fax: custObj.fax || "",
-                  address: custObj.address || "",
+                  phone: resolveContactField(firstCt, custObj, "phone"),
+                  fax: resolveContactField(firstCt, custObj, "fax"),
+                  address: resolveContactField(firstCt, custObj, "address"),
                   payment_terms: custObj.payment_terms || "月結 30 天電匯",
                   is_favorite: Number(custObj.is_favorite) || 0,
                   contact_name: firstCt.name || custObj.default_contact || "",
@@ -12685,15 +12755,15 @@ document.addEventListener("DOMContentLoaded", () => {
       : 0;
     const primaryContact = contacts[safeContactIdx] || contacts[0] || {};
 
-    // 1. 電腦端雙欄表頭連動
+    // 1. 電腦端雙欄表頭連動（依所選聯絡人帶出各自獨立之電話／傳真／交貨地址）
     const taxInput = document.getElementById("quoteTaxId");
     if (taxInput) taxInput.value = cust.tax_id || "";
     const phoneInput = document.getElementById("quotePhone");
-    if (phoneInput) phoneInput.value = primaryContact.phone || cust.phone || "";
+    if (phoneInput) phoneInput.value = resolveContactField(primaryContact, cust, "phone");
     const faxInput = document.getElementById("quoteFax");
-    if (faxInput) faxInput.value = primaryContact.fax || cust.fax || "";
+    if (faxInput) faxInput.value = resolveContactField(primaryContact, cust, "fax");
     const locInput = document.getElementById("quoteDeliveryLocation");
-    if (locInput) locInput.value = primaryContact.address || cust.address || cust.delivery_address || "";
+    if (locInput) locInput.value = resolveContactField(primaryContact, cust, "address");
     const termsInput = document.getElementById("quotePaymentTerms");
     if (termsInput) termsInput.value = cust.payment_terms || "月結 30 天電匯";
 
@@ -12707,13 +12777,18 @@ document.addEventListener("DOMContentLoaded", () => {
         const selOpt = contactSel.options[contactSel.selectedIndex];
         const cIdx = selOpt ? parseInt(selOpt.getAttribute("data-idx"), 10) : 0;
         const chosen = contacts[cIdx] || primaryContact;
-        if (phoneInput) phoneInput.value = chosen.phone || cust.phone || "";
-        if (faxInput) faxInput.value = chosen.fax || cust.fax || "";
-        if (locInput && chosen.address) locInput.value = chosen.address;
+        const chosenPhone = resolveContactField(chosen, cust, "phone");
+        const chosenFax = resolveContactField(chosen, cust, "fax");
+        const chosenAddr = resolveContactField(chosen, cust, "address");
+        if (phoneInput) phoneInput.value = chosenPhone;
+        if (faxInput) faxInput.value = chosenFax;
+        if (locInput) locInput.value = chosenAddr;
         const cdCont = document.getElementById("cdContact");
         if (cdCont) cdCont.textContent = chosen.name || "-";
         const cdPh = document.getElementById("cdPhone");
-        if (cdPh) cdPh.textContent = chosen.phone || cust.phone || "-";
+        if (cdPh) cdPh.textContent = chosenPhone || "-";
+        const cdAddr = document.getElementById("cdAddress");
+        if (cdAddr) cdAddr.textContent = chosenAddr || "-";
       };
     }
 
@@ -12732,9 +12807,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const cont = document.getElementById("cdContact");
     if (cont) cont.textContent = primaryContact.name || cust.default_contact || "-";
     const phone = document.getElementById("cdPhone");
-    if (phone) phone.textContent = primaryContact.phone || cust.phone || "-";
+    if (phone) phone.textContent = resolveContactField(primaryContact, cust, "phone") || "-";
     const addr = document.getElementById("cdAddress");
-    if (addr) addr.textContent = primaryContact.address || cust.address || "-";
+    if (addr) addr.textContent = resolveContactField(primaryContact, cust, "address") || "-";
 
     const cdContactSelect = document.getElementById("cdContactSelect");
     if (cdContactSelect) {
@@ -12746,11 +12821,16 @@ document.addEventListener("DOMContentLoaded", () => {
         cdContactSelect.value = String(safeContactIdx);
         cdContactSelect.onchange = () => {
           const chosen = contacts[parseInt(cdContactSelect.value, 10)] || primaryContact;
+          const chosenPhone = resolveContactField(chosen, cust, "phone");
+          const chosenFax = resolveContactField(chosen, cust, "fax");
+          const chosenAddr = resolveContactField(chosen, cust, "address");
           if (cont) cont.textContent = chosen.name || "-";
-          if (phone) phone.textContent = chosen.phone || cust.phone || "-";
-          if (addr && chosen.address) addr.textContent = chosen.address;
+          if (phone) phone.textContent = chosenPhone || "-";
+          if (addr) addr.textContent = chosenAddr || "-";
           if (contactSel) contactSel.value = chosen.name || "";
-          if (phoneInput) phoneInput.value = chosen.phone || cust.phone || "";
+          if (phoneInput) phoneInput.value = chosenPhone;
+          if (faxInput) faxInput.value = chosenFax;
+          if (locInput) locInput.value = chosenAddr;
         };
       } else {
         cdContactSelect.classList.add("hidden");
@@ -24095,20 +24175,28 @@ document.addEventListener("DOMContentLoaded", () => {
         : [{ name: c.default_contact || "", mobile: "", email: "" }];
       contacts.forEach((ct, ctIdx) => {
         const contactName = ct.name || c.default_contact || "";
+        const ctPhone = resolveContactField(ct, c, "phone");
+        const ctFax = resolveContactField(ct, c, "fax");
+        const ctAddr = resolveContactField(ct, c, "address");
         if (kw) {
           const hit =
             (c.name || "").toLowerCase().includes(kw) ||
             (c.tax_id || "").toLowerCase().includes(kw) ||
             contactName.toLowerCase().includes(kw) ||
-            (c.phone || "").toLowerCase().includes(kw) ||
-            (ct.mobile || "").toLowerCase().includes(kw);
+            ctPhone.toLowerCase().includes(kw) ||
+            ctFax.toLowerCase().includes(kw) ||
+            (ct.mobile || "").toLowerCase().includes(kw) ||
+            ctAddr.toLowerCase().includes(kw);
           if (!hit) return;
         }
         flatRows.push({
           cust: c,
           contact: ct,
           contactIdx: ctIdx,
-          contactName: contactName
+          contactName: contactName,
+          ctPhone,
+          ctFax,
+          ctAddr
         });
       });
     });
@@ -24156,11 +24244,11 @@ document.addEventListener("DOMContentLoaded", () => {
           <td>${escapeHtml(row.contactName || "")}</td>
           <td style="font-family:Consolas, monospace;">${escapeHtml(c.tax_id || "")}</td>
           <td style="font-weight:600;">${escapeHtml(c.name || "")}</td>
-          <td style="font-family:Consolas, monospace;">${escapeHtml(c.phone || "")}</td>
-          <td style="font-family:Consolas, monospace;">${escapeHtml(c.fax || "")}</td>
+          <td style="font-family:Consolas, monospace;">${escapeHtml(row.ctPhone || "")}</td>
+          <td style="font-family:Consolas, monospace;">${escapeHtml(row.ctFax || "")}</td>
           <td style="font-family:Consolas, monospace;">${escapeHtml(ct.mobile || "")}</td>
           <td>${escapeHtml(ct.email || "")}</td>
-          <td style="max-width:180px; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(c.address || "")}</td>
+          <td style="max-width:180px; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(row.ctAddr || "")}</td>
           <td>${escapeHtml(c.payment_terms || "月結 30 天電匯")}</td>
           <td style="text-align:center;">正常營業</td>
         </tr>
@@ -24188,12 +24276,13 @@ document.addEventListener("DOMContentLoaded", () => {
               contact_name: primary.name || cust.default_contact || "",
               contact_mobile: primary.mobile || "",
               contact_email: primary.email || "",
-              phone: cust.phone || "",
-              fax: cust.fax || "",
+              phone: resolveContactField(primary, cust, "phone"),
+              fax: resolveContactField(primary, cust, "fax"),
               payment_terms: cust.payment_terms || "月結 30 天電匯",
-              address: cust.address || "",
+              address: resolveContactField(primary, cust, "address"),
               is_favorite: nextFav,
-              copy_as_new_contact: false
+              copy_as_new_contact: false,
+              contact_index: 0
             })
           });
           await populateCustomerSelectDropdown(true);
@@ -24248,10 +24337,10 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("qCustContact").value = chosen.name || cust.default_contact || "";
     document.getElementById("qCustMobile").value = chosen.mobile || "";
     document.getElementById("qCustEmail").value = chosen.email || "";
-    document.getElementById("qCustPhone").value = cust.phone || "";
-    document.getElementById("qCustFax").value = cust.fax || "";
+    document.getElementById("qCustPhone").value = resolveContactField(chosen, cust, "phone");
+    document.getElementById("qCustFax").value = resolveContactField(chosen, cust, "fax");
     document.getElementById("qCustPayment").value = cust.payment_terms || "月結 30 天電匯";
-    document.getElementById("qCustAddress").value = cust.address || "";
+    document.getElementById("qCustAddress").value = resolveContactField(chosen, cust, "address");
     const qPrefixEl = document.getElementById("qCustQuotePrefix");
     if (qPrefixEl) qPrefixEl.value = cust.custom_quote_prefix || "";
     document.getElementById("qCustFavorite").checked = Number(cust.is_favorite || 0) > 0;
@@ -25620,18 +25709,22 @@ document.addEventListener("DOMContentLoaded", () => {
           const list = r.ok ? await r.json() : [];
           const rows = [["姓名", "統編", "公司", "電話", "傳真", "手機", "E-MAIL", "地址", "付款方式"]];
           (list || []).forEach(c => {
-            const ct = (Array.isArray(c.contacts) && c.contacts[0]) ? c.contacts[0] : {};
-            rows.push([
-              ct.name || c.default_contact || "",
-              c.tax_id || "",
-              c.name || "",
-              c.phone || "",
-              c.fax || "",
-              ct.mobile || "",
-              ct.email || "",
-              c.address || "",
-              c.payment_terms || ""
-            ]);
+            const contacts = (Array.isArray(c.contacts) && c.contacts.length > 0)
+              ? c.contacts
+              : [{ name: c.default_contact || "", mobile: "", email: "" }];
+            contacts.forEach(ct => {
+              rows.push([
+                ct.name || c.default_contact || "",
+                c.tax_id || "",
+                c.name || "",
+                resolveContactField(ct, c, "phone"),
+                resolveContactField(ct, c, "fax"),
+                ct.mobile || "",
+                ct.email || "",
+                resolveContactField(ct, c, "address"),
+                c.payment_terms || ""
+              ]);
+            });
           });
           downloadRowsAsXlsx(`customers_backup_${activeSales}.xlsx`, "客戶資料", rows);
         } catch (err) {
@@ -26292,8 +26385,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜修正 Excel 圖片列偏移超界修復警告、小圖 QR Code 縮放至 A4 2 公分與文字折行裁切</span>
-        <span class="help-changelog-tag">最新版本・Excel OOXML 錨點防呆與列高自適應修復</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜實作客戶管理同公司多聯絡人獨立儲存電話、傳真與地址，並同步新建報價切換連動與備份匯出</span>
+        <span class="help-changelog-tag">最新版本・多聯絡人獨立欄位隔離與新建報價連動</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>同公司多位聯絡人修改電話、傳真或地址時會蓋掉全公司</strong>：實務上同一間客戶公司可能分屬不同廠區或部門（地址會加註單位、部門分機不同），原本系統僅將電話、傳真與地址存在公司層級，導致修改單一聯絡人時全公司所有聯絡人跟著一起變動。<br>
+          2. <strong>欄位歸屬規則正式化</strong>：依使用者規範確定「公司名稱」（改名自動建新公司）與「統一編號」（同公司統一連動）屬於公司共用；「電話」、「傳真」、「地址」以及「姓名」、「手機」、「Email」一律獨立歸屬於單一聯絡人。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>GEMINI.md</code>：新增【客戶管理多聯絡人欄位獨立鐵則】，明訂公司層級與聯絡人層級欄位歸屬及舊資料快照保護規範。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.4.4</code>；新增共用解析函式 <code>resolveContactField</code>；重構 <code>saveCustomerScoped</code> 於寫入前先替既有聯絡人保留原電話／傳真／地址快照、僅原地更新指定 <code>contact_index</code> 之獨立欄位；同步更新 <code>renderQuotationCustomersTable</code>（含列表搜尋、渲染與星號切換）、<code>selectCustomerInMgmtForm</code>、<code>applySelectedCustomerToQuoteUI</code>（電腦版與手機版切換聯絡人即時切換電話／傳真／地址）、<code>DELETE /api/quotation-customers/</code> 停用封存以及 <code>btnBatchExportCustomers</code> 逐位聯絡人備份匯出；更新本履歷。<br>
+          3. <code>web/index.html</code> 與 <code>web/sw.js</code>：同步更新資源快取參數 <code>?v=20261214_v1_4_4</code> 與 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.4.4</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>舊資料向下相容與防誤覆寫保護</strong>：在修改同公司任一位聯絡人前，程式會自動將當時公司層級的電話、傳真、地址先寫入其餘尚未獨立儲存的舊聯絡人作為快照，再更新目前編輯的那一位聯絡人；刻意清空某位聯絡人的傳真或電話時，<code>resolveContactField</code> 會以空字串回傳而不會錯誤回退為公司預設值。<br>
+          2. <strong>既有共用路徑保護</strong>：批次匯入客戶與歷史報價匯入傳入 <code>preserveExistingEmpty: true</code> 時，未提供電話／傳真／地址不會洗掉聯絡人既有獨立資料；切換業務身分與雲端隔離機制均維持不變。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 所有讀取聯絡人電話、傳真與地址的畫面與匯出功能，必須統一透過 <code>resolveContactField(ct, cust, fieldName)</code> 讀取，不可直接讀取 <code>cust.phone / cust.fax / cust.address</code>，否則會遺漏多聯絡人的獨立設定。<br>
+          2. 未來搬移至公司內網 SQL Server Express 時，聯絡人資料表（如 <code>customer_contacts</code>）須一併規劃納入 <code>phone</code>、<code>fax</code>、<code>address</code> 三個欄位，以維持每位聯絡人獨立儲存能力。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.4.3（2026-12-14）｜修正 Excel 圖片列偏移超界修復警告、小圖 QR Code 縮放至 A4 2 公分與文字折行裁切</span>
+        <span class="help-changelog-tag">歷史版本・Excel OOXML 錨點防呆與列高自適應修復</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

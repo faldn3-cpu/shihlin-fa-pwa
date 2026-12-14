@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.3.5";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-10 16:45:00";
-  const SYSTEM_APP_RELEASE_NOTES = "圖片草稿免費辨識新增手機翻拍螢幕去紗窗紋與局部背景漂白，並支援 PS 單位與「以上數量各N」批量數量解析";
+  const SYSTEM_APP_VERSION = "v1.3.6";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 11:30:00";
+  const SYSTEM_APP_RELEASE_NOTES = "列印圖檔改存大容量本機庫解決空間不足、新建報價自動清除產品附圖，且儲存報價後停留在原畫面";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -13895,6 +13895,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const detailCard = document.getElementById("customerDetailCard");
     if (detailCard) detailCard.classList.add("hidden");
 
+    quoteAttachedImages = [];
+    const imgUploaderEl = document.getElementById("quoteImageUploader");
+    if (imgUploaderEl) imgUploaderEl.value = "";
+    renderAttachedImagesPreview();
+
     updateDesktopBannerForRow(null);
     const defRows = getSafeDefaultQuoteRows();
     for (let i = 0; i < defRows; i++) {
@@ -17344,26 +17349,37 @@ document.addEventListener("DOMContentLoaded", () => {
     return `shihlin_quote_print_asset_v1__${kind}__${sales}`;
   }
 
-  // 安全讀取本機列印圖檔（僅允許 PNG/JPEG Data URL 且限制長度）
-  function loadQuotePrintAsset(kind) {
+  // 檢查列印圖檔 Data URL 是否為合法 PNG/JPEG 且未超過長度上限
+  function isValidQuotePrintAssetDataUrl(val) {
+    if (typeof val !== "string" || !val || val.length > 1500000) return false;
+    return val.startsWith("data:image/png;base64,") || val.startsWith("data:image/jpeg;base64,");
+  }
+
+  // 安全讀取本機列印圖檔（優先讀取大容量 IndexedDB，並相容舊 localStorage）
+  async function loadQuotePrintAsset(kind) {
     const key = getQuotePrintAssetKey(kind);
     if (!key) return "";
     try {
-      const val = localStorage.getItem(key) || "";
-      if (!val || val.length > 1500000) return "";
-      if (val.startsWith("data:image/png;base64,") || val.startsWith("data:image/jpeg;base64,")) {
-        return val;
+      const idbVal = await loadFromShihlinIdb(key);
+      if (isValidQuotePrintAssetDataUrl(idbVal)) {
+        return idbVal;
+      }
+    } catch (e) {}
+    try {
+      const lsVal = localStorage.getItem(key) || "";
+      if (isValidQuotePrintAssetDataUrl(lsVal)) {
+        return lsVal;
       }
     } catch (e) {}
     return "";
   }
 
   // 刷新報價參數「列印圖檔」分頁的三組預覽畫面
-  function renderQuotePrintAssetPreviews() {
-    ["logo", "stamp", "qrcode"].forEach(kind => {
+  async function renderQuotePrintAssetPreviews() {
+    for (const kind of ["logo", "stamp", "qrcode"]) {
       const img = document.getElementById(`qSetAssetPreview_${kind}`);
       const emptyEl = document.getElementById(`qSetAssetEmpty_${kind}`);
-      const dataUrl = loadQuotePrintAsset(kind);
+      const dataUrl = await loadQuotePrintAsset(kind);
       if (img && emptyEl) {
         if (dataUrl) {
           img.src = dataUrl;
@@ -17375,10 +17391,10 @@ document.addEventListener("DOMContentLoaded", () => {
           emptyEl.classList.remove("hidden");
         }
       }
-    });
+    }
   }
 
-  // 驗證並縮放上傳圖檔（限制 PNG/JPG/WEBP、<=2MB、長邊<=800px，僅存於本機瀏覽器）
+  // 驗證並縮放上傳圖檔（限制 PNG/JPG/WEBP、<=2MB、優先選用較小體積版本並存於大容量 IndexedDB）
   function saveQuotePrintAssetFromFile(kind, file) {
     if (!ALLOWED_PRINT_ASSET_KINDS.has(kind) || !file) return;
     const allowedTypes = ["image/png", "image/jpeg", "image/webp"];
@@ -17397,11 +17413,13 @@ document.addEventListener("DOMContentLoaded", () => {
     reader.onload = (evt) => {
       const rawUrl = String(evt.target?.result || "");
       const img = new Image();
-      img.onload = () => {
+      img.onload = async () => {
         try {
-          const maxSide = 800;
-          let targetW = img.naturalWidth || img.width || 1;
-          let targetH = img.naturalHeight || img.height || 1;
+          const origW = img.naturalWidth || img.width || 1;
+          const origH = img.naturalHeight || img.height || 1;
+          const maxSide = 480;
+          let targetW = origW;
+          let targetH = origH;
           if (Math.max(targetW, targetH) > maxSide) {
             const scale = maxSide / Math.max(targetW, targetH);
             targetW = Math.max(1, Math.round(targetW * scale));
@@ -17415,6 +17433,14 @@ document.addEventListener("DOMContentLoaded", () => {
           ctx.drawImage(img, 0, 0, targetW, targetH);
 
           let outUrl = canvas.toDataURL("image/png");
+          if (
+            (file.type === "image/png" || file.type === "image/jpeg") &&
+            Math.max(origW, origH) <= 800 &&
+            isValidQuotePrintAssetDataUrl(rawUrl) &&
+            rawUrl.length < outUrl.length
+          ) {
+            outUrl = rawUrl;
+          }
           if (outUrl.length > 1500000) {
             outUrl = canvas.toDataURL("image/jpeg", 0.85);
           }
@@ -17422,13 +17448,19 @@ document.addEventListener("DOMContentLoaded", () => {
             showAuthToast("圖檔壓縮後仍過大，請改用較小尺寸的圖片");
             return;
           }
-          try {
-            localStorage.setItem(key, outUrl);
-          } catch (storageErr) {
-            showAuthToast("瀏覽器儲存空間不足");
-            return;
+
+          const savedIdb = await saveToShihlinIdb(key, outUrl);
+          if (savedIdb) {
+            try { localStorage.removeItem(key); } catch (e) {}
+          } else {
+            try {
+              localStorage.setItem(key, outUrl);
+            } catch (storageErr) {
+              showAuthToast("瀏覽器儲存空間不足");
+              return;
+            }
           }
-          renderQuotePrintAssetPreviews();
+          await renderQuotePrintAssetPreviews();
           showAuthToast("已儲存列印圖檔");
         } catch (err) {
           showAuthToast("圖檔處理失敗，請重新選擇");
@@ -17441,7 +17473,7 @@ document.addEventListener("DOMContentLoaded", () => {
     reader.readAsDataURL(file);
   }
 
-  // 清除指定列印圖檔（含二次確認防誤觸）
+  // 清除指定列印圖檔（含二次確認防誤觸，同步清理 IndexedDB 與舊 localStorage）
   async function clearQuotePrintAsset(kind) {
     if (!ALLOWED_PRINT_ASSET_KINDS.has(kind)) return;
     const key = getQuotePrintAssetKey(kind);
@@ -17453,10 +17485,9 @@ document.addEventListener("DOMContentLoaded", () => {
       danger: true
     });
     if (!ok) return;
-    try {
-      localStorage.removeItem(key);
-    } catch (e) {}
-    renderQuotePrintAssetPreviews();
+    try { await saveToShihlinIdb(key, ""); } catch (e) {}
+    try { localStorage.removeItem(key); } catch (e) {}
+    await renderQuotePrintAssetPreviews();
     showAuthToast("已清除列印圖檔");
   }
 
@@ -17587,9 +17618,11 @@ document.addEventListener("DOMContentLoaded", () => {
       })
       .join("");
 
-    const logoUrl = loadQuotePrintAsset("logo");
-    const stampUrl = loadQuotePrintAsset("stamp");
-    const qrcodeUrl = loadQuotePrintAsset("qrcode");
+    const [logoUrl, stampUrl, qrcodeUrl] = await Promise.all([
+      loadQuotePrintAsset("logo"),
+      loadQuotePrintAsset("stamp"),
+      loadQuotePrintAsset("qrcode")
+    ]);
 
     const attachImgs = (Array.isArray(quoteAttachedImages) ? quoteAttachedImages : [])
       .map(x => String(x?.dataUrl || ""))
@@ -18714,6 +18747,16 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       const result = await resp.json();
       currentBaseQuoteNo = result.quote_no;
+      const savedMatch = String(result.quote_no || "").trim().match(/^(.*)-(\d+)-(?:Rev)?(\d+)$/i);
+      if (savedMatch) {
+        const prefixEl = document.getElementById("quotePrefixInput");
+        const seqEl = document.getElementById("quoteSeqInput");
+        const revEl = document.getElementById("quoteRevInput");
+        if (prefixEl) prefixEl.value = savedMatch[1];
+        if (seqEl) seqEl.value = String(parseInt(savedMatch[2], 10) || 1).padStart(3, "0");
+        if (revEl) revEl.value = String(parseInt(savedMatch[3], 10) || 0).padStart(2, "0");
+      }
+      updateQuoteNoPreview({ forceAuto: false, refreshSeq: false });
 
       const quoteNoModeEl = document.getElementById("quoteNoMode");
       const chkRememberEl = document.getElementById("chkRememberCustPrefix");
@@ -18764,7 +18807,6 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       showAuthToast(`已儲存報價單「${result.quote_no}」`);
-      switchQuoteSubTab("history");
     } catch (err) {
       console.error("儲存報價單失敗:", err);
       showAuthToast(`儲存失敗：${err.message}`);
@@ -24754,7 +24796,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (termsTxt) {
       termsTxt.value = quoteFinanceSettings.quote_terms || DEFAULT_QUOTE_TERMS_8_CLAUSES;
     }
-    renderQuotePrintAssetPreviews();
+    await renderQuotePrintAssetPreviews();
   }
 
   async function saveQuotationFinanceSettingsFromUI() {
@@ -25068,8 +25110,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-11）｜報價參數改名與頁籤排序、收合抬頭整合至頁籤列、列印 PDF 比照電腦版並新增列印圖檔設定</span>
-        <span class="help-changelog-tag">最新版本・操作動線統一與電腦版格式 PDF 列印</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜列印圖檔改存大容量本機庫、新建報價自動清附圖與儲存後停留在原畫面</span>
+        <span class="help-changelog-tag">最新版本・容量防爆優化與連續打單列印動線</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>列印圖檔寫入觸發 5MB 空間上限</strong>：原本 <code>localStorage</code> 已存有系統共用快取，加上畫布重繪 PNG 導致 104 KB 印章圖檔膨脹，造成第三張報價專用章跳出「瀏覽器儲存空間不足」。<br>
+          2. <strong>新建報價單殘留上一筆產品外觀圖</strong>：點擊「新建報價單」時未清空上一張單暫存的產品外觀圖，易發生跨單誤印。<br>
+          3. <strong>儲存報價後自動跳離編輯畫面</strong>：業務儲存報價單後常需立即按「列印 PDF」或「LINE 報價」，先前強制跳轉至報價清單造成操作中斷。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.3.6</code>；新增 <code>isValidQuotePrintAssetDataUrl</code>，將 <code>loadQuotePrintAsset</code>、<code>renderQuotePrintAssetPreviews</code>、<code>saveQuotePrintAssetFromFile</code>、<code>clearQuotePrintAsset</code> 改為優先讀寫既有 <code>IndexedDB</code>（<code>saveToShihlinIdb</code>／<code>loadFromShihlinIdb</code>）並自動釋放舊 <code>localStorage</code> 鍵值；將 <code>printQuoteAsDesktopPdf</code> 改以 <code>Promise.all</code> 平行非同步讀取三張列印圖檔；於 <code>resetQuotationEditor</code> 自動清空 <code>quoteAttachedImages</code> 與上傳選檔框；於 <code>saveFormalQuotation</code> 移除 <code>switchQuoteSubTab("history")</code> 並同步回填核發單號；更新本交接履歷。<br>
+          2. <code>web/index.html</code> 與 <code>web/sw.js</code>：同步更新資源快取參數至 <code>?v=20261214_v1_3_6</code> 與 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.3.6</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>小圖不膨脹與透明底保留</strong>：縮放上限調整為長邊 480px，若原圖為 800px 以內之合法 PNG／JPEG 且原檔 Data URL 較畫布輸出更小，直接保留原圖以免體積膨脹並維持印章透明背景。<br>
+          2. <strong>本機隔離與跨單零殘留</strong>：列印圖檔仍依業務帳號隔離存於本機，絕不上傳雲端或進入 GitHub；新建空白報價單強制清空附圖暫存，避免將前客戶產品圖誤印給下一位客戶；儲存後停留在原畫面並同步單號，不影響防覆蓋與增版機制。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. <code>loadQuotePrintAsset</code> 保留了舊 <code>localStorage</code> 回退讀取，故已於 v1.3.5 上傳之 Logo 與 QR Code 免重傳；日後重新上傳時會自動搬入 <code>IndexedDB</code> 並清除舊鍵值。<br>
+          2. 若使用者在停用 <code>IndexedDB</code> 之極端無痕瀏覽器下操作，<code>saveQuotePrintAssetFromFile</code> 會自動退回使用 <code>localStorage</code> 並於容量不足時提示。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.3.5（2026-12-11）｜報價參數改名與頁籤排序、收合抬頭整合至頁籤列、列印 PDF 比照電腦版並新增列印圖檔設定</span>
+        <span class="help-changelog-tag">歷史版本・操作動線統一與電腦版格式 PDF 列印</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

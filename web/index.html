@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261214_v1_4_4" />
+  <link rel="stylesheet" href="css/style.css?v=20261214_v1_4_5" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -1478,6 +1478,7 @@
               <option value="last_3m">前 3 個月</option>
               <option value="half_year">近半年</option>
               <option value="full_year">今年全年度</option>
+              <option value="ALL">全部期間</option>
             </select>
             <label class="pyside-checkbox-label hidden">
               <input type="checkbox" id="chkQuoteDashLatestOnly" checked>
@@ -1526,18 +1527,21 @@
               <div class="kpi-card-title">總報價</div>
               <div class="kpi-card-main" id="qDashKpiTotalCnt" style="color:#2980b9;">0 件</div>
               <div class="kpi-card-sub" id="qDashKpiTotalAmt">金額: 0 萬</div>
+              <div class="kpi-card-cmp is-flat" id="qDashKpiTotalCmp">較上期 --</div>
             </div>
             <div class="pyside-dash-kpi-card" id="dashKpiCardWon" data-kpi-filter="won" role="button" tabindex="0"
               title="點擊查看已成交報價單明細" style="cursor:pointer; border-left:5px solid #27ae60; transition:all 0.18s ease;">
               <div class="kpi-card-title">已成交</div>
               <div class="kpi-card-main" id="qDashKpiWonCnt" style="color:#27ae60;">0 件</div>
               <div class="kpi-card-sub" id="qDashKpiWonAmt">金額: 0 萬</div>
+              <div class="kpi-card-cmp is-flat" id="qDashKpiWonCmp">較上期 --</div>
             </div>
             <div class="pyside-dash-kpi-card" id="dashKpiCardLost" data-kpi-filter="lost" role="button" tabindex="0"
               title="點擊查看未成交/失注報價單明細" style="cursor:pointer; border-left:5px solid #c0392b; transition:all 0.18s ease;">
               <div class="kpi-card-title">未成交/失注</div>
               <div class="kpi-card-main" id="qDashKpiLostCnt" style="color:#c0392b;">0 件</div>
               <div class="kpi-card-sub" id="qDashKpiLostAmt">金額: 0 萬</div>
+              <div class="kpi-card-cmp is-flat" id="qDashKpiLostCmp">較上期 --</div>
             </div>
             <div class="pyside-dash-kpi-card" id="dashKpiCardPending" data-kpi-filter="pending" role="button"
               tabindex="0" title="點擊查看追蹤中報價單明細"
@@ -1545,12 +1549,67 @@
               <div class="kpi-card-title">追蹤中</div>
               <div class="kpi-card-main" id="qDashKpiPendingCnt" style="color:#f39c12;">0 件</div>
               <div class="kpi-card-sub" id="qDashKpiPendingAmt">金額: 0 萬</div>
+              <div class="kpi-card-cmp is-flat" id="qDashKpiPendingCmp">較上期 --</div>
             </div>
             <div class="pyside-dash-kpi-card" id="dashKpiCardRate" data-kpi-filter="all" role="button" tabindex="0"
               title="點擊查看報價轉換明細" style="cursor:pointer; border-left:5px solid #8e44ad; transition:all 0.18s ease;">
               <div class="kpi-card-title">報價轉換率</div>
               <div class="kpi-card-main" id="qDashKpiRateVal" style="color:#8e44ad;">0.0%</div>
               <div class="kpi-card-sub" id="qDashKpiRateSub">0/0 件</div>
+              <div class="kpi-card-cmp is-flat" id="qDashKpiRateCmp">較上期 --</div>
+            </div>
+          </div>
+
+          <!-- 4-2. 追蹤中帳齡分段與期間營運摘要（雙卡分區，乾淨留白易讀） -->
+          <div class="dash-health-strip">
+            <div class="dash-health-card">
+              <div class="dash-health-head">
+                <span class="dash-health-title">追蹤中帳齡分段</span>
+                <span id="qDashStaleRateBadge" class="dash-stale-badge is-ok">狀態未更新率：0.0%</span>
+              </div>
+              <div class="dash-health-metrics">
+                <div class="dash-hm-item">
+                  <div class="dash-hm-label">0～30 天</div>
+                  <div class="dash-hm-val" id="qDashAge0_30">0 件</div>
+                </div>
+                <div class="dash-hm-item">
+                  <div class="dash-hm-label">31～60 天</div>
+                  <div class="dash-hm-val" id="qDashAge31_60">0 件</div>
+                </div>
+                <div class="dash-hm-item">
+                  <div class="dash-hm-label">61～90 天</div>
+                  <div class="dash-hm-val" id="qDashAge61_90">0 件</div>
+                </div>
+                <div class="dash-hm-item">
+                  <div class="dash-hm-label">逾 90 天</div>
+                  <div class="dash-hm-val is-alert" id="qDashAge90Plus">0 件</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="dash-health-card">
+              <div class="dash-health-head">
+                <span class="dash-health-title">期間營運摘要</span>
+                <span id="qDashPeriodRangeTag" class="dash-period-tag">--</span>
+              </div>
+              <div class="dash-health-metrics">
+                <div class="dash-hm-item">
+                  <div class="dash-hm-label">平均單筆報價</div>
+                  <div class="dash-hm-val" id="qDashAvgQuoteAmt">$0</div>
+                </div>
+                <div class="dash-hm-item">
+                  <div class="dash-hm-label">平均成交週期</div>
+                  <div class="dash-hm-val" id="qDashAvgWinDays">-</div>
+                </div>
+                <div class="dash-hm-item">
+                  <div class="dash-hm-label">新客佔比</div>
+                  <div class="dash-hm-val" id="qDashNewCustRatio">0.0%</div>
+                </div>
+                <div class="dash-hm-item">
+                  <div class="dash-hm-label">平均改版次數</div>
+                  <div class="dash-hm-val" id="qDashAvgRevCount">0.0 次</div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -5205,13 +5264,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261214_v1_4_4"></script>
+  <script src="js/app.js?v=20261214_v1_4_5"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261214_v1_4_4')
+        navigator.serviceWorker.register('./sw.js?v=20261214_v1_4_5')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);
@@ -5223,6 +5282,7 @@
     }
   </script>
   <div id="quotePrintSheet" aria-hidden="true"></div>
+  <div id="dashPrintSheet" aria-hidden="true"></div>
 </body>
 
 </html>

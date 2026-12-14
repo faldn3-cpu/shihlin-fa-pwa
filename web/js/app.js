@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.4.4";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 14:50:00";
-  const SYSTEM_APP_RELEASE_NOTES = "實作客戶管理同公司多聯絡人獨立儲存電話、傳真與地址，修改單一聯絡人不再覆蓋其他聯絡人，並同步新建報價連動與備份匯出";
+  const SYSTEM_APP_VERSION = "v1.4.5";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 15:45:00";
+  const SYSTEM_APP_RELEASE_NOTES = "大數據分析全面依選定日期篩選，新增上期比較、追蹤中帳齡與狀態未更新率、逾 90 天沉睡客戶分級指導方針，並升級 5 工作表 Excel 與 3 頁 A4 PDF 月報";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -1910,83 +1910,269 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       }
 
-      // 5. 大數據戰略駕駛艙統計
+      // 5. 大數據戰略駕駛艙統計（全面支援選定期間、上期比較、追蹤中帳齡、真實失注原因與新舊客統計）
       if (pathname === "/api/quotation-dashboard" && upperMethod === "GET") {
         const rawSales = (params.get("sales_name") || "").trim();
         const latestOnly = params.get("latest_only") !== "false";
-        let list = (!rawSales || rawSales === "ALL") ? Object.values(store.quotations_by_sales).flat() : ensureQuoteBucket(store, rawSales);
-        list = list.filter(q => Number(q.is_deleted) === 0 && (!latestOnly || Number(q.is_latest) === 1));
+        const normDashYmd = (v) => String(v || "").trim().replace(/\//g, "-").slice(0, 10);
+        let startDate = normDashYmd(params.get("start_date"));
+        let endDate = normDashYmd(params.get("end_date"));
+        if (startDate && endDate && startDate > endDate) {
+          const tmp = startDate;
+          startDate = endDate;
+          endDate = tmp;
+        }
+        let prevStartDate = normDashYmd(params.get("prev_start_date"));
+        let prevEndDate = normDashYmd(params.get("prev_end_date"));
+        if (prevStartDate && prevEndDate && prevStartDate > prevEndDate) {
+          const tmp = prevStartDate;
+          prevStartDate = prevEndDate;
+          prevEndDate = tmp;
+        }
 
-        let totalCount = 0, ignoredCount = 0, wonCount = 0, lostCount = 0, pendingCount = 0;
-        let totalQuoted = 0, wonSum = 0, lostSum = 0, pendingSum = 0;
-        const custStats = new Map();
-        const projStats = new Map();
+        const rawList = (!rawSales || rawSales === "ALL") ? Object.values(store.quotations_by_sales).flat() : ensureQuoteBucket(store, rawSales);
+        const allValid = rawList.filter(q => Number(q.is_deleted) === 0 && (!latestOnly || Number(q.is_latest ?? 1) === 1));
+        const inDateRange = (q, s, e) => {
+          if (!s && !e) return true;
+          const qd = normDashYmd(q.quote_date);
+          if (!qd) return false;
+          if (s && qd < s) return false;
+          if (e && qd > e) return false;
+          return true;
+        };
 
-        list.forEach(r => {
-          const st = String(r.status || "追蹤中");
-          const isIgn = Number(r.is_ignored) === 1 || st === "不跟進" || st === "不計入";
-          if (isIgn) { ignoredCount += 1; return; }
-          const sub = Number(r.subtotal) || 0;
-          const wAmt = Number(r.won_amount) || 0;
-          const isW = Number(r.is_won) === 1 || st === "已成交";
-          const isL = Number(r.is_lost) === 1 || st === "已失注" || st === "未成交";
-          totalCount += 1;
-          totalQuoted += sub;
+        const curSubset = allValid.filter(q => inDateRange(q, startDate, endDate));
+        const prevSubset = (prevStartDate || prevEndDate) ? allValid.filter(q => inDateRange(q, prevStartDate, prevEndDate)) : [];
 
-          const cName = String(r.customer_name || "未命名客戶").trim();
-          const cs = custStats.get(cName) || { customer_name: cName, quote_count: 0, won_count: 0, total_quoted: 0, won_amount: 0, pending_amount: 0 };
-          cs.quote_count += 1;
-          cs.total_quoted += sub;
+        // 統計選定起始日之前曾報價之既有客戶（用於判斷本期新客佔比）
+        const priorCustSet = new Set();
+        if (startDate) {
+          rawList.forEach(q => {
+            if (Number(q.is_deleted) === 1) return;
+            const qd = normDashYmd(q.quote_date);
+            const cName = String(q.customer_name || "").trim();
+            if (cName && qd && qd < startDate) priorCustSet.add(cName);
+          });
+        }
 
-          const pType = String(r.project_type || "一次性專案").trim();
-          const ps = projStats.get(pType) || { project_type: pType, quote_count: 0, total_quoted: 0, won_amount: 0 };
-          ps.quote_count += 1;
-          ps.total_quoted += sub;
+        const nowMs = Date.now();
+        const endRefParsed = endDate ? Date.parse(`${endDate}T23:59:59`) : nowMs;
+        const agingRefMs = !isNaN(endRefParsed) ? Math.min(endRefParsed, nowMs) : nowMs;
 
-          if (isW) {
-            const actualW = wAmt > 0 ? wAmt : sub;
-            wonCount += 1; wonSum += actualW; cs.won_count += 1; cs.won_amount += actualW; ps.won_amount += actualW;
-          } else if (isL) {
-            lostCount += 1; lostSum += sub;
-          } else {
-            pendingCount += 1; pendingSum += sub; cs.pending_amount += sub;
-          }
-          custStats.set(cName, cs);
-          projStats.set(pType, ps);
-        });
+        const aggregatePeriod = (subset, priorSet) => {
+          let totalCount = 0, ignoredCount = 0, wonCount = 0, lostCount = 0, pendingCount = 0;
+          let totalQuoted = 0, wonSum = 0, lostSum = 0, pendingSum = 0;
+          let revSum = 0, winDaysSum = 0, winDaysCnt = 0;
+          let age0_30 = 0, age31_60 = 0, age61_90 = 0, age90Plus = 0;
+          const custStats = new Map();
+          const projStats = new Map();
+          const lostReasonStats = new Map();
+          const periodCustSet = new Set();
 
-        const topCusts = Array.from(custStats.values())
-          .sort((a, b) => (b.won_amount - a.won_amount) || (b.total_quoted - a.total_quoted))
-          .slice(0, 15)
-          .map(tc => ({ ...tc, win_rate_pct: tc.quote_count > 0 ? Number(((tc.won_count / tc.quote_count) * 100).toFixed(1)) : 0 }));
+          subset.forEach(r => {
+            const st = String(r.status || "追蹤中");
+            const isIgn = Number(r.is_ignored) === 1 || st === "不跟進" || st === "不計入";
+            if (isIgn) { ignoredCount += 1; return; }
+            const sub = Number(r.subtotal) || 0;
+            const wAmt = Number(r.won_amount) || 0;
+            const isW = Number(r.is_won) === 1 || st === "已成交";
+            const isL = Number(r.is_lost) === 1 || st === "已失注" || st === "未成交";
+            totalCount += 1;
+            totalQuoted += sub;
+
+            // 計算改版次數（由 revision 或單號尾碼推算）
+            let revNum = Number(r.revision);
+            if (!Number.isFinite(revNum) || revNum < 0) {
+              const parts = String(r.quote_no || "").split("-");
+              const tail = parts.length >= 3 ? parseInt(parts[parts.length - 1], 10) : 0;
+              revNum = Number.isFinite(tail) && tail >= 0 ? tail : 0;
+            }
+            revSum += revNum;
+
+            const cName = String(r.customer_name || "未命名客戶").trim();
+            if (cName && cName !== "未命名客戶") periodCustSet.add(cName);
+            const cs = custStats.get(cName) || {
+              customer_name: cName,
+              quote_count: 0,
+              won_count: 0,
+              lost_count: 0,
+              total_quoted: 0,
+              won_amount: 0,
+              lost_amount: 0,
+              pending_amount: 0,
+              won_quote_nos: [],
+              lost_quote_nos: []
+            };
+            cs.quote_count += 1;
+            cs.total_quoted += sub;
+
+            const pType = String(r.project_type || "一次性專案").trim();
+            const ps = projStats.get(pType) || { project_type: pType, quote_count: 0, won_count: 0, total_quoted: 0, won_amount: 0 };
+            ps.quote_count += 1;
+            ps.total_quoted += sub;
+
+            const qNoStr = String(r.quote_no || "").trim();
+            if (isW) {
+              const actualW = wAmt > 0 ? wAmt : sub;
+              wonCount += 1; wonSum += actualW;
+              cs.won_count += 1; cs.won_amount += actualW;
+              if (qNoStr) cs.won_quote_nos.push(qNoStr);
+              ps.won_count += 1; ps.won_amount += actualW;
+              const qMs = Date.parse(normDashYmd(r.quote_date));
+              const wMs = Date.parse(normDashYmd(r.won_date));
+              if (!isNaN(qMs) && !isNaN(wMs) && wMs >= qMs) {
+                winDaysSum += Math.round((wMs - qMs) / 86400000);
+                winDaysCnt += 1;
+              }
+            } else if (isL) {
+              lostCount += 1; lostSum += sub;
+              cs.lost_count += 1; cs.lost_amount += sub;
+              if (qNoStr) cs.lost_quote_nos.push(qNoStr);
+              let reasonText = String(r.lost_reason || "").trim();
+              if (!reasonText && Array.isArray(r.items)) {
+                const itemWithReason = r.items.find(it => String(it?.lost_reason || "").trim());
+                if (itemWithReason) reasonText = String(itemWithReason.lost_reason).trim();
+              }
+              if (!reasonText) reasonText = "未填寫原因";
+              const lr = lostReasonStats.get(reasonText) || { reason: reasonText, count: 0, amount: 0 };
+              lr.count += 1;
+              lr.amount += sub;
+              lostReasonStats.set(reasonText, lr);
+            } else {
+              pendingCount += 1; pendingSum += sub;
+              cs.pending_amount += sub;
+              const qMs = Date.parse(normDashYmd(r.quote_date));
+              const diffDays = isNaN(qMs) ? 0 : Math.max(0, Math.floor((agingRefMs - qMs) / 86400000));
+              if (diffDays <= 30) age0_30 += 1;
+              else if (diffDays <= 60) age31_60 += 1;
+              else if (diffDays <= 90) age61_90 += 1;
+              else age90Plus += 1;
+            }
+            custStats.set(cName, cs);
+            projStats.set(pType, ps);
+          });
+
+          let newCustCnt = 0;
+          let existCustCnt = 0;
+          periodCustSet.forEach(cn => {
+            if (startDate && priorSet.has(cn)) existCustCnt += 1;
+            else newCustCnt += 1;
+          });
+          const distinctCustCnt = newCustCnt + existCustCnt;
+
+          const allCusts = Array.from(custStats.values())
+            .sort((a, b) => (b.won_amount - a.won_amount) || (b.total_quoted - a.total_quoted))
+            .map(tc => ({
+              ...tc,
+              total_quoted: Math.round(tc.total_quoted),
+              won_amount: Math.round(tc.won_amount),
+              lost_amount: Math.round(tc.lost_amount),
+              pending_amount: Math.round(tc.pending_amount),
+              win_rate_pct: tc.quote_count > 0 ? Number(((tc.won_count / tc.quote_count) * 100).toFixed(1)) : 0
+            }));
+
+          const projList = Array.from(projStats.values())
+            .sort((a, b) => b.total_quoted - a.total_quoted)
+            .map(p => ({
+              ...p,
+              total_quoted: Math.round(p.total_quoted),
+              won_amount: Math.round(p.won_amount),
+              win_rate_pct: p.quote_count > 0 ? Number(((p.won_count / p.quote_count) * 100).toFixed(1)) : 0
+            }));
+
+          const lostReasons = Array.from(lostReasonStats.values())
+            .sort((a, b) => (b.count - a.count) || (b.amount - a.amount))
+            .map(lr => ({ ...lr, amount: Math.round(lr.amount) }));
+
+          return {
+            total_count: totalCount,
+            ignored_count: ignoredCount,
+            won_count: wonCount,
+            lost_count: lostCount,
+            pending_count: pendingCount,
+            total_quoted_amount: Math.round(totalQuoted),
+            won_amount: Math.round(wonSum),
+            lost_amount: Math.round(lostSum),
+            pending_amount: Math.round(pendingSum),
+            win_rate_count_pct: totalCount > 0 ? Number(((wonCount / totalCount) * 100).toFixed(1)) : 0,
+            win_rate_amount_pct: totalQuoted > 0 ? Number(((wonSum / totalQuoted) * 100).toFixed(1)) : 0,
+            avg_quote_amount: totalCount > 0 ? Math.round(totalQuoted / totalCount) : 0,
+            avg_won_amount: wonCount > 0 ? Math.round(wonSum / wonCount) : 0,
+            avg_win_days: winDaysCnt > 0 ? Number((winDaysSum / winDaysCnt).toFixed(1)) : null,
+            avg_revision_count: totalCount > 0 ? Number((revSum / totalCount).toFixed(2)) : 0,
+            new_customer_count: newCustCnt,
+            existing_customer_count: existCustCnt,
+            new_customer_ratio_pct: distinctCustCnt > 0 ? Number(((newCustCnt / distinctCustCnt) * 100).toFixed(1)) : 0,
+            pending_aging: {
+              d0_30: age0_30,
+              d31_60: age31_60,
+              d61_90: age61_90,
+              d90_plus: age90Plus,
+              stale_rate_pct: pendingCount > 0 ? Number(((age90Plus / pendingCount) * 100).toFixed(1)) : 0
+            },
+            lost_reasons: lostReasons,
+            top_customers: allCusts,
+            project_types: projList
+          };
+        };
+
+        const curAgg = aggregatePeriod(curSubset, priorCustSet);
+        let prevSummary = null;
+        if (prevStartDate && prevEndDate) {
+          const prevAgg = aggregatePeriod(prevSubset, new Set());
+          prevSummary = {
+            start_date: prevStartDate,
+            end_date: prevEndDate,
+            total_count: prevAgg.total_count,
+            total_quoted_amount: prevAgg.total_quoted_amount,
+            won_count: prevAgg.won_count,
+            won_amount: prevAgg.won_amount,
+            lost_count: prevAgg.lost_count,
+            lost_amount: prevAgg.lost_amount,
+            pending_count: prevAgg.pending_count,
+            pending_amount: prevAgg.pending_amount,
+            win_rate_count_pct: prevAgg.win_rate_count_pct
+          };
+        }
 
         return jsonResponse({
           sales_name: rawSales || "全體",
-          total_count: totalCount,
-          ignored_count: ignoredCount,
-          won_count: wonCount,
-          lost_count: lostCount,
-          pending_count: pendingCount,
-          total_quoted_amount: Math.round(totalQuoted),
-          won_amount: Math.round(wonSum),
-          lost_amount: Math.round(lostSum),
-          pending_amount: Math.round(pendingSum),
-          win_rate_count_pct: totalCount > 0 ? Number(((wonCount / totalCount) * 100).toFixed(1)) : 0,
-          win_rate_amount_pct: totalQuoted > 0 ? Number(((wonSum / totalQuoted) * 100).toFixed(1)) : 0,
-          top_customers: topCusts,
-          project_types: Array.from(projStats.values()).sort((a, b) => b.total_quoted - a.total_quoted)
+          start_date: startDate,
+          end_date: endDate,
+          ...curAgg,
+          prev_summary: prevSummary
         });
       }
 
-      // 6. 歷史單價分析
+      // 6. 歷史單價分析（新增選填 start_date／end_date／latest_only 供大數據分析依期間精準統計，不影響歷史單價頁既有查詢）
       if (pathname === "/api/price-analysis" && upperMethod === "GET") {
         const rawSales = (params.get("sales_name") || "").trim();
         const mk = (params.get("model_keyword") || "").trim().toLowerCase();
         const ck = (params.get("customer_keyword") || "").trim().toLowerCase();
-        const limit = parseInt(params.get("limit") || "100", 10) || 100;
+        const normPaYmd = (v) => String(v || "").trim().replace(/\//g, "-").slice(0, 10);
+        let startDate = normPaYmd(params.get("start_date"));
+        let endDate = normPaYmd(params.get("end_date"));
+        if (startDate && endDate && startDate > endDate) {
+          const tmp = startDate;
+          startDate = endDate;
+          endDate = tmp;
+        }
+        const latestOnly = params.get("latest_only") === "true";
+        const parsedLimit = parseInt(params.get("limit") || "100", 10);
+        const limit = Number.isFinite(parsedLimit) ? Math.min(50000, Math.max(1, parsedLimit)) : 100;
         const list = (!rawSales || rawSales === "ALL") ? Object.values(store.quotations_by_sales).flat() : ensureQuoteBucket(store, rawSales);
         const rows = [];
-        list.filter(q => Number(q.is_deleted) === 0).forEach(q => {
+        list.filter(q => {
+          if (Number(q.is_deleted) !== 0) return false;
+          if (latestOnly && Number(q.is_latest ?? 1) === 0) return false;
+          if (startDate || endDate) {
+            const qd = normPaYmd(q.quote_date);
+            if (!qd) return false;
+            if (startDate && qd < startDate) return false;
+            if (endDate && qd > endDate) return false;
+          }
+          return true;
+        }).forEach(q => {
           if (ck && !String(q.customer_name || "").toLowerCase().includes(ck)) return;
           (q.items || []).forEach(it => {
             if (it.model_no === "[小計]") return;
@@ -13849,7 +14035,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const btnDashExcel = document.getElementById("btnDashExportExcel");
     if (btnDashExcel) btnDashExcel.addEventListener("click", exportDashboardReportCsv);
     const btnDashPdf = document.getElementById("btnDashExportPdf");
-    if (btnDashPdf) btnDashPdf.addEventListener("click", () => window.print());
+    if (btnDashPdf) btnDashPdf.addEventListener("click", printDashboardPdfReport);
     setupDashboardDragHandles();
     setupDashboardKpiCardEvents();
 
@@ -23249,6 +23435,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   let p4DashDataCache = null;
   let p4DashQuotesCache = [];
+  let p4DashMetaCache = null;
   let selectedKpiDetailQuoteNo = "";
 
   // 格式化本地日期為 YYYY-MM-DD（避免時區偏差）
@@ -23257,6 +23444,121 @@ document.addEventListener("DOMContentLoaded", () => {
     const m = String(dateObj.getMonth() + 1).padStart(2, "0");
     const d = String(dateObj.getDate()).padStart(2, "0");
     return `${y}-${m}-${d}`;
+  }
+
+  // 將報價日期字串統一正規化為 YYYY-MM-DD
+  function normalizeQuoteYmd(val) {
+    const clean = String(val || "").trim().replace(/\//g, "-").slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(clean) ? clean : "";
+  }
+
+  // 依選定分析期間自動推算對應「上一期」日期區間（相容月底天數差異與防反轉）
+  function computePreviousDateRange(startYmd, endYmd, rangeCode = "custom") {
+    let s = normalizeQuoteYmd(startYmd);
+    let e = normalizeQuoteYmd(endYmd);
+    if (rangeCode === "ALL" || !s || !e) {
+      return { prevStart: "", prevEnd: "" };
+    }
+    if (s > e) {
+      const tmp = s;
+      s = e;
+      e = tmp;
+    }
+    const [sy, sm, sd] = s.split("-").map(Number);
+    const [ey, em, ed] = e.split("-").map(Number);
+
+    if (rangeCode === "full_year" || (sy === ey && sm === 1 && sd === 1 && em === 12 && ed === 31)) {
+      return { prevStart: `${sy - 1}-01-01`, prevEnd: `${sy - 1}-12-31` };
+    }
+
+    if (sd === 1 && sy === ey && sm === em) {
+      const prevMonthStart = new Date(sy, sm - 2, 1);
+      const py = prevMonthStart.getFullYear();
+      const pm = prevMonthStart.getMonth() + 1;
+      const curMonthLast = new Date(sy, sm, 0).getDate();
+      const prevMonthLast = new Date(py, pm, 0).getDate();
+      const prevEndDay = ed === curMonthLast ? prevMonthLast : Math.min(ed, prevMonthLast);
+      return {
+        prevStart: formatYmdDashLocal(new Date(py, pm - 1, 1)),
+        prevEnd: formatYmdDashLocal(new Date(py, pm - 1, prevEndDay))
+      };
+    }
+
+    const startDateObj = new Date(sy, sm - 1, sd);
+    const endDateObj = new Date(ey, em - 1, ed);
+    const spanDays = Math.max(1, Math.round((endDateObj - startDateObj) / 86400000) + 1);
+    const prevEndObj = new Date(sy, sm - 1, sd - 1);
+    const prevStartObj = new Date(prevEndObj.getFullYear(), prevEndObj.getMonth(), prevEndObj.getDate() - (spanDays - 1));
+    return {
+      prevStart: formatYmdDashLocal(prevStartObj),
+      prevEnd: formatYmdDashLocal(prevEndObj)
+    };
+  }
+
+  // 格式化「與上期比較」精簡純文字標籤
+  function formatPeriodDeltaText(curVal, prevVal, unitType = "pct", hasPrevRange = true, invertGood = false) {
+    if (!hasPrevRange) return { text: "全部歷史累計", cls: "is-flat" };
+    const cur = Number(curVal) || 0;
+    const prev = Number(prevVal) || 0;
+    if (unitType === "pp") {
+      const diff = Number((cur - prev).toFixed(1));
+      if (Math.abs(diff) < 0.05) return { text: "較上期 持平", cls: "is-flat" };
+      const sign = diff > 0 ? "+" : "";
+      const isGood = invertGood ? diff < 0 : diff > 0;
+      return { text: `較上期 ${sign}${diff.toFixed(1)}%`, cls: isGood ? "is-up" : "is-down" };
+    }
+    if (prev === 0 && cur === 0) return { text: "較上期 持平", cls: "is-flat" };
+    if (prev === 0 && cur > 0) return { text: "上期 0 (本期新增)", cls: invertGood ? "is-down" : "is-up" };
+    const pct = ((cur - prev) / prev) * 100;
+    if (Math.abs(pct) < 0.05) return { text: "較上期 持平", cls: "is-flat" };
+    const sign = pct > 0 ? "+" : "";
+    const isGood = invertGood ? pct < 0 : pct > 0;
+    return { text: `較上期 ${sign}${pct.toFixed(1)}%`, cls: isGood ? "is-up" : "is-down" };
+  }
+
+  // 依門檻產出「逾 90 天未報價客戶」風險分級與具體業務指導方針（重點大戶 >= 1,000 萬；中度預警：近三年 > 200 萬 且 <= 999.999 萬）
+  function buildChurnRiskGuidance(silentDays, totalAmt, recent3yAmt) {
+    const histTotal = Number(totalAmt) || 0;
+    const r3yTotal = Number(recent3yAmt) || 0;
+    const days = Number(silentDays) || 0;
+    if (histTotal >= 10000000) {
+      return {
+        level: "high",
+        priority: 1,
+        tag: "[極高風險・重點大戶]",
+        action: "歷史累計達千萬以上核心客戶，建議本週內主動致電或安排現場拜訪，確認近期擴廠／供應商動態並提供專案支援。"
+      };
+    }
+    if (r3yTotal > 2000000 && r3yTotal < 10000000) {
+      return {
+        level: "med",
+        priority: 2,
+        tag: "[中度預警・潛力追蹤]",
+        action: `近三年累計約 ${(r3yTotal / 10000).toFixed(1)} 萬，建議兩週內主動回訪並追蹤先前未成交案進度，避免轉向競品。`
+      };
+    }
+    if (days >= 365) {
+      return {
+        level: "low",
+        priority: 3,
+        tag: "[高度沉睡・重新確認]",
+        action: "已逾一年未詢價，建議電話確認採購窗口是否異動，寄送最新產品型錄重新破冰。"
+      };
+    }
+    if (days >= 180) {
+      return {
+        level: "low",
+        priority: 4,
+        tag: "[一般沉睡・定期回訪]",
+        action: "建議近期透過電話或 LINE 關懷近況，詢問既有機台備品維護或新年度採購預算。"
+      };
+    }
+    return {
+      level: "low",
+      priority: 5,
+      tag: "[輕度沉睡・例行關懷]",
+      action: "建議發送問候訊息或提供新產品／交期資訊，維持聯繫熱度並掌握下波需求。"
+    };
   }
 
   // 對標電腦版 _QuotationApp gui_dashboard.py 快速區間邏輯
@@ -23370,7 +23672,10 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     const totalAmt = filtered.reduce((acc, q) => acc + (Number(q.subtotal) || 0), 0);
-    if (titleEl) titleEl.textContent = titleText;
+    const periodLabel = p4DashMetaCache && p4DashMetaCache.startDate && p4DashMetaCache.endDate
+      ? `（${p4DashMetaCache.startDate.replace(/-/g, "/")} ~ ${p4DashMetaCache.endDate.replace(/-/g, "/")}）`
+      : "";
+    if (titleEl) titleEl.textContent = `${titleText}${periodLabel}`;
     if (countEl) countEl.textContent = `共 ${filtered.length} 筆`;
     if (totalAmtEl) totalAmtEl.textContent = `總金額(未稅): $${Math.round(totalAmt).toLocaleString()}`;
 
@@ -23494,11 +23799,48 @@ document.addEventListener("DOMContentLoaded", () => {
   async function loadQuotationDashboard() {
     const activeSales = getActiveSalesName();
     const latestOnly = document.getElementById("chkQuoteDashLatestOnly")?.checked !== false;
+    const sInput = document.getElementById("dashStartDate");
+    const eInput = document.getElementById("dashEndDate");
+    const quickRangeSel = document.getElementById("dashQuickRangeSelect");
+    const quickRangeVal = quickRangeSel?.value || "this_month";
+
+    if (sInput && eInput && (!sInput.value || !eInput.value)) {
+      applyDashboardQuickDateRange(quickRangeVal);
+    }
+    let startDate = normalizeQuoteYmd(sInput?.value);
+    let endDate = normalizeQuoteYmd(eInput?.value);
+    if (startDate && endDate && startDate > endDate) {
+      const tmp = startDate;
+      startDate = endDate;
+      endDate = tmp;
+      if (sInput) sInput.value = startDate;
+      if (eInput) eInput.value = endDate;
+      syncDesktopDateButtons();
+    }
+    const { prevStart, prevEnd } = computePreviousDateRange(startDate, endDate, quickRangeVal);
+
     try {
+      const dashParams = new URLSearchParams({
+        sales_name: activeSales,
+        latest_only: String(latestOnly)
+      });
+      if (startDate) dashParams.set("start_date", startDate);
+      if (endDate) dashParams.set("end_date", endDate);
+      if (prevStart) dashParams.set("prev_start_date", prevStart);
+      if (prevEnd) dashParams.set("prev_end_date", prevEnd);
+
+      const paParams = new URLSearchParams({
+        sales_name: activeSales,
+        latest_only: String(latestOnly),
+        limit: "50000"
+      });
+      if (startDate) paParams.set("start_date", startDate);
+      if (endDate) paParams.set("end_date", endDate);
+
       const [rDash, rQuotes, rAnalysis] = await Promise.all([
-        fetch(`/api/quotation-dashboard?sales_name=${encodeURIComponent(activeSales)}&latest_only=${latestOnly}`),
+        fetch(`/api/quotation-dashboard?${dashParams.toString()}`),
         fetch(`/api/quotations?sales_name=${encodeURIComponent(activeSales)}&include_deleted=false&limit=5000`),
-        fetch(`/api/price-analysis?sales_name=${encodeURIComponent(activeSales)}`)
+        fetch(`/api/price-analysis?${paParams.toString()}`)
       ]);
       if (!rDash.ok) throw new Error("讀取大數據統計失敗");
       const d = await rDash.json();
@@ -23506,15 +23848,27 @@ document.addEventListener("DOMContentLoaded", () => {
       const priceRecsRaw = rAnalysis.ok ? await rAnalysis.json() : [];
       const priceRecs = Array.isArray(priceRecsRaw) ? priceRecsRaw : (priceRecsRaw.records || []);
 
-      p4DashDataCache = d;
-      p4DashQuotesCache = (allQuotes || []).filter(q => {
+      const isInSelectedPeriod = (q) => {
+        if (!startDate && !endDate) return true;
+        const qd = normalizeQuoteYmd(q.quote_date);
+        if (!qd) return false;
+        if (startDate && qd < startDate) return false;
+        if (endDate && qd > endDate) return false;
+        return true;
+      };
+
+      const periodQuotes = (allQuotes || []).filter(q => {
         if (Number(q.is_deleted) === 1) return false;
         if (latestOnly && Number(q.is_latest ?? 1) === 0) return false;
+        if (!isInSelectedPeriod(q)) return false;
         const st = String(q.status || "追蹤中");
         const isIgn = Number(q.is_ignored) === 1 || st === "不跟進" || st === "不計入";
         if (isIgn) return false;
         return true;
       });
+
+      p4DashDataCache = d;
+      p4DashQuotesCache = periodQuotes;
 
       // 1. 保持舊隱藏相容節點更新
       const elTotalQuoted = document.getElementById("qDashTotalQuoted");
@@ -23534,13 +23888,13 @@ document.addEventListener("DOMContentLoaded", () => {
       if (elPendingAmt) elPendingAmt.textContent = `$ ${Number(d.pending_amount || 0).toLocaleString()}`;
       if (elPendingCnt) elPendingCnt.textContent = `追蹤中：${d.pending_count || 0} 筆`;
 
-      // 2. 更新 5 張頂部彩色邊框 KPI 卡片 (對應截圖 4)
+      // 2. 更新 5 張彩色邊框 KPI 卡片與上期比較
       const totalCnt = Number(d.total_count || 0);
       const totalWan = (Number(d.total_quoted_amount || 0) / 10000).toFixed(1);
       const wonCnt = Number(d.won_count || 0);
       const wonWan = (Number(d.won_amount || 0) / 10000).toFixed(1);
       const lostCnt = Number(d.lost_count || 0);
-      const lostAmtVal = Math.max(0, Number(d.total_quoted_amount || 0) - Number(d.won_amount || 0) - Number(d.pending_amount || 0));
+      const lostAmtVal = Number(d.lost_amount || 0);
       const lostWan = (lostAmtVal / 10000).toFixed(1);
       const pendCnt = Number(d.pending_count || 0);
       const pendWan = (Number(d.pending_amount || 0) / 10000).toFixed(1);
@@ -23550,6 +23904,13 @@ document.addEventListener("DOMContentLoaded", () => {
         const el = document.getElementById(id);
         if (el) el.textContent = txt;
       };
+      const setCmp = (id, deltaObj) => {
+        const el = document.getElementById(id);
+        if (!el || !deltaObj) return;
+        el.textContent = deltaObj.text;
+        el.className = `kpi-card-cmp ${deltaObj.cls}`;
+      };
+
       setTxt("qDashKpiTotalCnt", `${totalCnt} 件`);
       setTxt("qDashKpiTotalAmt", `金額: ${totalWan} 萬`);
       setTxt("qDashKpiWonCnt", `${wonCnt} 件`);
@@ -23559,40 +23920,72 @@ document.addEventListener("DOMContentLoaded", () => {
       setTxt("qDashKpiPendingCnt", `${pendCnt} 件`);
       setTxt("qDashKpiPendingAmt", `金額: ${pendWan} 萬`);
       setTxt("qDashKpiRateVal", `${rateCntPct}%`);
-      setTxt("qDashKpiRateSub", `${wonCnt}/${Math.max(1, totalCnt)} 件`);
+      setTxt("qDashKpiRateSub", `${wonCnt}/${totalCnt} 件`);
 
-      // 3. 待跟進區 (發出 30 天內未回報)
+      const prev = d.prev_summary || null;
+      const hasPrev = Boolean(prev && prev.start_date && prev.end_date);
+      const cmpTotal = formatPeriodDeltaText(totalCnt, prev?.total_count || 0, "pct", hasPrev, false);
+      const cmpWon = formatPeriodDeltaText(Number(d.won_amount || 0), prev?.won_amount || 0, "pct", hasPrev, false);
+      const cmpLost = formatPeriodDeltaText(lostAmtVal, prev?.lost_amount || 0, "pct", hasPrev, true);
+      const cmpPend = formatPeriodDeltaText(pendCnt, prev?.pending_count || 0, "pct", hasPrev, false);
+      const cmpRate = formatPeriodDeltaText(Number(d.win_rate_count_pct || 0), prev?.win_rate_count_pct || 0, "pp", hasPrev, false);
+      setCmp("qDashKpiTotalCmp", cmpTotal);
+      setCmp("qDashKpiWonCmp", cmpWon);
+      setCmp("qDashKpiLostCmp", cmpLost);
+      setCmp("qDashKpiPendingCmp", cmpPend);
+      setCmp("qDashKpiRateCmp", cmpRate);
+
+      // 2-2. 更新追蹤中帳齡分段與期間營運摘要（雙卡簡潔呈現）
+      const aging = d.pending_aging || { d0_30: 0, d31_60: 0, d61_90: 0, d90_plus: 0, stale_rate_pct: 0 };
+      setTxt("qDashAge0_30", `${aging.d0_30} 件`);
+      setTxt("qDashAge31_60", `${aging.d31_60} 件`);
+      setTxt("qDashAge61_90", `${aging.d61_90} 件`);
+      setTxt("qDashAge90Plus", `${aging.d90_plus} 件`);
+      const staleBadge = document.getElementById("qDashStaleRateBadge");
+      if (staleBadge) {
+        const stalePct = Number(aging.stale_rate_pct || 0);
+        staleBadge.textContent = `狀態未更新率：${stalePct.toFixed(1)}%`;
+        staleBadge.className = `dash-stale-badge ${stalePct >= 30 ? "is-warn" : "is-ok"}`;
+      }
+      const periodTagText = (startDate && endDate)
+        ? `${startDate.replace(/-/g, "/")} ~ ${endDate.replace(/-/g, "/")}`
+        : "全部期間";
+      setTxt("qDashPeriodRangeTag", periodTagText);
+      setTxt("qDashAvgQuoteAmt", `$${Math.round(Number(d.avg_quote_amount || 0)).toLocaleString()}`);
+      setTxt("qDashAvgWinDays", d.avg_win_days !== null && d.avg_win_days !== undefined ? `${d.avg_win_days} 天` : "-");
+      setTxt("qDashNewCustRatio", `${Number(d.new_customer_ratio_pct || 0).toFixed(1)}%`);
+      setTxt("qDashAvgRevCount", `${Number(d.avg_revision_count || 0).toFixed(1)} 次`);
+
+      // 3. 待跟進區（嚴格依選定期間內尚未回報之追蹤中案件呈現）
       const nowMs = Date.now();
-      const followups = (allQuotes || []).filter(q => {
-        if (q.is_deleted === 1) return false;
-        const st = q.status || "追蹤中";
-        if (st !== "追蹤中" && st !== "報價中") return false;
-        const qDateMs = Date.parse(String(q.quote_date || "").replace(/\//g, "-"));
-        if (isNaN(qDateMs)) return true;
-        const diffDays = Math.floor((nowMs - qDateMs) / 86400000);
-        return diffDays >= 0 && diffDays <= 30;
-      });
+      const followups = periodQuotes.filter(q => {
+        const st = String(q.status || "追蹤中");
+        return st === "追蹤中" || st === "報價中";
+      }).sort((a, b) => (Number(b.subtotal) || 0) - (Number(a.subtotal) || 0));
 
-      setTxt("lblDashFollowupLegend", `待跟進區 (發出 30 天內未回報 : ${followups.length} 筆)`);
+      setTxt("lblDashFollowupLegend", `待跟進區（選定期間內未回報：${followups.length} 筆）`);
       const followupBody = document.getElementById("dashFollowupTableBody");
       if (followupBody) {
         if (followups.length === 0) {
-          followupBody.innerHTML = `<tr><td colspan="8" style="padding:18px; text-align:center; color:#7f8c8d;">目前無 30 天內待跟進之未回報單據</td></tr>`;
+          followupBody.innerHTML = `<tr><td colspan="8" style="padding:18px; text-align:center; color:#7f8c8d;">選定期間內無未回報之待跟進報價單</td></tr>`;
         } else {
           followupBody.innerHTML = followups.map((q, idx) => {
             const { baseNo } = splitQuoteNoAndRev(q.quote_no, q.revision);
-            const qDateMs = Date.parse(String(q.quote_date || "").replace(/\//g, "-"));
+            const qDateMs = Date.parse(normalizeQuoteYmd(q.quote_date));
             const days = isNaN(qDateMs) ? 0 : Math.max(0, Math.floor((nowMs - qDateMs) / 86400000));
             const matchedC = (customersCache || []).find(c => c.name === q.customer_name) || {};
-            const primaryCt = (Array.isArray(matchedC.contacts) && matchedC.contacts[0]) || {};
+            const matchedCt = (Array.isArray(matchedC.contacts)
+              ? matchedC.contacts.find(ct => String(ct.name || "").trim() === String(q.contact_name || "").trim())
+              : null) || (Array.isArray(matchedC.contacts) && matchedC.contacts[0]) || {};
+            const dispPhone = q.phone || resolveContactField(matchedCt, matchedC, "phone");
             return `
               <tr data-quoteno="${escapeHtml(q.quote_no)}" style="cursor:pointer;" title="雙擊載入此報價單">
                 <td class="col-idx">${idx + 1}</td>
                 <td style="text-align:center; font-weight:600;">${escapeHtml(baseNo)}</td>
                 <td>${escapeHtml(q.customer_name || "")}</td>
                 <td style="text-align:center;">${escapeHtml(q.contact_name || matchedC.default_contact || "")}</td>
-                <td style="text-align:center; font-family:Consolas, monospace;">${escapeHtml(q.phone || matchedC.phone || "")}</td>
-                <td style="text-align:center; font-family:Consolas, monospace;">${escapeHtml(primaryCt.mobile || "")}</td>
+                <td style="text-align:center; font-family:Consolas, monospace;">${escapeHtml(dispPhone || "")}</td>
+                <td style="text-align:center; font-family:Consolas, monospace;">${escapeHtml(matchedCt.mobile || "")}</td>
                 <td style="text-align:center; font-family:Consolas, monospace;">${escapeHtml(q.quote_date || "")}</td>
                 <td style="text-align:center; color:#e67e22; font-weight:700;">${days} 天</td>
               </tr>
@@ -23604,13 +23997,13 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       }
 
-      // 4. 2x2 表格：最常報價客戶、成交貢獻排行、未成交(失注)客戶、熱門報價產品
-      const topCusts = d.top_customers || [];
+      // 4. 2x2 排行榜（全面依選定期間統計）
+      const topCusts = Array.isArray(d.top_customers) ? d.top_customers : [];
       const freqBody = document.getElementById("dashTopFreqCustBody");
       if (freqBody) {
-        const sortedFreq = [...topCusts].sort((a, b) => Number(b.quote_count || 0) - Number(a.quote_count || 0)).slice(0, 10);
+        const sortedFreq = [...topCusts].sort((a, b) => (Number(b.quote_count || 0) - Number(a.quote_count || 0)) || (Number(b.total_quoted || 0) - Number(a.total_quoted || 0))).slice(0, 10);
         freqBody.innerHTML = sortedFreq.length === 0
-          ? `<tr><td colspan="5" style="text-align:center; padding:14px; color:#95a5a6;">尚無統計資料</td></tr>`
+          ? `<tr><td colspan="5" style="text-align:center; padding:14px; color:#95a5a6;">選定期間內尚無報價統計資料</td></tr>`
           : sortedFreq.map((c, i) => `
               <tr>
                 <td class="col-idx">${i + 1}</td>
@@ -23622,119 +24015,166 @@ document.addEventListener("DOMContentLoaded", () => {
             `).join("");
       }
 
+      const formatRefList = (nos) => {
+        if (!Array.isArray(nos) || nos.length === 0) return "-";
+        const firstNo = splitQuoteNoAndRev(nos[0]).baseNo || nos[0];
+        return nos.length > 1 ? `${firstNo} 等 ${nos.length} 筆` : firstNo;
+      };
+
       const wonCustBody = document.getElementById("dashTopWonCustBody");
       if (wonCustBody) {
         const sortedWon = [...topCusts].filter(c => Number(c.won_amount || 0) > 0).sort((a, b) => Number(b.won_amount || 0) - Number(a.won_amount || 0)).slice(0, 10);
         wonCustBody.innerHTML = sortedWon.length === 0
-          ? `<tr><td colspan="4" style="text-align:center; padding:14px; color:#95a5a6;">尚無成交客戶資料</td></tr>`
+          ? `<tr><td colspan="4" style="text-align:center; padding:14px; color:#95a5a6;">選定期間內尚無成交客戶資料</td></tr>`
           : sortedWon.map((c, i) => `
               <tr>
                 <td class="col-idx">${i + 1}</td>
                 <td>${escapeHtml(c.customer_name)}</td>
                 <td style="text-align:right; font-family:Consolas, monospace; color:#27ae60; font-weight:700;">$${Number(c.won_amount || 0).toLocaleString()}</td>
-                <td style="text-align:center;">${Math.max(1, Math.round((Number(c.win_rate_pct || 0) / 100) * Number(c.quote_count || 1)))}</td>
+                <td style="text-align:center; font-family:Consolas, monospace;">${escapeHtml(formatRefList(c.won_quote_nos))}</td>
               </tr>
             `).join("");
       }
 
       const lostCustBody = document.getElementById("dashTopLostCustBody");
       if (lostCustBody) {
-        const lostList = [...topCusts].map(c => {
-          const lostA = Math.max(0, Number(c.total_quoted || 0) - Number(c.won_amount || 0) - Number(c.pending_amount || 0));
-          return { ...c, lost_amount: lostA };
-        }).filter(c => c.lost_amount > 0).sort((a, b) => b.lost_amount - a.lost_amount).slice(0, 10);
+        const lostList = [...topCusts]
+          .filter(c => Number(c.lost_amount || 0) > 0)
+          .sort((a, b) => Number(b.lost_amount || 0) - Number(a.lost_amount || 0))
+          .slice(0, 10);
 
         lostCustBody.innerHTML = lostList.length === 0
-          ? `<tr><td colspan="4" style="text-align:center; padding:14px; color:#95a5a6;">尚無失注客戶紀錄</td></tr>`
-          : lostList.map((c, i) => {
-              const matchedLost = (allQuotes || []).filter(q => q.customer_name === c.customer_name && (q.status === "已失注" || q.is_lost === 1));
-              const lostRef = matchedLost.length > 0 ? matchedLost[0].quote_no : "1 筆";
-              return `
-                <tr>
-                  <td class="col-idx">${i + 1}</td>
-                  <td>${escapeHtml(c.customer_name)}</td>
-                  <td style="text-align:right; font-family:Consolas, monospace; color:#e74c3c; font-weight:700;">$${c.lost_amount.toLocaleString()}</td>
-                  <td style="text-align:center;">${escapeHtml(lostRef)}</td>
-                </tr>
-              `;
-            }).join("");
+          ? `<tr><td colspan="4" style="text-align:center; padding:14px; color:#95a5a6;">選定期間內尚無失注客戶紀錄</td></tr>`
+          : lostList.map((c, i) => `
+              <tr>
+                <td class="col-idx">${i + 1}</td>
+                <td>${escapeHtml(c.customer_name)}</td>
+                <td style="text-align:right; font-family:Consolas, monospace; color:#e74c3c; font-weight:700;">$${Number(c.lost_amount || 0).toLocaleString()}</td>
+                <td style="text-align:center; font-family:Consolas, monospace;">${escapeHtml(formatRefList(c.lost_quote_nos))}</td>
+              </tr>
+            `).join("");
       }
+
+      const itemMap = new Map();
+      priceRecs.forEach(r => {
+        const m = String(r.model_no || "").trim();
+        if (!m) return;
+        const prevItem = itemMap.get(m) || { model_no: m, count: 0, total_qty: 0, disc_sum: 0, disc_cnt: 0 };
+        prevItem.count += 1;
+        prevItem.total_qty += Number(r.quantity || 1);
+        const dp = Number(r.dealer_price || 0);
+        const disc = Number(r.discount_pct || 0);
+        if (dp > 0 && disc > 0) {
+          const pctVal = disc <= 2 ? disc * 100 : disc;
+          prevItem.disc_sum += pctVal;
+          prevItem.disc_cnt += 1;
+        }
+        itemMap.set(m, prevItem);
+      });
+      const sortedItems = Array.from(itemMap.values())
+        .sort((a, b) => (b.count - a.count) || (b.total_qty - a.total_qty))
+        .slice(0, 10)
+        .map(it => ({
+          ...it,
+          avg_discount_text: it.disc_cnt > 0 ? `${(it.disc_sum / it.disc_cnt).toFixed(1)}%` : "-"
+        }));
 
       const topItemsBody = document.getElementById("dashTopItemsBody");
       if (topItemsBody) {
-        const itemMap = new Map();
-        priceRecs.forEach(r => {
-          const m = String(r.model_no || "").trim();
-          if (!m) return;
-          const prev = itemMap.get(m) || { model_no: m, count: 0, total_qty: 0 };
-          prev.count += 1;
-          prev.total_qty += Number(r.quantity || 1);
-          itemMap.set(m, prev);
-        });
-        const sortedItems = Array.from(itemMap.values()).sort((a, b) => b.count - a.count).slice(0, 10);
         topItemsBody.innerHTML = sortedItems.length === 0
-          ? `<tr><td colspan="4" style="text-align:center; padding:14px; color:#95a5a6;">尚無產品明細統計</td></tr>`
+          ? `<tr><td colspan="4" style="text-align:center; padding:14px; color:#95a5a6;">選定期間內尚無產品明細統計</td></tr>`
           : sortedItems.map((it, i) => `
               <tr>
                 <td class="col-idx">${i + 1}</td>
                 <td style="font-weight:600;">${escapeHtml(it.model_no)}</td>
                 <td style="text-align:center; color:#2980b9; font-weight:700;">${it.count}</td>
-                <td style="text-align:right; font-family:Consolas, monospace;">${it.total_qty.toLocaleString()}</td>
+                <td style="text-align:right; font-family:Consolas, monospace;">${escapeHtml(it.avg_discount_text)}</td>
               </tr>
             `).join("");
       }
 
-      // 5. 圖表區 (甜甜圈圖、失注原因橫條圖、月度趨勢折線圖)
-      renderDashboardChartsSvg(d, allQuotes);
+      // 5. 圖表區（甜甜圈圖、真實失注原因橫條圖、單月按日／跨月按月趨勢折線圖）
+      const chartSvgs = renderDashboardChartsSvg(d, periodQuotes, startDate, endDate);
 
-      // 6. 沉睡客戶流失預警雷達 (>90 天未再詢價)
+      // 6. 逾 90 天未報價客戶提醒（以選定結束日為基準回溯，修正欄位對應並提供分級指導方針）
+      const cutoffYmd = endDate || formatYmdDashLocal(new Date());
+      const cutoffMs = Date.parse(`${cutoffYmd}T23:59:59`);
+      const refCutoffMs = isNaN(cutoffMs) ? nowMs : cutoffMs;
+      const threeYearsAgoDate = new Date(refCutoffMs);
+      threeYearsAgoDate.setFullYear(threeYearsAgoDate.getFullYear() - 3);
+      const threeYearsCutoffYmd = formatYmdDashLocal(threeYearsAgoDate);
+
+      const custLastMap = new Map();
+      (allQuotes || []).forEach(q => {
+        if (Number(q.is_deleted) === 1) return;
+        if (latestOnly && Number(q.is_latest ?? 1) === 0) return;
+        const cName = String(q.customer_name || "").trim();
+        if (!cName) return;
+        const qd = normalizeQuoteYmd(q.quote_date);
+        if (!qd || qd > cutoffYmd) return;
+        const cur = custLastMap.get(cName) || {
+          customer_name: cName,
+          last_date: "",
+          count: 0,
+          total_amt: 0,
+          recent_3y_amt: 0
+        };
+        const sub = Number(q.subtotal || 0);
+        cur.count += 1;
+        cur.total_amt += sub;
+        if (qd >= threeYearsCutoffYmd) cur.recent_3y_amt += sub;
+        if (!cur.last_date || qd > cur.last_date) cur.last_date = qd;
+        custLastMap.set(cName, cur);
+      });
+
+      const churnList = Array.from(custLastMap.values()).map(c => {
+        const ms = Date.parse(c.last_date);
+        const silentDays = isNaN(ms) ? 0 : Math.floor((refCutoffMs - ms) / 86400000);
+        const guidance = buildChurnRiskGuidance(silentDays, c.total_amt, c.recent_3y_amt);
+        return { ...c, silentDays, guidance };
+      }).filter(c => c.silentDays > 90).sort((a, b) => (a.guidance.priority - b.guidance.priority) || (b.total_amt - a.total_amt) || (b.silentDays - a.silentDays));
+
       const churnBody = document.getElementById("dashChurnTableBody");
       if (churnBody) {
-        const custLastMap = new Map();
-        (allQuotes || []).forEach(q => {
-          if (!q.customer_name) return;
-          const cur = custLastMap.get(q.customer_name) || {
-            customer_name: q.customer_name,
-            last_date: "",
-            count: 0,
-            total_amt: 0
-          };
-          cur.count += 1;
-          cur.total_amt += Number(q.subtotal || 0);
-          const qd = String(q.quote_date || "").replace(/\//g, "-");
-          if (!cur.last_date || qd > cur.last_date) cur.last_date = qd;
-          custLastMap.set(q.customer_name, cur);
-        });
-
-        const churnList = Array.from(custLastMap.values()).map(c => {
-          const ms = Date.parse(c.last_date);
-          const silentDays = isNaN(ms) ? 0 : Math.floor((nowMs - ms) / 86400000);
-          return { ...c, silentDays };
-        }).filter(c => c.silentDays > 90).sort((a, b) => b.silentDays - a.silentDays);
-
         churnBody.innerHTML = churnList.length === 0
-          ? `<tr><td colspan="7" style="text-align:center; padding:16px; color:#7f8c8d;">太棒了！目前無超過 90 天未詢價之沉睡流失預警客戶</td></tr>`
-          : churnList.map((c, i) => {
-              const matchedC = (customersCache || []).find(x => x.name === c.customer_name) || {};
-              return `
-                <tr>
-                  <td class="col-idx">${i + 1}</td>
-                  <td style="font-weight:600;">${escapeHtml(c.customer_name)}</td>
-                  <td style="text-align:center;">${escapeHtml(matchedC.default_contact || "-")}</td>
-                  <td style="text-align:center; font-family:Consolas, monospace;">${escapeHtml(matchedC.phone || "-")}</td>
-                  <td style="text-align:center; font-family:Consolas, monospace;">${escapeHtml(c.last_date)}</td>
-                  <td style="text-align:center; color:#c0392b; font-weight:700;">${c.silentDays} 天</td>
-                  <td style="text-align:right; font-family:Consolas, monospace;">${c.count} 次 / $${c.total_amt.toLocaleString()}</td>
-                </tr>
-              `;
-            }).join("");
+          ? `<tr><td colspan="7" style="text-align:center; padding:16px; color:#7f8c8d;">目前截至選定日期無超過 90 天未報價之沉睡客戶</td></tr>`
+          : churnList.map((c, i) => `
+              <tr>
+                <td class="col-idx">${i + 1}</td>
+                <td style="font-weight:600;">${escapeHtml(c.customer_name)}</td>
+                <td style="text-align:center; font-family:Consolas, monospace;">${c.count} 筆</td>
+                <td style="text-align:right; font-family:Consolas, monospace;">$${Math.round(c.total_amt).toLocaleString()}</td>
+                <td style="text-align:center; font-family:Consolas, monospace;">${escapeHtml(c.last_date)}</td>
+                <td style="text-align:center; color:#c0392b; font-weight:700;">${c.silentDays} 天</td>
+                <td>
+                  <div class="churn-risk-cell">
+                    <span class="churn-risk-badge risk-${c.guidance.level}">${escapeHtml(c.guidance.tag)}</span>
+                    <span class="churn-risk-text">${escapeHtml(c.guidance.action)}</span>
+                  </div>
+                </td>
+              </tr>
+            `).join("");
       }
+
+      p4DashMetaCache = {
+        salesName: activeSales,
+        startDate,
+        endDate,
+        quickRangeVal,
+        d,
+        periodQuotes,
+        followups,
+        topItems: sortedItems,
+        churnList,
+        cmp: { cmpTotal, cmpWon, cmpLost, cmpPend, cmpRate },
+        chartSvgs
+      };
     } catch (err) {
       console.warn("大數據分析載入失敗:", err);
     }
   }
 
-  function renderDashboardChartsSvg(d, allQuotes) {
+  function renderDashboardChartsSvg(d, periodQuotes, startDate = "", endDate = "") {
     const pieBox = document.getElementById("dashStatusPieBox");
     const barBox = document.getElementById("dashLostReasonBarBox");
     const lineBox = document.getElementById("dashTrendLineBox");
@@ -23743,130 +24183,798 @@ document.addEventListener("DOMContentLoaded", () => {
     const lostCnt = Number(d.lost_count || 0);
     const pendCnt = Number(d.pending_count || 0);
     const ignCnt = Number(d.ignored_count || 0);
-    const sumCnt = Math.max(1, wonCnt + lostCnt + pendCnt + ignCnt);
+    const totalAllStatus = wonCnt + lostCnt + pendCnt + ignCnt;
+    const sumCnt = Math.max(1, totalAllStatus);
 
-    if (pieBox) {
-      const r = 56;
-      const c = 2 * Math.PI * r;
-      const segs = [
-        { label: "已成交", val: wonCnt, color: "#27ae60" },
-        { label: "報價中", val: pendCnt, color: "#f39c12" },
-        { label: "未成交", val: lostCnt, color: "#e74c3c" },
-        { label: "不跟進", val: ignCnt, color: "#95a5a6" }
-      ];
-      let offset = 0;
-      const circlesSvg = segs.map(s => {
-        const len = (s.val / sumCnt) * c;
-        const svg = `<circle cx="80" cy="80" r="${r}" fill="none" stroke="${s.color}" stroke-width="22" stroke-dasharray="${len.toFixed(1)} ${(c - len).toFixed(1)}" stroke-dashoffset="${(-offset).toFixed(1)}" transform="rotate(-90 80 80)" />`;
-        offset += len;
-        return svg;
-      }).join("");
+    let pieHtml = "";
+    const r = 56;
+    const c = 2 * Math.PI * r;
+    const segs = [
+      { label: "已成交", val: wonCnt, color: "#27ae60" },
+      { label: "報價中", val: pendCnt, color: "#f39c12" },
+      { label: "未成交", val: lostCnt, color: "#e74c3c" },
+      { label: "不跟進", val: ignCnt, color: "#95a5a6" }
+    ];
+    let offset = 0;
+    const circlesSvg = segs.map(s => {
+      const len = (s.val / sumCnt) * c;
+      const svg = `<circle cx="80" cy="80" r="${r}" fill="none" stroke="${s.color}" stroke-width="22" stroke-dasharray="${len.toFixed(1)} ${(c - len).toFixed(1)}" stroke-dashoffset="${(-offset).toFixed(1)}" transform="rotate(-90 80 80)" />`;
+      offset += len;
+      return svg;
+    }).join("");
 
-      const legendHtml = segs.map(s => {
-        const pct = ((s.val / sumCnt) * 100).toFixed(1);
-        return `
-          <div style="display:flex; align-items:center; gap:6px; font-size:0.8rem; color:#2c3e50; margin-bottom:4px;">
-            <span style="width:10px; height:10px; border-radius:2px; background:${s.color}; display:inline-block;"></span>
-            <span>${s.label} (${pct}%) - ${s.val}件</span>
-          </div>
-        `;
-      }).join("");
-
-      pieBox.innerHTML = `
-        <div style="display:flex; align-items:center; justify-content:center; gap:20px; width:100%;">
-          <svg width="160" height="160" viewBox="0 0 160 160">
-            <circle cx="80" cy="80" r="${r}" fill="none" stroke="#ecf0f1" stroke-width="22" />
-            ${circlesSvg}
-            <text x="80" y="76" text-anchor="middle" fill="#2c3e50" font-size="13" font-weight="700">總件數</text>
-            <text x="80" y="95" text-anchor="middle" fill="#2980b9" font-size="15" font-weight="800">${wonCnt + lostCnt + pendCnt + ignCnt}</text>
-          </svg>
-          <div>${legendHtml}</div>
+    const legendHtml = segs.map(s => {
+      const pct = totalAllStatus > 0 ? ((s.val / totalAllStatus) * 100).toFixed(1) : "0.0";
+      return `
+        <div style="display:flex; align-items:center; gap:6px; font-size:0.8rem; color:#2c3e50; margin-bottom:4px;">
+          <span style="width:10px; height:10px; border-radius:2px; background:${s.color}; display:inline-block;"></span>
+          <span>${s.label} (${pct}%) - ${s.val}件</span>
         </div>
       `;
-    }
+    }).join("");
 
-    if (barBox) {
-      if (lostCnt === 0) {
-        barBox.innerHTML = `<div style="color:#95a5a6; font-size:0.88rem;">目前區間無未成交(失注)單據</div>`;
-      } else {
-        barBox.innerHTML = `
-          <div style="width:100%; padding:8px 16px;">
-            <div style="display:flex; justify-content:space-between; font-size:0.8rem; margin-bottom:4px;">
-              <span>價格競爭 / 預算不符</span><span>${lostCnt} 件</span>
+    pieHtml = `
+      <div style="display:flex; align-items:center; justify-content:center; gap:18px; width:100%;">
+        <svg width="150" height="150" viewBox="0 0 160 160">
+          <circle cx="80" cy="80" r="${r}" fill="none" stroke="#ecf0f1" stroke-width="22" />
+          ${circlesSvg}
+          <text x="80" y="76" text-anchor="middle" fill="#2c3e50" font-size="13" font-weight="700">總件數</text>
+          <text x="80" y="95" text-anchor="middle" fill="#2980b9" font-size="15" font-weight="800">${totalAllStatus}</text>
+        </svg>
+        <div>${legendHtml}</div>
+      </div>
+    `;
+    if (pieBox) pieBox.innerHTML = pieHtml;
+
+    let barHtml = "";
+    const lostReasons = Array.isArray(d.lost_reasons) ? d.lost_reasons.slice(0, 6) : [];
+    if (lostCnt === 0 || lostReasons.length === 0) {
+      barHtml = `<div style="color:#95a5a6; font-size:0.88rem; text-align:center; padding:12px;">選定期間內無未成交(失注)單據</div>`;
+    } else {
+      const maxReasonCnt = Math.max(1, ...lostReasons.map(x => Number(x.count || 0)));
+      barHtml = `<div style="width:100%; padding:6px 14px;">` + lostReasons.map(item => {
+        const pct = ((Number(item.count || 0) / Math.max(1, lostCnt)) * 100).toFixed(0);
+        const barW = Math.max(8, Math.round((Number(item.count || 0) / maxReasonCnt) * 100));
+        return `
+          <div style="margin-bottom:7px;">
+            <div style="display:flex; justify-content:space-between; font-size:0.8rem; margin-bottom:3px;">
+              <span>${escapeHtml(item.reason)}</span>
+              <span style="font-family:Consolas, monospace;">${item.count} 件 (${pct}%)</span>
             </div>
-            <div style="height:16px; background:#ecf0f1; border-radius:4px; overflow:hidden;">
-              <div style="width:100%; height:100%; background:#e74c3c;"></div>
+            <div style="height:12px; background:#ecf0f1; border-radius:4px; overflow:hidden;">
+              <div style="width:${barW}%; height:100%; background:#e74c3c;"></div>
             </div>
           </div>
         `;
-      }
+      }).join("") + `</div>`;
     }
+    if (barBox) barBox.innerHTML = barHtml;
 
-    if (lineBox) {
-      const monthMap = new Map();
-      (allQuotes || []).forEach(q => {
-        if (q.is_deleted === 1) return;
-        const ym = String(q.quote_date || "").replace(/\//g, "-").slice(0, 7);
-        if (!ym || ym.length < 7) return;
-        const cur = monthMap.get(ym) || { ym, quoted: 0, won: 0 };
-        cur.quoted += Number(q.subtotal || 0) / 10000;
-        if (q.status === "已成交") cur.won += Number(q.won_amount || q.subtotal || 0) / 10000;
-        monthMap.set(ym, cur);
-      });
-      const mList = Array.from(monthMap.values()).sort((a, b) => a.ym.localeCompare(b.ym)).slice(-8);
-      if (mList.length === 0) {
-        lineBox.innerHTML = `<div style="height:100%; display:flex; align-items:center; justify-content:center; color:#95a5a6;">尚無月度趨勢資料</div>`;
-      } else {
-        const w = 780;
-        const h = 185;
-        const padL = 56;
-        const padR = 30;
-        const padT = 20;
-        const padB = 32;
-        const plotW = w - padL - padR;
-        const plotH = h - padT - padB;
-        const maxV = Math.max(10, ...mList.map(m => Math.max(m.quoted, m.won))) * 1.15;
-        const getX = (i) => mList.length === 1 ? (padL + plotW / 2) : (padL + (i / (mList.length - 1)) * plotW);
-        const getY = (v) => padT + plotH - (v / maxV) * plotH;
-
-        const qPts = mList.map((m, i) => `${getX(i).toFixed(1)},${getY(m.quoted).toFixed(1)}`).join(" ");
-        const wPts = mList.map((m, i) => `${getX(i).toFixed(1)},${getY(m.won).toFixed(1)}`).join(" ");
-
-        lineBox.innerHTML = `
-          <svg viewBox="0 0 ${w} ${h}" style="width:100%; height:100%; display:block;">
-            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${h - padB}" stroke="#bdc3c7" />
-            <line x1="${padL}" y1="${h - padB}" x2="${w - padR}" y2="${h - padB}" stroke="#bdc3c7" />
-            ${mList.length > 1 ? `<polyline fill="none" stroke="#3498db" stroke-width="2.5" points="${qPts}" />` : ""}
-            ${mList.length > 1 ? `<polyline fill="none" stroke="#2ecc71" stroke-width="2.5" points="${wPts}" />` : ""}
-            ${mList.map((m, i) => `
-              <circle cx="${getX(i).toFixed(1)}" cy="${getY(m.quoted).toFixed(1)}" r="4" fill="#3498db"><title>${m.ym} 報價: ${m.quoted.toFixed(1)}萬</title></circle>
-              <circle cx="${getX(i).toFixed(1)}" cy="${getY(m.won).toFixed(1)}" r="4" fill="#2ecc71"><title>${m.ym} 成交: ${m.won.toFixed(1)}萬</title></circle>
-              <text x="${getX(i).toFixed(1)}" y="${h - 10}" text-anchor="middle" fill="#7f8c8d" font-size="11">${escapeHtml(m.ym)}</text>
-            `).join("")}
-            <text x="${w - padR}" y="14" text-anchor="end" fill="#3498db" font-size="11" font-weight="700">● 總報價額(萬)　<tspan fill="#2ecc71">● 已成交額(萬)</tspan></text>
-          </svg>
-        `;
+    let lineHtml = "";
+    const isSameMonth = Boolean(startDate && endDate && startDate.slice(0, 7) === endDate.slice(0, 7));
+    const bucketMap = new Map();
+    (periodQuotes || []).forEach(q => {
+      if (Number(q.is_deleted) === 1) return;
+      const qd = normalizeQuoteYmd(q.quote_date);
+      if (!qd) return;
+      const key = isSameMonth ? qd : qd.slice(0, 7);
+      const label = isSameMonth ? qd.slice(5) : qd.slice(0, 7);
+      const cur = bucketMap.get(key) || { key, label, quoted: 0, won: 0, count: 0 };
+      cur.count += 1;
+      cur.quoted += Number(q.subtotal || 0) / 10000;
+      if (Number(q.is_won) === 1 || String(q.status || "") === "已成交") {
+        cur.won += Number(q.won_amount || q.subtotal || 0) / 10000;
       }
+      bucketMap.set(key, cur);
+    });
+    const mList = Array.from(bucketMap.values()).sort((a, b) => a.key.localeCompare(b.key)).slice(-12);
+    if (mList.length === 0) {
+      lineHtml = `<div style="height:100%; display:flex; align-items:center; justify-content:center; color:#95a5a6; padding:16px;">選定期間內尚無趨勢資料</div>`;
+    } else {
+      const w = 780;
+      const h = 185;
+      const padL = 56;
+      const padR = 30;
+      const padT = 22;
+      const padB = 32;
+      const plotW = w - padL - padR;
+      const plotH = h - padT - padB;
+      const maxV = Math.max(10, ...mList.map(m => Math.max(m.quoted, m.won))) * 1.15;
+      const getX = (i) => mList.length === 1 ? (padL + plotW / 2) : (padL + (i / (mList.length - 1)) * plotW);
+      const getY = (v) => padT + plotH - (v / maxV) * plotH;
+
+      const qPts = mList.map((m, i) => `${getX(i).toFixed(1)},${getY(m.quoted).toFixed(1)}`).join(" ");
+      const wPts = mList.map((m, i) => `${getX(i).toFixed(1)},${getY(m.won).toFixed(1)}`).join(" ");
+      const unitHint = isSameMonth ? "（每日走勢）" : "（月度走勢）";
+
+      lineHtml = `
+        <svg viewBox="0 0 ${w} ${h}" style="width:100%; height:100%; display:block;">
+          <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${h - padB}" stroke="#bdc3c7" />
+          <line x1="${padL}" y1="${h - padB}" x2="${w - padR}" y2="${h - padB}" stroke="#bdc3c7" />
+          ${mList.length > 1 ? `<polyline fill="none" stroke="#3498db" stroke-width="2.5" points="${qPts}" />` : ""}
+          ${mList.length > 1 ? `<polyline fill="none" stroke="#2ecc71" stroke-width="2.5" points="${wPts}" />` : ""}
+          ${mList.map((m, i) => `
+            <circle cx="${getX(i).toFixed(1)}" cy="${getY(m.quoted).toFixed(1)}" r="4" fill="#3498db"><title>${m.label} 報價: ${m.quoted.toFixed(1)}萬 (${m.count}件)</title></circle>
+            <circle cx="${getX(i).toFixed(1)}" cy="${getY(m.won).toFixed(1)}" r="4" fill="#2ecc71"><title>${m.label} 成交: ${m.won.toFixed(1)}萬</title></circle>
+            <text x="${getX(i).toFixed(1)}" y="${h - 10}" text-anchor="middle" fill="#7f8c8d" font-size="11">${escapeHtml(m.label)}</text>
+          `).join("")}
+          <text x="${padL + 6}" y="14" text-anchor="start" fill="#64748b" font-size="11">${unitHint}</text>
+          <text x="${w - padR}" y="14" text-anchor="end" fill="#3498db" font-size="11" font-weight="700">總報價額(萬)　<tspan fill="#2ecc71">已成交額(萬)</tspan></text>
+        </svg>
+      `;
     }
+    if (lineBox) lineBox.innerHTML = lineHtml;
+
+    return { pieHtml, barHtml, lineHtml, trendList: mList };
+  }
+
+  // 產出 5 工作表個人版標準 .xlsx 覆盤活頁簿（營運總覽／期間報價明細／待跟進清單／客戶與產品排行／逾90天沉睡預警）
+  function buildDashboardWorkbookXlsxBytes(meta) {
+    const d = meta?.d || {};
+    const salesName = String(meta?.salesName || "").trim() || "業務";
+    const periodText = (meta?.startDate && meta?.endDate) ? `${meta.startDate} ~ ${meta.endDate}` : "全部期間";
+    const aging = d.pending_aging || { d0_30: 0, d31_60: 0, d61_90: 0, d90_plus: 0, stale_rate_pct: 0 };
+    const topCusts = Array.isArray(d.top_customers) ? d.top_customers : [];
+    const lostReasons = Array.isArray(d.lost_reasons) ? d.lost_reasons : [];
+    const projTypes = Array.isArray(d.project_types) ? d.project_types : [];
+    const trendList = Array.isArray(meta?.chartSvgs?.trendList) ? meta.chartSvgs.trendList : [];
+    const periodQuotes = Array.isArray(meta?.periodQuotes) ? meta.periodQuotes : [];
+    const followups = Array.isArray(meta?.followups) ? meta.followups : [];
+    const topItems = Array.isArray(meta?.topItems) ? meta.topItems : [];
+    const churnList = Array.isArray(meta?.churnList) ? meta.churnList : [];
+    const cmp = meta?.cmp || {};
+
+    const colName = (idx1) => {
+      let n = idx1;
+      let s = "";
+      while (n > 0) {
+        const rem = (n - 1) % 26;
+        s = String.fromCharCode(65 + rem) + s;
+        n = Math.floor((n - 1) / 26);
+      }
+      return s;
+    };
+    const xlStr = (ref, sId, val) =>
+      `<c r="${ref}" s="${sId}" t="inlineStr"><is><t xml:space="preserve">${escapeXmlText(val)}</t></is></c>`;
+    const xlNum = (ref, sId, num) =>
+      `<c r="${ref}" s="${sId}"><v>${Number.isFinite(Number(num)) ? Number(num) : 0}</v></c>`;
+
+    const buildSheetXml = (rowsSpec, colWidths, freezeTopRow = false) => {
+      const colsXml = `<cols>${colWidths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>`;
+      const sheetViewXml = freezeTopRow
+        ? `<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`
+        : `<sheetViews><sheetView workbookViewId="0"/></sheetViews>`;
+      const rowsXml = rowsSpec.map((rObj, idx) => {
+        const rNum = idx + 1;
+        const htAttr = rObj.ht ? ` ht="${rObj.ht}" customHeight="1"` : "";
+        const cells = (rObj.cells || []).map((cell, cIdx) => {
+          const ref = `${colName(cIdx + 1)}${rNum}`;
+          if (cell === null || cell === undefined) return "";
+          if (typeof cell === "object" && cell.type === "num") {
+            return xlNum(ref, cell.s ?? 5, cell.v);
+          }
+          const sId = typeof cell === "object" ? (cell.s ?? 3) : 3;
+          const vStr = typeof cell === "object" ? cell.v : cell;
+          return xlStr(ref, sId, vStr);
+        }).join("");
+        return `<row r="${rNum}"${htAttr}>${cells}</row>`;
+      }).join("");
+      return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>
+  ${sheetViewXml}
+  ${colsXml}
+  <sheetData>${rowsXml}</sheetData>
+  <pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.2" footer="0.2"/>
+  <pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>
+</worksheet>`;
+    };
+
+    const hdrRow = (titles) => ({ ht: 24, cells: titles.map(t => ({ v: t, s: 2 })) });
+    const secRow = (title) => ({ ht: 24, cells: [{ v: title, s: 1 }] });
+    const blankRow = () => ({ ht: 12, cells: [] });
+
+    // Sheet 1: 營運總覽
+    const s1Rows = [
+      secRow(`士林電機 FA 業務營運戰略總覽｜業務：${salesName}｜分析期間：${periodText}`),
+      blankRow(),
+      secRow("一、五大核心指標與上期比較"),
+      hdrRow(["指標項目", "件數 / 比率", "未稅金額 (元)", "與上期比較"]),
+      { ht: 21, cells: [{ v: "總報價", s: 3 }, { v: `${d.total_count || 0} 件`, s: 4 }, { type: "num", v: d.total_quoted_amount || 0, s: 6 }, { v: cmp.cmpTotal?.text || "-", s: 4 }] },
+      { ht: 21, cells: [{ v: "已成交", s: 3 }, { v: `${d.won_count || 0} 件`, s: 4 }, { type: "num", v: d.won_amount || 0, s: 6 }, { v: cmp.cmpWon?.text || "-", s: 4 }] },
+      { ht: 21, cells: [{ v: "未成交 / 失注", s: 3 }, { v: `${d.lost_count || 0} 件`, s: 4 }, { type: "num", v: d.lost_amount || 0, s: 6 }, { v: cmp.cmpLost?.text || "-", s: 4 }] },
+      { ht: 21, cells: [{ v: "追蹤中", s: 3 }, { v: `${d.pending_count || 0} 件`, s: 4 }, { type: "num", v: d.pending_amount || 0, s: 6 }, { v: cmp.cmpPend?.text || "-", s: 4 }] },
+      { ht: 21, cells: [{ v: "報價轉換率（件數／金額）", s: 3 }, { v: `${Number(d.win_rate_count_pct || 0).toFixed(1)}%`, s: 4 }, { v: `金額成交率 ${Number(d.win_rate_amount_pct || 0).toFixed(1)}%`, s: 4 }, { v: cmp.cmpRate?.text || "-", s: 4 }] },
+      blankRow(),
+      secRow("二、追蹤中帳齡分段與期間營運摘要"),
+      hdrRow(["帳齡 / 營運項目", "統計數值", "說明", "備註"]),
+      { ht: 20, cells: [{ v: "追蹤中 0～30 天", s: 3 }, { type: "num", v: aging.d0_30 || 0, s: 5 }, { v: "正常跟進區間", s: 3 }, { v: "", s: 3 }] },
+      { ht: 20, cells: [{ v: "追蹤中 31～60 天", s: 3 }, { type: "num", v: aging.d31_60 || 0, s: 5 }, { v: "建議主動回訪", s: 3 }, { v: "", s: 3 }] },
+      { ht: 20, cells: [{ v: "追蹤中 61～90 天", s: 3 }, { type: "num", v: aging.d61_90 || 0, s: 5 }, { v: "接近逾期請確認進度", s: 3 }, { v: "", s: 3 }] },
+      { ht: 20, cells: [{ v: "追蹤中 逾 90 天", s: 3 }, { type: "num", v: aging.d90_plus || 0, s: 5 }, { v: `狀態未更新率：${Number(aging.stale_rate_pct || 0).toFixed(1)}%`, s: Number(aging.stale_rate_pct || 0) >= 30 ? 7 : 3 }, { v: "建議盡快結案或標記失注", s: 3 }] },
+      { ht: 20, cells: [{ v: "平均單筆報價金額", s: 3 }, { type: "num", v: d.avg_quote_amount || 0, s: 6 }, { v: `平均成交單筆：$${Number(d.avg_won_amount || 0).toLocaleString()}`, s: 3 }, { v: "", s: 3 }] },
+      { ht: 20, cells: [{ v: "平均成交週期", s: 3 }, { v: d.avg_win_days !== null && d.avg_win_days !== undefined ? `${d.avg_win_days} 天` : "-", s: 4 }, { v: "由報價日至成交日平均天數", s: 3 }, { v: "", s: 3 }] },
+      { ht: 20, cells: [{ v: "新客佔比", s: 3 }, { v: `${Number(d.new_customer_ratio_pct || 0).toFixed(1)}%`, s: 4 }, { v: `新客 ${d.new_customer_count || 0} 家 / 既有客 ${d.existing_customer_count || 0} 家`, s: 3 }, { v: "", s: 3 }] },
+      { ht: 20, cells: [{ v: "平均改版次數", s: 3 }, { v: `${Number(d.avg_revision_count || 0).toFixed(2)} 次`, s: 4 }, { v: "版次偏高代表議價或規格反覆修正", s: 3 }, { v: "", s: 3 }] },
+      blankRow(),
+      secRow("三、專案屬性分佈"),
+      hdrRow(["專案屬性", "報價件數", "已成交件數", "報價總額 (元)", "已成交金額 (元)", "件數成交率 (%)"]),
+      ...(projTypes.length > 0 ? projTypes.map(p => ({
+        ht: 20,
+        cells: [
+          { v: p.project_type, s: 3 },
+          { type: "num", v: p.quote_count, s: 5 },
+          { type: "num", v: p.won_count, s: 5 },
+          { type: "num", v: p.total_quoted, s: 6 },
+          { type: "num", v: p.won_amount, s: 6 },
+          { v: `${Number(p.win_rate_pct || 0).toFixed(1)}%`, s: 4 }
+        ]
+      })) : [{ ht: 20, cells: [{ v: "選定期間無資料", s: 4 }] }]),
+      blankRow(),
+      secRow("四、失注原因分析"),
+      hdrRow(["失注原因", "失注件數", "失注金額 (元)"]),
+      ...(lostReasons.length > 0 ? lostReasons.map(lr => ({
+        ht: 20,
+        cells: [{ v: lr.reason, s: 3 }, { type: "num", v: lr.count, s: 5 }, { type: "num", v: lr.amount, s: 6 }]
+      })) : [{ ht: 20, cells: [{ v: "選定期間無失注單據", s: 4 }] }]),
+      blankRow(),
+      secRow("五、期間報價與成交走勢"),
+      hdrRow(["時間點", "報價件數", "報價金額 (萬)", "成交金額 (萬)"]),
+      ...(trendList.length > 0 ? trendList.map(m => ({
+        ht: 20,
+        cells: [{ v: m.label, s: 4 }, { type: "num", v: m.count, s: 5 }, { v: Number(m.quoted || 0).toFixed(1), s: 4 }, { v: Number(m.won || 0).toFixed(1), s: 4 }]
+      })) : [{ ht: 20, cells: [{ v: "選定期間無走勢資料", s: 4 }] }])
+    ];
+
+    // Sheet 2: 期間報價明細
+    const s2Rows = [
+      hdrRow(["報價單號", "報價日期", "客戶名稱", "聯絡人", "專案屬性", "報價金額(未稅)", "狀態", "成交金額(未稅)", "失注原因"]),
+      ...periodQuotes.map(q => {
+        const isW = Number(q.is_won) === 1 || String(q.status || "") === "已成交";
+        const isL = Number(q.is_lost) === 1 || String(q.status || "") === "已失注" || String(q.status || "") === "未成交";
+        const stText = isW ? "已成交" : (isL ? "已失注" : (q.status || "追蹤中"));
+        const wonAmt = isW ? Math.round(Number(q.won_amount || q.subtotal || 0)) : 0;
+        return {
+          ht: 20,
+          cells: [
+            { v: q.quote_no || "", s: 4 },
+            { v: normalizeQuoteYmd(q.quote_date) || String(q.quote_date || ""), s: 4 },
+            { v: q.customer_name || "", s: 3 },
+            { v: q.contact_name || "", s: 4 },
+            { v: q.project_type || "一次性專案", s: 4 },
+            { type: "num", v: Math.round(Number(q.subtotal || 0)), s: 6 },
+            { v: stText, s: 4 },
+            { type: "num", v: wonAmt, s: 6 },
+            { v: q.lost_reason || "", s: 3 }
+          ]
+        };
+      })
+    ];
+
+    // Sheet 3: 待跟進清單
+    const nowMs = Date.now();
+    const s3Rows = [
+      hdrRow(["報價單號", "報價日期", "客戶名稱", "聯絡人", "電話", "手機", "報價金額(未稅)", "報價後已過天數"]),
+      ...followups.map(q => {
+        const qDateMs = Date.parse(normalizeQuoteYmd(q.quote_date));
+        const days = isNaN(qDateMs) ? 0 : Math.max(0, Math.floor((nowMs - qDateMs) / 86400000));
+        const matchedC = (customersCache || []).find(c => c.name === q.customer_name) || {};
+        const matchedCt = (Array.isArray(matchedC.contacts)
+          ? matchedC.contacts.find(ct => String(ct.name || "").trim() === String(q.contact_name || "").trim())
+          : null) || (Array.isArray(matchedC.contacts) && matchedC.contacts[0]) || {};
+        return {
+          ht: 20,
+          cells: [
+            { v: q.quote_no || "", s: 4 },
+            { v: normalizeQuoteYmd(q.quote_date) || String(q.quote_date || ""), s: 4 },
+            { v: q.customer_name || "", s: 3 },
+            { v: q.contact_name || matchedC.default_contact || "", s: 4 },
+            { v: q.phone || resolveContactField(matchedCt, matchedC, "phone"), s: 4 },
+            { v: matchedCt.mobile || "", s: 4 },
+            { type: "num", v: Math.round(Number(q.subtotal || 0)), s: 6 },
+            { type: "num", v: days, s: 5 }
+          ]
+        };
+      })
+    ];
+
+    // Sheet 4: 客戶與產品排行（客戶綜合排行 + 失注排行 + 熱門品項含平均折數）
+    const mergedTopCusts = [...topCusts]
+      .sort((a, b) => (Number(b.won_amount || 0) - Number(a.won_amount || 0)) || (Number(b.quote_count || 0) - Number(a.quote_count || 0)))
+      .slice(0, 15);
+    const lostTopCusts = [...topCusts]
+      .filter(c => Number(c.lost_amount || 0) > 0)
+      .sort((a, b) => Number(b.lost_amount || 0) - Number(a.lost_amount || 0))
+      .slice(0, 10);
+    const s4Rows = [
+      secRow("一、客戶綜合排行（報價次數、報價總額、取案金額與成交率）"),
+      hdrRow(["排名", "客戶名稱", "報價次數", "報價總額(未稅)", "取案金額(未稅)", "成交率(%)"]),
+      ...(mergedTopCusts.length > 0 ? mergedTopCusts.map((c, i) => ({
+        ht: 20,
+        cells: [
+          { type: "num", v: i + 1, s: 5 },
+          { v: c.customer_name, s: 3 },
+          { type: "num", v: c.quote_count || 0, s: 5 },
+          { type: "num", v: c.total_quoted || 0, s: 6 },
+          { type: "num", v: c.won_amount || 0, s: 6 },
+          { v: `${Number(c.win_rate_pct || 0).toFixed(1)}%`, s: 4 }
+        ]
+      })) : [{ ht: 20, cells: [{ v: "選定期間無資料", s: 4 }] }]),
+      blankRow(),
+      secRow("二、前十大失注客戶（依失注金額）"),
+      hdrRow(["排名", "客戶名稱", "失注件數", "失注金額(未稅)", "失注單號"]),
+      ...(lostTopCusts.length > 0 ? lostTopCusts.map((c, i) => ({
+        ht: 20,
+        cells: [
+          { type: "num", v: i + 1, s: 5 },
+          { v: c.customer_name, s: 3 },
+          { type: "num", v: c.lost_count || 0, s: 5 },
+          { type: "num", v: c.lost_amount || 0, s: 6 },
+          { v: (c.lost_quote_nos || []).slice(0, 3).join(", "), s: 3 }
+        ]
+      })) : [{ ht: 20, cells: [{ v: "選定期間無失注紀錄", s: 4 }] }]),
+      blankRow(),
+      secRow("三、最熱門報價品項 Top 10（含平均折數）"),
+      hdrRow(["排名", "產品型號", "報價次數", "累計報價數量", "平均折數"]),
+      ...(topItems.length > 0 ? topItems.map((it, i) => ({
+        ht: 20,
+        cells: [
+          { type: "num", v: i + 1, s: 5 },
+          { v: it.model_no, s: 3 },
+          { type: "num", v: it.count, s: 5 },
+          { type: "num", v: it.total_qty || 0, s: 5 },
+          { v: it.avg_discount_text || "-", s: 4 }
+        ]
+      })) : [{ ht: 20, cells: [{ v: "選定期間無品項資料", s: 4 }] }])
+    ];
+
+    // Sheet 5: 逾90天沉睡預警
+    const s5Rows = [
+      hdrRow(["序號", "客戶名稱", "歷史總單數", "歷史累積總額(未稅)", "近三年累積總額(未稅)", "最後報價日期", "未聯繫天數", "風險等級", "建議行動"]),
+      ...churnList.map((c, i) => ({
+        ht: 22,
+        cells: [
+          { type: "num", v: i + 1, s: 5 },
+          { v: c.customer_name, s: 3 },
+          { type: "num", v: c.count, s: 5 },
+          { type: "num", v: Math.round(c.total_amt), s: 6 },
+          { type: "num", v: Math.round(c.recent_3y_amt), s: 6 },
+          { v: c.last_date, s: 4 },
+          { type: "num", v: c.silentDays, s: 5 },
+          { v: c.guidance.tag, s: c.guidance.level === "high" ? 7 : 4 },
+          { v: c.guidance.action, s: 3 }
+        ]
+      }))
+    ];
+
+    const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="2">
+    <numFmt numFmtId="164" formatCode="#,##0"/>
+    <numFmt numFmtId="165" formatCode="$#,##0"/>
+  </numFmts>
+  <fonts count="4">
+    <font><sz val="10"/><name val="微軟正黑體"/><family val="2"/></font>
+    <font><b/><sz val="12"/><color rgb="FF0F4C81"/><name val="微軟正黑體"/><family val="2"/></font>
+    <font><b/><sz val="10"/><name val="微軟正黑體"/><family val="2"/></font>
+    <font><b/><sz val="10"/><color rgb="FFB91C1C"/><name val="微軟正黑體"/><family val="2"/></font>
+  </fonts>
+  <fills count="4">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFEF2F2"/></patternFill></fill>
+  </fills>
+  <borders count="3">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border><left/><right/><top/><bottom style="thin"><color rgb="FFD1D5DB"/></bottom><diagonal/></border>
+    <border><left/><right/><top style="thin"><color rgb="FF334155"/></top><bottom style="thin"><color rgb="FF334155"/></bottom><diagonal/></border>
+  </borders>
+  <cellStyleXfs count="1">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
+  </cellStyleXfs>
+  <cellXfs count="8">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="2" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>`;
+
+    const sheetNames = ["營運總覽", "期間報價明細", "待跟進清單", "客戶與產品排行", "逾90天沉睡預警"];
+    const sheetXmls = [
+      buildSheetXml(s1Rows, [28, 18, 28, 28, 18, 16], false),
+      buildSheetXml(s2Rows, [18, 13, 28, 13, 15, 16, 12, 16, 26], true),
+      buildSheetXml(s3Rows, [18, 13, 28, 13, 16, 15, 16, 15], true),
+      buildSheetXml(s4Rows, [10, 28, 14, 18, 22, 14], false),
+      buildSheetXml(s5Rows, [8, 26, 12, 18, 18, 14, 12, 22, 52], true)
+    ];
+
+    const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-officedocument.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  ${sheetNames.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("\n  ")}
+</Types>`;
+
+    const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    ${sheetNames.map((nm, i) => `<sheet name="${escapeXmlText(nm)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("\n    ")}
+  </sheets>
+</workbook>`;
+
+    const workbookRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  ${sheetNames.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("\n  ")}
+  <Relationship Id="rId${sheetNames.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+
+    const files = [
+      { name: "[Content_Types].xml", data: contentTypesXml },
+      {
+        name: "_rels/.rels",
+        data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'
+      },
+      { name: "xl/workbook.xml", data: workbookXml },
+      { name: "xl/_rels/workbook.xml.rels", data: workbookRelsXml },
+      { name: "xl/styles.xml", data: stylesXml },
+      ...sheetXmls.map((xml, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: xml }))
+    ];
+    return packZipEntriesToUint8Array(files);
   }
 
   function exportDashboardReportCsv() {
-    if (!p4DashDataCache) {
+    if (!p4DashMetaCache || !p4DashDataCache) {
       showAuthToast("請先載入大數據分析資料");
       return;
     }
-    const topCusts = p4DashDataCache.top_customers || [];
-    const lines = ["排名,客戶名稱,報價次數,累計報價金額(未稅),已成交金額(未稅),成交率(%)"];
-    topCusts.forEach((c, idx) => {
-      lines.push(`${idx + 1},"${String(c.customer_name || "").replace(/"/g, '""')}",${c.quote_count || 0},${c.total_quoted || 0},${c.won_amount || 0},${Number(c.win_rate_pct || 0).toFixed(1)}`);
-    });
-    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `企業營運戰略報表_${getActiveSalesName()}_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    try {
+      const xlsxBytes = buildDashboardWorkbookXlsxBytes(p4DashMetaCache);
+      const salesSafe = String(p4DashMetaCache.salesName || getActiveSalesName() || "業務").replace(/[\\/:*?"<>|]/g, "");
+      const sPart = (p4DashMetaCache.startDate || "").replace(/-/g, "");
+      const ePart = (p4DashMetaCache.endDate || "").replace(/-/g, "");
+      const rangePart = (sPart && ePart) ? `${sPart}_${ePart}` : new Date().toISOString().slice(0, 10).replace(/-/g, "");
+      const blob = new Blob([xlsxBytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `企業營運戰略報表_${salesSafe}_${rangePart}.xlsx`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showAuthToast("已匯出 5 工作表標準 Excel 營運分析報表");
+    } catch (err) {
+      showAuthToast(`匯出 Excel 失敗：${err.message || err}`);
+    }
+  }
+
+  // 組合個人版 3 頁 A4 主管月報 PDF HTML（資安防護：全面隱藏客戶電話／手機與平均折數，僅列重點大戶與中度預警）
+  function buildDashboardPdfPrintHtml(meta) {
+    const d = meta?.d || {};
+    const salesName = String(meta?.salesName || "").trim() || "業務";
+    const periodText = (meta?.startDate && meta?.endDate)
+      ? `${meta.startDate.replace(/-/g, "/")} ~ ${meta.endDate.replace(/-/g, "/")}`
+      : "全部期間";
+    const genDate = formatYmdDashLocal(new Date()).replace(/-/g, "/");
+    const aging = d.pending_aging || { d0_30: 0, d31_60: 0, d61_90: 0, d90_plus: 0, stale_rate_pct: 0 };
+    const cmp = meta?.cmp || {};
+    const topCusts = Array.isArray(d.top_customers) ? d.top_customers : [];
+    const projTypes = Array.isArray(d.project_types) ? d.project_types : [];
+    const topItems = Array.isArray(meta?.topItems) ? meta.topItems : [];
+    const followups = Array.isArray(meta?.followups) ? meta.followups : [];
+    const churnList = Array.isArray(meta?.churnList) ? meta.churnList : [];
+
+    const mergedTop10 = [...topCusts]
+      .sort((a, b) => (Number(b.won_amount || 0) - Number(a.won_amount || 0)) || (Number(b.quote_count || 0) - Number(a.quote_count || 0)))
+      .slice(0, 10);
+    const lostTop10 = [...topCusts]
+      .filter(c => Number(c.lost_amount || 0) > 0)
+      .sort((a, b) => Number(b.lost_amount || 0) - Number(a.lost_amount || 0))
+      .slice(0, 10);
+    const topPending20 = followups.slice(0, 20);
+    const priorityChurn = churnList.filter(c => c.guidance.level === "high" || c.guidance.level === "med");
+    const vipCount = churnList.filter(c => c.guidance.level === "high").length;
+    const medCount = churnList.filter(c => c.guidance.level === "med").length;
+
+    // 自動彙整 3～4 句白話摘要
+    const summaryBullets = [];
+    const totalWan = (Number(d.total_quoted_amount || 0) / 10000).toFixed(1);
+    const wonWan = (Number(d.won_amount || 0) / 10000).toFixed(1);
+    const pendWan = (Number(d.pending_amount || 0) / 10000).toFixed(1);
+    summaryBullets.push(`本期間累計報價 ${d.total_count || 0} 件（總額 ${totalWan} 萬），已成交 ${d.won_count || 0} 件（${wonWan} 萬），件數轉換率 ${Number(d.win_rate_count_pct || 0).toFixed(1)}%（金額成交率 ${Number(d.win_rate_amount_pct || 0).toFixed(1)}%）。`);
+    if (mergedTop10.length > 0 && Number(mergedTop10[0].won_amount || 0) > 0) {
+      summaryBullets.push(`最大取單客戶為「${mergedTop10[0].customer_name}」，成交金額 $${Number(mergedTop10[0].won_amount || 0).toLocaleString()}。`);
+    }
+    if (Array.isArray(d.lost_reasons) && d.lost_reasons.length > 0) {
+      summaryBullets.push(`主要失注原因為「${d.lost_reasons[0].reason}」（${d.lost_reasons[0].count} 件，金額 $${Number(d.lost_reasons[0].amount || 0).toLocaleString()}）。`);
+    }
+    summaryBullets.push(`目前期間內追蹤中案件共 ${d.pending_count || 0} 件（${pendWan} 萬），狀態未更新率 ${Number(aging.stale_rate_pct || 0).toFixed(1)}%；沉睡客戶預警含重點大戶 ${vipCount} 家、中度預警 ${medCount} 家。`);
+
+    const nowMs = Date.now();
+    return `
+      <div class="dp-page">
+        <div class="dp-header">
+          <div>
+            <h1 class="dp-title">士林電機 FA 業務個人營運分析月報</h1>
+            <div style="font-size:9pt; color:#475569; margin-top:2px;">業務人員：<strong>${escapeHtml(salesName)}</strong> ｜ 分析期間：<strong>${escapeHtml(periodText)}</strong></div>
+          </div>
+          <div class="dp-meta">產出日期：${escapeHtml(genDate)}<br>第 1 頁 / 共 3 頁（績效總覽與診斷）</div>
+        </div>
+
+        <div class="dp-kpi-grid">
+          <div class="dp-kpi-card">
+            <div class="dp-kpi-lbl">總報價</div>
+            <div class="dp-kpi-val" style="color:#2980b9;">${d.total_count || 0} 件</div>
+            <div class="dp-kpi-sub">金額 ${totalWan} 萬</div>
+            <div class="dp-kpi-cmp">${escapeHtml(cmp.cmpTotal?.text || "-")}</div>
+          </div>
+          <div class="dp-kpi-card">
+            <div class="dp-kpi-lbl">已成交</div>
+            <div class="dp-kpi-val" style="color:#27ae60;">${d.won_count || 0} 件</div>
+            <div class="dp-kpi-sub">金額 ${wonWan} 萬</div>
+            <div class="dp-kpi-cmp">${escapeHtml(cmp.cmpWon?.text || "-")}</div>
+          </div>
+          <div class="dp-kpi-card">
+            <div class="dp-kpi-lbl">未成交 / 失注</div>
+            <div class="dp-kpi-val" style="color:#c0392b;">${d.lost_count || 0} 件</div>
+            <div class="dp-kpi-sub">金額 ${(Number(d.lost_amount || 0) / 10000).toFixed(1)} 萬</div>
+            <div class="dp-kpi-cmp">${escapeHtml(cmp.cmpLost?.text || "-")}</div>
+          </div>
+          <div class="dp-kpi-card">
+            <div class="dp-kpi-lbl">追蹤中</div>
+            <div class="dp-kpi-val" style="color:#d97706;">${d.pending_count || 0} 件</div>
+            <div class="dp-kpi-sub">金額 ${pendWan} 萬</div>
+            <div class="dp-kpi-cmp">${escapeHtml(cmp.cmpPend?.text || "-")}</div>
+          </div>
+          <div class="dp-kpi-card">
+            <div class="dp-kpi-lbl">報價轉換率</div>
+            <div class="dp-kpi-val" style="color:#7c3aed;">${Number(d.win_rate_count_pct || 0).toFixed(1)}%</div>
+            <div class="dp-kpi-sub">${d.won_count || 0}/${d.total_count || 0} 件</div>
+            <div class="dp-kpi-cmp">${escapeHtml(cmp.cmpRate?.text || "-")}</div>
+          </div>
+        </div>
+
+        <div class="dp-health-grid">
+          <div class="dp-box">
+            <div style="font-weight:700; margin-bottom:4px;">追蹤中帳齡分段（狀態未更新率：${Number(aging.stale_rate_pct || 0).toFixed(1)}%）</div>
+            <div style="font-size:8.5pt; color:#334155;">0～30 天：<strong>${aging.d0_30} 件</strong> ｜ 31～60 天：<strong>${aging.d31_60} 件</strong> ｜ 61～90 天：<strong>${aging.d61_90} 件</strong> ｜ 逾 90 天：<strong style="color:#b91c1c;">${aging.d90_plus} 件</strong></div>
+          </div>
+          <div class="dp-box">
+            <div style="font-weight:700; margin-bottom:4px;">期間營運摘要</div>
+            <div style="font-size:8.5pt; color:#334155;">平均單筆：<strong>$${Number(d.avg_quote_amount || 0).toLocaleString()}</strong> ｜ 成交週期：<strong>${d.avg_win_days !== null && d.avg_win_days !== undefined ? `${d.avg_win_days} 天` : "-"}</strong> ｜ 新客佔比：<strong>${Number(d.new_customer_ratio_pct || 0).toFixed(1)}%</strong> ｜ 平均改版：<strong>${Number(d.avg_revision_count || 0).toFixed(1)} 次</strong></div>
+          </div>
+        </div>
+
+        <div class="dp-summary-box">
+          <strong>本期間重點摘錄（主管速讀）：</strong>
+          <ul>${summaryBullets.map(b => `<li>${escapeHtml(b)}</li>`).join("")}</ul>
+        </div>
+
+        <div class="dp-sec-title">取案狀態與失注原因分析</div>
+        <div class="dp-charts-row">
+          <div class="dp-box">${meta?.chartSvgs?.pieHtml || ""}</div>
+          <div class="dp-box">${meta?.chartSvgs?.barHtml || ""}</div>
+        </div>
+
+        <div class="dp-sec-title">期間報價與取單金額走勢</div>
+        <div class="dp-box" style="height:175px;">${meta?.chartSvgs?.lineHtml || ""}</div>
+      </div>
+
+      <div class="dp-page dp-page-break">
+        <div class="dp-header">
+          <div>
+            <h1 class="dp-title">客戶結構與主力產品分析</h1>
+            <div style="font-size:9pt; color:#475569; margin-top:2px;">業務人員：<strong>${escapeHtml(salesName)}</strong> ｜ 分析期間：<strong>${escapeHtml(periodText)}</strong></div>
+          </div>
+          <div class="dp-meta">產出日期：${escapeHtml(genDate)}<br>第 2 頁 / 共 3 頁（客戶與產品結構）</div>
+        </div>
+
+        <div class="dp-sec-title">客戶綜合排行 Top 10（報價次數、總額、取案金額與成交率）</div>
+        <table class="dp-table">
+          <thead>
+            <tr>
+              <th style="width:42px;">排名</th>
+              <th>客戶名稱</th>
+              <th style="width:72px;">報價次數</th>
+              <th style="width:110px;">報價總額</th>
+              <th style="width:110px;">取案金額</th>
+              <th style="width:72px;">成交率</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${mergedTop10.length === 0
+              ? `<tr><td colspan="6" class="dp-center">選定期間內尚無客戶統計資料</td></tr>`
+              : mergedTop10.map((c, i) => `
+                  <tr>
+                    <td class="dp-center">${i + 1}</td>
+                    <td>${escapeHtml(c.customer_name)}</td>
+                    <td class="dp-center">${c.quote_count}</td>
+                    <td class="dp-num">$${Number(c.total_quoted || 0).toLocaleString()}</td>
+                    <td class="dp-num" style="color:#15803d; font-weight:700;">$${Number(c.won_amount || 0).toLocaleString()}</td>
+                    <td class="dp-center">${Number(c.win_rate_pct || 0).toFixed(1)}%</td>
+                  </tr>
+                `).join("")}
+          </tbody>
+        </table>
+
+        <div class="dp-two-col">
+          <div>
+            <div class="dp-sec-title">前十大失注客戶</div>
+            <table class="dp-table">
+              <thead>
+                <tr><th style="width:38px;">排名</th><th>客戶名稱</th><th style="width:95px;">失注金額</th></tr>
+              </thead>
+              <tbody>
+                ${lostTop10.length === 0
+                  ? `<tr><td colspan="3" class="dp-center">選定期間內無失注紀錄</td></tr>`
+                  : lostTop10.map((c, i) => `
+                      <tr>
+                        <td class="dp-center">${i + 1}</td>
+                        <td>${escapeHtml(c.customer_name)}</td>
+                        <td class="dp-num" style="color:#b91c1c; font-weight:700;">$${Number(c.lost_amount || 0).toLocaleString()}</td>
+                      </tr>
+                    `).join("")}
+              </tbody>
+            </table>
+          </div>
+          <div>
+            <div class="dp-sec-title">最熱門報價品項 Top 10</div>
+            <table class="dp-table">
+              <thead>
+                <tr><th style="width:38px;">排名</th><th>產品型號</th><th style="width:75px;">報價次數</th></tr>
+              </thead>
+              <tbody>
+                ${topItems.length === 0
+                  ? `<tr><td colspan="3" class="dp-center">選定期間內無品項紀錄</td></tr>`
+                  : topItems.map((it, i) => `
+                      <tr>
+                        <td class="dp-center">${i + 1}</td>
+                        <td>${escapeHtml(it.model_no)}</td>
+                        <td class="dp-center">${it.count}</td>
+                      </tr>
+                    `).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="dp-sec-title">專案屬性分佈</div>
+        <table class="dp-table">
+          <thead>
+            <tr><th>專案屬性</th><th style="width:80px;">報價件數</th><th style="width:80px;">成交件數</th><th style="width:115px;">報價總額</th><th style="width:115px;">成交金額</th><th style="width:75px;">成交率</th></tr>
+          </thead>
+          <tbody>
+            ${projTypes.length === 0
+              ? `<tr><td colspan="6" class="dp-center">選定期間內無專案屬性統計</td></tr>`
+              : projTypes.map(p => `
+                  <tr>
+                    <td>${escapeHtml(p.project_type)}</td>
+                    <td class="dp-center">${p.quote_count}</td>
+                    <td class="dp-center">${p.won_count}</td>
+                    <td class="dp-num">$${Number(p.total_quoted || 0).toLocaleString()}</td>
+                    <td class="dp-num">$${Number(p.won_amount || 0).toLocaleString()}</td>
+                    <td class="dp-center">${Number(p.win_rate_pct || 0).toFixed(1)}%</td>
+                  </tr>
+                `).join("")}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="dp-page dp-page-break">
+        <div class="dp-header">
+          <div>
+            <h1 class="dp-title">主管覆盤行動清單（待跟進大案與沉睡預警）</h1>
+            <div style="font-size:9pt; color:#475569; margin-top:2px;">業務人員：<strong>${escapeHtml(salesName)}</strong> ｜ 分析期間：<strong>${escapeHtml(periodText)}</strong></div>
+          </div>
+          <div class="dp-meta">產出日期：${escapeHtml(genDate)}<br>第 3 頁 / 共 3 頁（行動追蹤清單）</div>
+        </div>
+
+        <div class="dp-sec-title">期間內待跟進重點案件（依金額排序前 20 筆）</div>
+        <table class="dp-table">
+          <thead>
+            <tr>
+              <th style="width:36px;">#</th>
+              <th style="width:120px;">報價單號</th>
+              <th>客戶名稱</th>
+              <th style="width:85px;">聯絡人</th>
+              <th style="width:82px;">報價日期</th>
+              <th style="width:95px;">報價金額</th>
+              <th style="width:62px;">已過天數</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${topPending20.length === 0
+              ? `<tr><td colspan="7" class="dp-center">選定期間內無待跟進案件</td></tr>`
+              : topPending20.map((q, i) => {
+                  const { baseNo } = splitQuoteNoAndRev(q.quote_no, q.revision);
+                  const qMs = Date.parse(normalizeQuoteYmd(q.quote_date));
+                  const days = isNaN(qMs) ? 0 : Math.max(0, Math.floor((nowMs - qMs) / 86400000));
+                  return `
+                    <tr>
+                      <td class="dp-center">${i + 1}</td>
+                      <td class="dp-center">${escapeHtml(baseNo)}</td>
+                      <td>${escapeHtml(q.customer_name || "")}</td>
+                      <td class="dp-center">${escapeHtml(q.contact_name || "-")}</td>
+                      <td class="dp-center">${escapeHtml(normalizeQuoteYmd(q.quote_date) || "")}</td>
+                      <td class="dp-num">$${Math.round(Number(q.subtotal || 0)).toLocaleString()}</td>
+                      <td class="dp-center">${days} 天</td>
+                    </tr>
+                  `;
+                }).join("")}
+          </tbody>
+        </table>
+
+        <div class="dp-sec-title">逾 90 天沉睡預警重點名單（重點大戶 ≥ 1,000 萬 ／ 中度預警 近三年 200～999.999 萬）</div>
+        <table class="dp-table">
+          <thead>
+            <tr>
+              <th style="width:140px;">客戶名稱</th>
+              <th style="width:58px;">歷史單數</th>
+              <th style="width:92px;">歷史總額</th>
+              <th style="width:78px;">最後報價</th>
+              <th style="width:62px;">未聯繫</th>
+              <th>風險等級與建議行動</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${priorityChurn.length === 0
+              ? `<tr><td colspan="6" class="dp-center">目前無達到重點大戶或中度預警門檻之沉睡客戶</td></tr>`
+              : priorityChurn.slice(0, 20).map(c => `
+                  <tr>
+                    <td style="font-weight:600;">${escapeHtml(c.customer_name)}</td>
+                    <td class="dp-center">${c.count} 筆</td>
+                    <td class="dp-num">$${Math.round(c.total_amt).toLocaleString()}</td>
+                    <td class="dp-center">${escapeHtml(c.last_date)}</td>
+                    <td class="dp-center" style="color:#b91c1c; font-weight:700;">${c.silentDays} 天</td>
+                    <td><span class="${c.guidance.level === "high" ? "dp-tag-high" : "dp-tag-med"}">${escapeHtml(c.guidance.tag)}</span>${escapeHtml(c.guidance.action)}</td>
+                  </tr>
+                `).join("")}
+          </tbody>
+        </table>
+        <div class="dp-foot-note">為維護客戶隱私與商業價格機密，本 PDF 月報已自動隱藏客戶聯絡電話、手機與產品折讓比例；完整追蹤明細請見 Excel 覆盤報表。</div>
+      </div>
+    `;
+  }
+
+  function printDashboardPdfReport() {
+    if (!p4DashMetaCache || !p4DashDataCache) {
+      showAuthToast("請先載入大數據分析資料");
+      return;
+    }
+    const sheet = document.getElementById("dashPrintSheet");
+    if (!sheet) {
+      window.print();
+      return;
+    }
+    const salesSafe = String(p4DashMetaCache.salesName || getActiveSalesName() || "業務").replace(/[\\/:*?"<>|]/g, "");
+    const sPart = (p4DashMetaCache.startDate || "").replace(/-/g, "");
+    const ePart = (p4DashMetaCache.endDate || "").replace(/-/g, "");
+    const rangePart = (sPart && ePart) ? `${sPart}_${ePart}` : new Date().toISOString().slice(0, 10).replace(/-/g, "");
+
+    sheet.innerHTML = buildDashboardPdfPrintHtml(p4DashMetaCache);
+    const oldTitle = document.title;
+    document.title = `營運分析月報_${salesSafe}_${rangePart}`;
+    sheet.classList.add("print-active");
+    showAuthToast("請於列印視窗選擇「另存為 PDF」");
+
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      document.title = oldTitle;
+      sheet.classList.remove("print-active");
+      sheet.innerHTML = "";
+    };
+    window.addEventListener("afterprint", cleanup, { once: true });
+    setTimeout(cleanup, 60000);
+    window.print();
   }
 
   // ============================================================================
@@ -26385,8 +27493,39 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜實作客戶管理同公司多聯絡人獨立儲存電話、傳真與地址，並同步新建報價切換連動與備份匯出</span>
-        <span class="help-changelog-tag">最新版本・多聯絡人獨立欄位隔離與新建報價連動</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜大數據分析全面依選定日期篩選、新增上期比較與帳齡指標，並升級個人版 5 工作表 Excel 與 3 頁 A4 PDF 月報</span>
+        <span class="help-changelog-tag">最新版本・期間分析連動、沉睡分級指導與主管月報輸出</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>大數據分析原本無視「分析期間」選定日期</strong>：無論選擇當月或自訂區間，五大 KPI、排行榜、圖表與明細視窗都呈現歷史全部累計，且「最熱門報價品項」最後一欄誤顯示數量、「取單編號」誤顯示數字、「失注原因」寫死假文字。<br>
+          2. <strong>逾 90 天沉睡客戶欄位錯位且無指導方針</strong>：原本將聯絡人姓名與電話塞入單數與金額欄，並把單數金額塞進「風險等級與建議行動」欄。<br>
+          3. <strong>報表輸出升級</strong>：原 Excel 僅有單頁 CSV，原 PDF 僅直接截圖瀏覽器畫面，缺乏主管覆盤所需之分期比較、帳齡檢視與資安遮蔽保護。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code> 與 <code>web/css/style.css</code>：於 <code>#dashQuickRangeSelect</code> 補齊「全部期間」；於五大 KPI 卡片補上期比較標籤位；新增簡潔雙卡「追蹤中帳齡分段」與「期間營運摘要」區塊（<code>.dash-health-strip</code>）；新增獨立月報列印容器 <code>#dashPrintSheet</code> 與專屬 A4 列印樣式（零更動報價單 <code>#quotePrintSheet</code>）；同步更新快取參數 <code>?v=20261214_v1_4_5</code>。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.4.5</code>；擴充 <code>/api/quotation-dashboard</code> 與 <code>/api/price-analysis</code> 支援 <code>start_date</code>、<code>end_date</code>、<code>prev_start_date</code>、<code>prev_end_date</code>、<code>latest_only</code>、帳齡分段、狀態未更新率、真實失注原因與新舊客統計；新增 <code>normalizeQuoteYmd</code>、<code>computePreviousDateRange</code>、<code>formatPeriodDeltaText</code>、<code>buildChurnRiskGuidance</code>、<code>buildDashboardWorkbookXlsxBytes</code>（5 工作表標準 <code>.xlsx</code>）、<code>buildDashboardPdfPrintHtml</code> 與 <code>printDashboardPdfReport</code>；改寫 <code>loadQuotationDashboard</code>、<code>renderDashboardChartsSvg</code>、<code>openDashboardKpiDetailModal</code> 與 <code>exportDashboardReportCsv</code>；更新本履歷。<br>
+          3. <code>web/sw.js</code>：更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.4.5</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>沉睡客戶門檻分級</strong>：嚴格依商業規則分級，歷史累計 <code>&gt;= 1,000 萬</code> 為「[極高風險・重點大戶]」、近三年累計 <code>&gt; 200 萬</code> 且 <code>&lt; 1,000 萬</code>（即 <code>&lt;= 999.999 萬</code>）為「[中度預警・潛力追蹤]」，其餘依未聯繫天數分級提供業務行動建議。<br>
+          2. <strong>PDF 月報敏感資料遮蔽與 Excel 防注入</strong>：3 頁 A4 PDF 月報強制隱藏客戶電話／手機與產品平均折數，且僅列出重點大戶與中度預警沉睡名單，防範 LINE／Email 傳閱外洩；5 工作表 <code>.xlsx</code> 全面使用純文字 <code>inlineStr</code> 防止公式注入，且嚴格鎖定當前登入業務個人資料。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 大數據 PDF 月報專用容器為 <code>#dashPrintSheet</code>，客戶報價單 PDF 容器為 <code>#quotePrintSheet</code>，兩者獨立控制 <code>.print-active</code>，日後維護不可混用以免影響報價單列印。<br>
+          2. <code>/api/price-analysis</code> 新增的日期參數為選填，未傳入時維持「歷史單價」分頁原本全期間查詢行為；後續規劃 <code>v1.5.0</code> 主管團隊總覽時，可直接複用 <code>aggregatePeriod</code> 與 <code>buildChurnRiskGuidance</code> 統計邏輯。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.4.4（2026-12-14）｜實作客戶管理同公司多聯絡人獨立儲存電話、傳真與地址，並同步新建報價切換連動與備份匯出</span>
+        <span class="help-changelog-tag">歷史版本・多聯絡人獨立欄位隔離與新建報價連動</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

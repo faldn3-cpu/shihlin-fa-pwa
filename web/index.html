@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261214_v1_5_0" />
+  <link rel="stylesheet" href="css/style.css?v=20261214_v1_5_1" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -1811,53 +1811,54 @@
               <span id="lblDashTeamPeriodNote" class="dash-team-period-note"></span>
             </div>
 
-            <!-- 團隊 5 大 KPI 卡片 (含上期比較) -->
-            <div class="pyside-kpi-cards-row">
-              <div class="pyside-kpi-card kpi-blue" style="cursor:default;">
-                <div class="kpi-accent-bar"></div>
-                <div class="kpi-inner">
-                  <div class="kpi-title">團隊總報價</div>
-                  <div class="kpi-value" id="teamKpiTotalCount">0 件</div>
-                  <div class="kpi-sub" id="teamKpiTotalAmt">金額: 0 萬</div>
-                  <div class="kpi-sub dash-team-kpi-delta" id="teamKpiTotalDelta">較上期：--</div>
-                </div>
+            <!-- 團隊 5 大 KPI 卡片 (沿用系統 5 欄橫排彩色卡片與較上期膠囊標籤) -->
+            <div class="pyside-dash-kpi-row">
+              <div class="pyside-dash-kpi-card" style="border-left:5px solid #2980b9;">
+                <div class="kpi-card-title">團隊總報價</div>
+                <div class="kpi-card-main" id="teamKpiTotalCount" style="color:#2980b9;">0 件</div>
+                <div class="kpi-card-sub" id="teamKpiTotalAmt">金額: 0 萬</div>
+                <div class="kpi-card-cmp is-flat" id="teamKpiTotalDelta">較上期 --</div>
               </div>
-              <div class="pyside-kpi-card kpi-green" style="cursor:default;">
-                <div class="kpi-accent-bar"></div>
-                <div class="kpi-inner">
-                  <div class="kpi-title">團隊已成交</div>
-                  <div class="kpi-value" id="teamKpiWonCount">0 件</div>
-                  <div class="kpi-sub" id="teamKpiWonAmt">金額: 0 萬</div>
-                  <div class="kpi-sub dash-team-kpi-delta" id="teamKpiWonDelta">較上期：--</div>
-                </div>
+              <div class="pyside-dash-kpi-card" style="border-left:5px solid #27ae60;">
+                <div class="kpi-card-title">團隊已成交</div>
+                <div class="kpi-card-main" id="teamKpiWonCount" style="color:#27ae60;">0 件</div>
+                <div class="kpi-card-sub" id="teamKpiWonAmt">金額: 0 萬</div>
+                <div class="kpi-card-cmp is-flat" id="teamKpiWonDelta">較上期 --</div>
               </div>
-              <div class="pyside-kpi-card kpi-red" style="cursor:default;">
-                <div class="kpi-accent-bar"></div>
-                <div class="kpi-inner">
-                  <div class="kpi-title">團隊未成交/失注</div>
-                  <div class="kpi-value" id="teamKpiLostCount">0 件</div>
-                  <div class="kpi-sub" id="teamKpiLostAmt">金額: 0 萬</div>
-                  <div class="kpi-sub dash-team-kpi-delta" id="teamKpiLostDelta">較上期：--</div>
-                </div>
+              <div class="pyside-dash-kpi-card" style="border-left:5px solid #c0392b;">
+                <div class="kpi-card-title">團隊未成交/失注</div>
+                <div class="kpi-card-main" id="teamKpiLostCount" style="color:#c0392b;">0 件</div>
+                <div class="kpi-card-sub" id="teamKpiLostAmt">金額: 0 萬</div>
+                <div class="kpi-card-cmp is-flat" id="teamKpiLostDelta">較上期 --</div>
               </div>
-              <div class="pyside-kpi-card kpi-orange" style="cursor:default;">
-                <div class="kpi-accent-bar"></div>
-                <div class="kpi-inner">
-                  <div class="kpi-title">團隊追蹤中與未更新率</div>
-                  <div class="kpi-value" id="teamKpiTrackCount">0 件</div>
-                  <div class="kpi-sub" id="teamKpiTrackAmt">金額: 0 萬</div>
-                  <div class="kpi-sub dash-team-kpi-delta" id="teamKpiTrackAging">逾14天未更新：0 件（0.0%）</div>
-                </div>
+              <div class="pyside-dash-kpi-card" style="border-left:5px solid #f39c12;">
+                <div class="kpi-card-title">團隊追蹤中與未更新率</div>
+                <div class="kpi-card-main" id="teamKpiTrackCount" style="color:#f39c12;">0 件</div>
+                <div class="kpi-card-sub" id="teamKpiTrackAmt">金額: 0 萬</div>
+                <div class="kpi-card-cmp is-flat" id="teamKpiTrackAging">逾14天未更新：0 件（0.0%）</div>
               </div>
-              <div class="pyside-kpi-card kpi-purple" style="cursor:default;">
-                <div class="kpi-accent-bar"></div>
-                <div class="kpi-inner">
-                  <div class="kpi-title">團隊平均轉換率</div>
-                  <div class="kpi-value" id="teamKpiConvRate">0.0%</div>
-                  <div class="kpi-sub" id="teamKpiConvSub">0/0 件</div>
-                  <div class="kpi-sub dash-team-kpi-delta" id="teamKpiConvDelta">較上期：--</div>
-                </div>
+              <div class="pyside-dash-kpi-card" style="border-left:5px solid #8e44ad;">
+                <div class="kpi-card-title">團隊平均轉換率</div>
+                <div class="kpi-card-main" id="teamKpiConvRate" style="color:#8e44ad;">0.0%</div>
+                <div class="kpi-card-sub" id="teamKpiConvSub">0/0 件</div>
+                <div class="kpi-card-cmp is-flat" id="teamKpiConvDelta">較上期 --</div>
               </div>
+            </div>
+
+            <!-- 團隊視覺化圖表區（狀態分佈甜甜圈圖、業務成交與報價排行、追蹤未更新率紅綠燈警示） -->
+            <div id="dashTeamChartsGrid" class="dash-team-charts-grid">
+              <fieldset class="pyside-groupbox pyside-full-groupbox" style="margin-bottom:0;">
+                <legend class="pyside-groupbox-legend">團隊報價狀態分佈</legend>
+                <div id="dashTeamStatusPieBox" class="dash-team-chart-box"></div>
+              </fieldset>
+              <fieldset class="pyside-groupbox pyside-full-groupbox" style="margin-bottom:0;">
+                <legend class="pyside-groupbox-legend">業務成交與報價排行（點擊可細看）</legend>
+                <div id="dashTeamSalesBarBox" class="dash-team-chart-box dash-team-bar-box"></div>
+              </fieldset>
+              <fieldset class="pyside-groupbox pyside-full-groupbox dash-team-stale-card" style="margin-bottom:0;">
+                <legend class="pyside-groupbox-legend">追蹤中狀態未更新率警示（逾 14 天）</legend>
+                <div id="dashTeamStaleBarBox" class="dash-team-chart-box dash-team-bar-box"></div>
+              </fieldset>
             </div>
 
             <!-- 業務人員表現對照總表 -->
@@ -1875,7 +1876,7 @@
                       <th class="dash-team-th-sort" data-sort-key="wonCount" style="width:76px; text-align:right;">已成交</th>
                       <th class="dash-team-th-sort" data-sort-key="wonAmt" style="width:118px; text-align:right;">成交金額</th>
                       <th class="dash-team-th-sort" data-sort-key="convRate" style="width:78px; text-align:right;">轉換率</th>
-                      <th class="dash-team-th-sort" data-sort-key="trackCount" style="width:82px; text-align:right;">追蹤中</th>
+                      <th class="dash-team-th-sort" data-sort-key="pendingCount" style="width:82px; text-align:right;">追蹤中</th>
                       <th class="dash-team-th-sort" data-sort-key="staleRate" style="width:118px; text-align:right;">狀態未更新率</th>
                       <th class="dash-team-th-sort" data-sort-key="vipChurnCount" style="width:98px; text-align:right;">沉睡大戶數</th>
                       <th class="dash-team-th-sort" data-sort-key="midChurnCount" style="width:98px; text-align:right;">中度預警數</th>
@@ -5457,13 +5458,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261214_v1_5_0"></script>
+  <script src="js/app.js?v=20261214_v1_5_1"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261214_v1_5_0')
+        navigator.serviceWorker.register('./sw.js?v=20261214_v1_5_1')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

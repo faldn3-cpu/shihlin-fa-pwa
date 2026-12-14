@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.5.0";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 17:30:00";
-  const SYSTEM_APP_RELEASE_NOTES = "新增主管專用團隊總覽大數據分析、細看個人分析雙向切換、區域管理隔離與團隊版 Excel／PDF 月報";
+  const SYSTEM_APP_VERSION = "v1.5.1";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 17:45:00";
+  const SYSTEM_APP_RELEASE_NOTES = "修正團隊總覽 5 張 KPI 卡片橫排樣式，新增團隊報價狀態甜甜圈圖、業務成交與未更新率紅綠燈長條圖及 PDF 圖表月報";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -24383,7 +24383,154 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // 載入並渲染主管專用團隊總覽分析（含 5 KPI 上期比較、業務對照表、失注前5大與重點大戶預警）
+  // 渲染團隊總覽 3 大視覺圖表（狀態分佈甜甜圈圖、業務成交排行、逾 14 天未更新率紅綠燈警示）
+  // 資安防護：所有文字皆經 escapeHtml() 跳脫，且點擊業務長條仍由 inspectTeamMemberPersonalDashboard() 強制執行同區檢查
+  function renderTeamDashboardCharts(data) {
+    const t = data?.totals || {};
+    const members = Array.isArray(data?.members) ? data.members : [];
+
+    // 圖表 1：團隊報價狀態分佈甜甜圈圖
+    const pieBox = document.getElementById("dashTeamStatusPieBox");
+    if (pieBox) {
+      const wonCnt = Number(t.won_count || 0);
+      const pendCnt = Number(t.pending_count || 0);
+      const lostCnt = Number(t.lost_count || 0);
+      const totalCnt = wonCnt + pendCnt + lostCnt;
+      const sumCnt = Math.max(1, totalCnt);
+      const r = 52;
+      const circ = 2 * Math.PI * r;
+      const segs = [
+        { label: "已成交", count: wonCnt, amt: Number(t.won_amount || 0), color: "#16a34a" },
+        { label: "追蹤中", count: pendCnt, amt: Number(t.pending_amount || 0), color: "#f59e0b" },
+        { label: "未成交/失注", count: lostCnt, amt: Number(t.lost_amount || 0), color: "#dc2626" }
+      ];
+      let offset = 0;
+      const circles = totalCnt > 0
+        ? segs.map(s => {
+            const len = (s.count / sumCnt) * circ;
+            const svg = `<circle cx="72" cy="72" r="${r}" fill="none" stroke="${s.color}" stroke-width="20" stroke-dasharray="${len.toFixed(1)} ${Math.max(0, circ - len).toFixed(1)}" stroke-dashoffset="${(-offset).toFixed(1)}" transform="rotate(-90 72 72)" />`;
+            offset += len;
+            return svg;
+          }).join("")
+        : "";
+      const convText = totalCnt > 0 ? `${Number(t.win_rate_count_pct || 0).toFixed(1)}%` : "0.0%";
+      const legendHtml = segs.map(s => {
+        const pct = totalCnt > 0 ? ((s.count / totalCnt) * 100).toFixed(1) : "0.0";
+        const wan = (s.amt / 10000).toFixed(1);
+        return `
+          <div class="dash-team-pie-item">
+            <span class="dash-team-pie-dot" style="background:${s.color};"></span>
+            <span><strong>${escapeHtml(s.label)}</strong>：${s.count} 件（${pct}%｜${wan} 萬）</span>
+          </div>
+        `;
+      }).join("");
+
+      pieBox.innerHTML = totalCnt === 0
+        ? `<div style="color:var(--text-secondary); font-size:13px;">選定期間內尚無報價案件資料</div>`
+        : `
+          <div class="dash-team-pie-wrap">
+            <svg width="144" height="144" viewBox="0 0 144 144" role="img" aria-label="團隊報價狀態分佈圖">
+              <circle cx="72" cy="72" r="${r}" fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="20" />
+              ${circles}
+              <text x="72" y="64" text-anchor="middle" fill="var(--text-secondary)" font-size="11" font-weight="700">總件數 ${totalCnt}</text>
+              <text x="72" y="83" text-anchor="middle" fill="var(--text-primary)" font-size="16" font-weight="800">${convText}</text>
+              <text x="72" y="97" text-anchor="middle" fill="var(--text-secondary)" font-size="10">成交轉換率</text>
+            </svg>
+            <div class="dash-team-pie-legend">${legendHtml}</div>
+          </div>
+        `;
+    }
+
+    // 圖表 2：業務成交金額 vs 報價總額橫向排行長條圖（點擊直接細看）
+    const salesBox = document.getElementById("dashTeamSalesBarBox");
+    if (salesBox) {
+      const sorted = [...members]
+        .filter(m => Number(m.totalAmt || 0) > 0 || Number(m.wonAmt || 0) > 0 || Number(m.totalCount || 0) > 0)
+        .sort((a, b) => (Number(b.wonAmt || 0) - Number(a.wonAmt || 0)) || (Number(b.totalAmt || 0) - Number(a.totalAmt || 0)));
+
+      if (sorted.length === 0) {
+        salesBox.innerHTML = `<div style="color:var(--text-secondary); font-size:13px; text-align:center; padding:36px 8px;">選定期間內團隊尚未產生報價金額</div>`;
+      } else {
+        const maxAmt = Math.max(1, ...sorted.map(m => Math.max(Number(m.totalAmt || 0), Number(m.wonAmt || 0))));
+        const legend = `
+          <div class="dash-team-bar-legend">
+            <span><span class="dash-team-pie-dot" style="display:inline-block; background:#16a34a; margin-right:4px;"></span>已成交金額</span>
+            <span><span class="dash-team-pie-dot" style="display:inline-block; background:rgba(0,103,192,0.35); margin-right:4px;"></span>報價總額</span>
+          </div>
+        `;
+        const rowsHtml = sorted.map((m, idx) => {
+          const totalW = Math.min(100, Math.round((Number(m.totalAmt || 0) / maxAmt) * 100));
+          const wonW = Math.min(100, Math.round((Number(m.wonAmt || 0) / maxAmt) * 100));
+          const wonWan = (Number(m.wonAmt || 0) / 10000).toFixed(1);
+          const totWan = (Number(m.totalAmt || 0) / 10000).toFixed(1);
+          return `
+            <div class="dash-team-bar-row is-clickable" data-member="${escapeHtml(m.salesName)}" title="點擊細看 ${escapeHtml(m.salesName)} 個人分析">
+              <div class="dash-team-bar-head">
+                <span class="dash-team-bar-name">${idx + 1}. ${escapeHtml(m.salesName)}（${escapeHtml(m.region)}）</span>
+                <span class="dash-team-bar-val">成交 ${wonWan} 萬 / 報價 ${totWan} 萬</span>
+              </div>
+              <div class="dash-team-bar-track">
+                <div class="dash-team-bar-quoted" style="width:${totalW}%;"></div>
+                <div class="dash-team-bar-won" style="width:${wonW}%;"></div>
+              </div>
+            </div>
+          `;
+        }).join("");
+
+        salesBox.innerHTML = legend + rowsHtml;
+        salesBox.querySelectorAll(".dash-team-bar-row[data-member]").forEach(row => {
+          row.addEventListener("click", () => {
+            inspectTeamMemberPersonalDashboard(row.getAttribute("data-member") || "");
+          });
+        });
+      }
+    }
+
+    // 圖表 3：業務追蹤中「逾 14 天狀態未更新率」紅綠燈警示長條圖
+    const staleBox = document.getElementById("dashTeamStaleBarBox");
+    if (staleBox) {
+      const staleMembers = [...members]
+        .filter(m => Number(m.pendingCount || 0) > 0)
+        .sort((a, b) => (Number(b.staleRate || 0) - Number(a.staleRate || 0)) || (Number(b.stalePendingCount || 0) - Number(a.stalePendingCount || 0)));
+
+      if (staleMembers.length === 0) {
+        staleBox.innerHTML = `<div style="color:#15803d; font-size:13px; text-align:center; padding:36px 8px; font-weight:700;">目前無追蹤中未結案報價單</div>`;
+      } else {
+        const legend = `
+          <div class="dash-team-bar-legend">
+            <span><span class="dash-team-pie-dot" style="display:inline-block; background:#dc2626; margin-right:4px;"></span>50% 以上高停滯</span>
+            <span><span class="dash-team-pie-dot" style="display:inline-block; background:#d97706; margin-right:4px;"></span>30~49% 需注意</span>
+            <span><span class="dash-team-pie-dot" style="display:inline-block; background:#16a34a; margin-right:4px;"></span>正常跟進</span>
+          </div>
+        `;
+        const rowsHtml = staleMembers.map(m => {
+          const rate = Math.min(100, Math.max(0, Number(m.staleRate || 0)));
+          const levelCls = rate >= 50 ? "level-danger" : (rate >= 30 ? "level-warn" : "level-ok");
+          const valColor = rate >= 50 ? "#dc2626" : (rate >= 30 ? "#d97706" : "#16a34a");
+          return `
+            <div class="dash-team-bar-row is-clickable" data-member="${escapeHtml(m.salesName)}" title="點擊細看 ${escapeHtml(m.salesName)} 追蹤明細">
+              <div class="dash-team-bar-head">
+                <span class="dash-team-bar-name">${escapeHtml(m.salesName)}</span>
+                <span class="dash-team-bar-val" style="color:${valColor}; font-weight:700;">${rate.toFixed(1)}%（${m.stalePendingCount}/${m.pendingCount} 件）</span>
+              </div>
+              <div class="dash-team-bar-track">
+                <div class="dash-team-stale-fill ${levelCls}" style="width:${rate}%;"></div>
+              </div>
+            </div>
+          `;
+        }).join("");
+
+        staleBox.innerHTML = legend + rowsHtml;
+        staleBox.querySelectorAll(".dash-team-bar-row[data-member]").forEach(row => {
+          row.addEventListener("click", () => {
+            inspectTeamMemberPersonalDashboard(row.getAttribute("data-member") || "");
+          });
+        });
+      }
+    }
+  }
+
+  // 載入並渲染主管專用團隊總覽分析（含 5 KPI 上期比較、3 圖表、業務對照表、失注前5大與重點大戶預警）
   async function loadTeamDashboardOverview() {
     if (!canAccessTeamDashboard()) return;
     syncDashboardModeControls();
@@ -24451,6 +24598,12 @@ document.addEventListener("DOMContentLoaded", () => {
         const el = document.getElementById(id);
         if (el) el.textContent = txt;
       };
+      const setTeamCmp = (id, deltaObj) => {
+        const el = document.getElementById(id);
+        if (!el || !deltaObj) return;
+        el.textContent = deltaObj.text;
+        el.className = `kpi-card-cmp ${deltaObj.cls || "is-flat"}`;
+      };
       const scopeDesc = data.scope?.isAdmin
         ? (data.scope.region === "ALL" ? "全區管理員檢視（全區：北 / 中 / 南）" : `全區管理員檢視（已篩選：${data.scope.region}）`)
         : `區域經理權限鎖定：${data.scope?.region || ""}（僅限本區成員）`;
@@ -24462,24 +24615,29 @@ document.addEventListener("DOMContentLoaded", () => {
 
       setTxt("teamKpiTotalCount", `${t.total_count || 0} 件`);
       setTxt("teamKpiTotalAmt", `金額: ${(Number(t.total_quoted_amount || 0) / 10000).toFixed(1)} 萬`);
-      setTxt("teamKpiTotalDelta", cmpTotal.text);
+      setTeamCmp("teamKpiTotalDelta", cmpTotal);
 
       setTxt("teamKpiWonCount", `${t.won_count || 0} 件`);
       setTxt("teamKpiWonAmt", `金額: ${(Number(t.won_amount || 0) / 10000).toFixed(1)} 萬`);
-      setTxt("teamKpiWonDelta", cmpWon.text);
+      setTeamCmp("teamKpiWonDelta", cmpWon);
 
       setTxt("teamKpiLostCount", `${t.lost_count || 0} 件`);
       setTxt("teamKpiLostAmt", `金額: ${(Number(t.lost_amount || 0) / 10000).toFixed(1)} 萬`);
-      setTxt("teamKpiLostDelta", cmpLost.text);
+      setTeamCmp("teamKpiLostDelta", cmpLost);
 
       setTxt("teamKpiTrackCount", `${t.pending_count || 0} 件`);
       setTxt("teamKpiTrackAmt", `金額: ${(Number(t.pending_amount || 0) / 10000).toFixed(1)} 萬`);
-      setTxt("teamKpiTrackAging", `逾14天未更新：${t.stale_pending_count || 0} 件（${Number(t.stale_rate_pct || 0).toFixed(1)}%）`);
+      const teamStalePct = Number(t.stale_rate_pct || 0);
+      setTeamCmp("teamKpiTrackAging", {
+        text: `逾14天未更新：${t.stale_pending_count || 0} 件（${teamStalePct.toFixed(1)}%）`,
+        cls: teamStalePct >= 30 ? "is-down" : "is-up"
+      });
 
       setTxt("teamKpiConvRate", `${Number(t.win_rate_count_pct || 0).toFixed(1)}%`);
       setTxt("teamKpiConvSub", `${t.won_count || 0}/${t.total_count || 0} 件`);
-      setTxt("teamKpiConvDelta", cmpRate.text);
+      setTeamCmp("teamKpiConvDelta", cmpRate);
 
+      renderTeamDashboardCharts(data);
       renderTeamSalesCompareTable();
 
       const lostBody = document.getElementById("dashTeamLostReasonTableBody");
@@ -24490,14 +24648,19 @@ document.addEventListener("DOMContentLoaded", () => {
         } else {
           const totalLostCnt = Math.max(1, Number(t.lost_count || 0));
           lostBody.innerHTML = lostTop5.map((lr, idx) => {
-            const pct = ((Number(lr.count || 0) / totalLostCnt) * 100).toFixed(1);
+            const pctNum = Math.min(100, Math.max(0, (Number(lr.count || 0) / totalLostCnt) * 100));
             return `
               <tr>
                 <td class="col-idx">${idx + 1}</td>
                 <td style="font-weight:600;">${escapeHtml(lr.reason)}</td>
                 <td style="text-align:right; font-family:Consolas, monospace;">${lr.count} 件</td>
                 <td style="text-align:right; font-family:Consolas, monospace;">$${Number(lr.amount || 0).toLocaleString()}</td>
-                <td style="text-align:right; font-family:Consolas, monospace;">${pct}%</td>
+                <td>
+                  <div class="dash-team-mini-bar-wrap">
+                    <div class="dash-team-mini-bar-track"><div class="dash-team-mini-bar-fill" style="width:${pctNum.toFixed(1)}%;"></div></div>
+                    <span style="font-family:Consolas, monospace;">${pctNum.toFixed(1)}%</span>
+                  </div>
+                </td>
               </tr>
             `;
           }).join("");
@@ -25800,6 +25963,40 @@ document.addEventListener("DOMContentLoaded", () => {
     const fmtWan = (v) => `${(Number(v || 0) / 10000).toFixed(1)} 萬`;
     const totalLostCnt = Math.max(1, Number(t.lost_count || 0));
 
+    // 組裝團隊月報內嵌 SVG 圖表（純文字與線條，嚴格不含客戶電話與折數）
+    const pWon = Number(t.won_count || 0);
+    const pPend = Number(t.pending_count || 0);
+    const pLost = Number(t.lost_count || 0);
+    const pTot = pWon + pPend + pLost;
+    const pdfCirc = 2 * Math.PI * 34;
+    const pdfSegs = [
+      { label: "已成交", count: pWon, color: "#15803d" },
+      { label: "追蹤中", count: pPend, color: "#d97706" },
+      { label: "失注", count: pLost, color: "#b91c1c" }
+    ];
+    let pdfOff = 0;
+    const pdfCircles = pTot > 0
+      ? pdfSegs.map(s => {
+          const len = (s.count / pTot) * pdfCirc;
+          const res = `<circle cx="48" cy="48" r="34" fill="none" stroke="${s.color}" stroke-width="14" stroke-dasharray="${len.toFixed(1)} ${Math.max(0, pdfCirc - len).toFixed(1)}" stroke-dashoffset="${(-pdfOff).toFixed(1)}" transform="rotate(-90 48 48)" />`;
+          pdfOff += len;
+          return res;
+        }).join("")
+      : "";
+    const top8 = members.slice(0, 8);
+    const pdfMaxWon = Math.max(1, ...top8.map(m => Number(m.wonAmt || 0)));
+    const barSvgHeight = Math.max(26, top8.length * 14 + 4);
+    const barRowsSvg = top8.map((m, idx) => {
+      const y = idx * 14 + 2;
+      const w = Math.max(2, Math.round((Number(m.wonAmt || 0) / pdfMaxWon) * 145));
+      const wan = (Number(m.wonAmt || 0) / 10000).toFixed(1);
+      return `
+        <text x="0" y="${y + 9}" font-size="7.5" fill="#1e293b">${escapeHtml(m.salesName)}</text>
+        <rect x="48" y="${y + 2}" width="${w}" height="8" rx="2" fill="#15803d" />
+        <text x="${52 + w}" y="${y + 9}" font-size="7" fill="#334155">${wan}萬</text>
+      `;
+    }).join("");
+
     return `
       <div class="dp-page">
         <div class="dp-header">
@@ -25835,6 +26032,29 @@ document.addEventListener("DOMContentLoaded", () => {
             <div class="dp-kpi-title">團隊平均轉換率</div>
             <div class="dp-kpi-val" style="color:#6d28d9;">${Number(t.win_rate_count_pct || 0).toFixed(1)}%</div>
             <div class="dp-kpi-sub">${t.won_count || 0}/${t.total_count || 0} 件｜${escapeHtml(cmp.cmpRate?.text || "-")}</div>
+          </div>
+        </div>
+
+        <div class="dp-team-charts-row">
+          <div class="dp-team-chart-card">
+            <div class="dp-team-chart-title">團隊報價狀態分佈</div>
+            <div style="display:flex; align-items:center; gap:10px;">
+              <svg width="96" height="96" viewBox="0 0 96 96">
+                <circle cx="48" cy="48" r="34" fill="none" stroke="#e2e8f0" stroke-width="14" />
+                ${pdfCircles}
+                <text x="48" y="45" text-anchor="middle" font-size="8" fill="#475569">總計</text>
+                <text x="48" y="57" text-anchor="middle" font-size="10" font-weight="700" fill="#0f172a">${pTot}件</text>
+              </svg>
+              <div style="font-size:8pt; line-height:1.55; color:#1e293b;">
+                ${pdfSegs.map(s => `<div><span style="display:inline-block; width:8px; height:8px; background:${s.color}; margin-right:5px;"></span>${escapeHtml(s.label)}：<strong>${s.count} 件</strong></div>`).join("")}
+              </div>
+            </div>
+          </div>
+          <div class="dp-team-chart-card">
+            <div class="dp-team-chart-title">業務成交金額排行 Top ${top8.length}</div>
+            ${top8.length > 0
+              ? `<svg width="100%" height="${barSvgHeight}" viewBox="0 0 265 ${barSvgHeight}" preserveAspectRatio="xMinYMin meet">${barRowsSvg}</svg>`
+              : `<div style="font-size:8pt; color:#64748b; padding:12px 0;">選定期間尚無成交數據</div>`}
           </div>
         </div>
 
@@ -28515,8 +28735,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜新增主管專用「團隊總覽」大數據分析、雙向細看個人切換與團隊版 3 工作表 Excel／2 頁 A4 PDF 月報</span>
-        <span class="help-changelog-tag">最新版本・次版號進位（新增獨立團隊分析模組與主管月報輸出）</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜修正團隊總覽 5 張 KPI 卡片橫排跑版，新增團隊狀態分佈、業務成交排行與追蹤未更新率視覺圖表</span>
+        <span class="help-changelog-tag">最新版本・團隊圖表可視化、Fluent 2 高對比配色與 PDF 內嵌圖表</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>修正團隊 5 張 KPI 卡片跑版問題</strong>：原 <code>v1.5.0</code> 團隊 KPI 誤套用了不匹配的類別名稱，導致在深色模式下呈現純文字垂直堆疊；本次全面改為對齊個人版之 5 欄橫排彩色邊條卡片（<code>.pyside-dash-kpi-row</code>／<code>.pyside-dash-kpi-card</code>）與較上期比較膠囊。<br>
+          2. <strong>解決純文字表格不易閱讀之痛點，新增 3 張團隊即時圖表與失注佔比色條</strong>：於 KPI 下方新增「團隊報價狀態分佈甜甜圈圖」、「業務成交與報價排行橫向長條圖（點擊長條直達細看）」與「追蹤中逾 14 天狀態未更新率紅綠燈警示圖」，讓主管 3 秒掌握全隊狀況；同步為「團隊 2 頁 PDF 月報」加入精簡內嵌圖表。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：修正 <code>#dashTeamOverviewSection</code> 內 5 張 KPI 卡片類別結構與追蹤欄位排序鍵（<code>pendingCount</code>）；插入 3 欄圖表容器 <code>#dashTeamChartsGrid</code>（<code>#dashTeamStatusPieBox</code>、<code>#dashTeamSalesBarBox</code>、<code>#dashTeamStaleBarBox</code>）；同步快取參數至 <code>?v=20261214_v1_5_1</code>。<br>
+          2. <code>web/css/style.css</code>：新增 <code>.dash-team-charts-grid</code>、<code>.dash-team-bar-row</code>、<code>.dash-team-stale-fill</code>（紅綠燈分級）與 <code>#dashPrintSheet.print-active .dp-team-charts-row</code> 樣式，支援深淺雙模與等寬數字對齊，完全未觸碰客戶報價單 <code>#quotePrintSheet</code>。<br>
+          3. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.5.1</code>；新增獨立視覺繪圖函式 <code>renderTeamDashboardCharts</code>；於 <code>loadTeamDashboardOverview</code> 掛鉤更新圖表與 KPI 膠囊狀態；擴充 <code>buildTeamDashboardPdfPrintHtml</code> 第 1 頁內嵌團隊 SVG 圖表；更新本版次交接紀錄。<br>
+          4. <code>web/sw.js</code>：更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.5.1</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>零外部圖表套件與 XSS 跳脫防護</strong>：全部圖表以純原生 SVG 與輕量 CSS 條狀圖繪製，無須連外 CDN；所有業務姓名與失注原因皆強制經 <code>escapeHtml()</code> 跳脫處理。<br>
+          2. <strong>圖表點擊細看權限連動與 PDF 資安遮蔽</strong>：點擊業務排行或停滯率長條仍一律經由 <code>inspectTeamMemberPersonalDashboard</code> 驗證區域經理同區權限，絕不越區外洩；團隊 PDF 內嵌圖表維持嚴格隱藏客戶電話、手機與產品折數比例。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 團隊圖表繪製完全獨立於 <code>renderTeamDashboardCharts(data)</code> 函式，與後端數據彙總 <code>computeTeamDashboardData</code> 分離；若日後需調整警示門檻（目前未更新率 &gt;=50% 紅燈、30~49% 橘燈），僅須調整該函式內部判斷條件與 <code>style.css</code> 對應色票即可。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.5.0（2026-12-14）｜新增主管專用「團隊總覽」大數據分析、雙向細看個人切換與團隊版 3 工作表 Excel／2 頁 A4 PDF 月報</span>
+        <span class="help-changelog-tag">歷史版本・次版號進位（新增獨立團隊分析模組與主管月報輸出）</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

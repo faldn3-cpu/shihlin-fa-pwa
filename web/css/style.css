@@ -8412,6 +8412,50 @@ html[data-theme="dark"] .churn-risk-badge.risk-low {
   color: var(--text-primary);
 }
 
+/* 逾 90 天沉睡客戶精簡單行篩選列 */
+.dash-churn-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 6px 2px 10px;
+}
+
+.dash-churn-filter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dash-churn-filter-lbl {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.dash-churn-select {
+  height: 30px !important;
+  font-size: 12px !important;
+  padding: 2px 8px !important;
+  min-width: 128px;
+}
+
+.dash-churn-reset-btn {
+  height: 30px !important;
+  padding: 0 12px !important;
+  font-size: 12px !important;
+}
+
+.dash-churn-count {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  font-family: Consolas, "Microsoft JhengHei", monospace;
+  white-space: nowrap;
+}
+
 .pyside-dash-2x2-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

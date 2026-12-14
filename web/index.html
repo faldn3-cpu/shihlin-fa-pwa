@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261214_v1_4_5" />
+  <link rel="stylesheet" href="css/style.css?v=20261214_v1_4_6" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -1718,6 +1718,51 @@
           <!-- 7. 逾 90 天未報價客戶提醒 -->
           <fieldset class="pyside-groupbox pyside-full-groupbox" style="margin-bottom:0; border-radius:8px 8px 0 0;">
             <legend class="pyside-groupbox-legend">逾 90 天未報價客戶提醒</legend>
+            <div class="dash-churn-filter-bar">
+              <div class="dash-churn-filter-group">
+                <label class="dash-churn-filter-lbl" for="dashChurnRiskFilter">風險</label>
+                <select id="dashChurnRiskFilter" class="pyside-select dash-churn-select">
+                  <option value="all" selected>全部風險</option>
+                  <option value="high">極高風險（重點大戶）</option>
+                  <option value="med">中度預警（潛力追蹤）</option>
+                  <option value="priority">重點＋中度預警</option>
+                  <option value="low">一般／輕度沉睡</option>
+                </select>
+              </div>
+              <div class="dash-churn-filter-group">
+                <label class="dash-churn-filter-lbl" for="dashChurnDaysFilter">天數</label>
+                <select id="dashChurnDaysFilter" class="pyside-select dash-churn-select">
+                  <option value="all" selected>全部（逾 90 天）</option>
+                  <option value="91_180">91～180 天</option>
+                  <option value="91_365">91～365 天</option>
+                  <option value="181_365">181～365 天</option>
+                  <option value="365_plus">逾 365 天</option>
+                </select>
+              </div>
+              <div class="dash-churn-filter-group">
+                <label class="dash-churn-filter-lbl" for="dashChurnAmtFilter">金額</label>
+                <select id="dashChurnAmtFilter" class="pyside-select dash-churn-select">
+                  <option value="all" selected>全部金額</option>
+                  <option value="gte_1000w">1,000 萬以上</option>
+                  <option value="gte_500w">500 萬以上</option>
+                  <option value="gte_200w">200 萬以上</option>
+                  <option value="gte_100w">100 萬以上</option>
+                  <option value="gte_50w">50 萬以上</option>
+                  <option value="lt_200w">未滿 200 萬</option>
+                </select>
+              </div>
+              <div class="dash-churn-filter-group">
+                <label class="dash-churn-filter-lbl" for="dashChurnSortSelect">排序</label>
+                <select id="dashChurnSortSelect" class="pyside-select dash-churn-select">
+                  <option value="default" selected>預設（風險優先）</option>
+                  <option value="amt_desc">金額由高到低</option>
+                  <option value="days_asc">未聯繫天數短→長</option>
+                  <option value="days_desc">未聯繫天數長→短</option>
+                </select>
+              </div>
+              <button type="button" id="btnDashChurnFilterReset" class="btn-pyside-outline dash-churn-reset-btn">重設</button>
+              <span id="lblDashChurnFilterCount" class="dash-churn-count">顯示 0 / 0 筆</span>
+            </div>
             <div class="pyside-full-table-wrap" id="dashChurnTableWrap" style="height:190px;">
               <table class="pyside-excel-table">
                 <thead>
@@ -5264,13 +5309,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261214_v1_4_5"></script>
+  <script src="js/app.js?v=20261214_v1_4_6"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261214_v1_4_5')
+        navigator.serviceWorker.register('./sw.js?v=20261214_v1_4_6')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

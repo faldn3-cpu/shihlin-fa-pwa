@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.4.5";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 15:45:00";
-  const SYSTEM_APP_RELEASE_NOTES = "大數據分析全面依選定日期篩選，新增上期比較、追蹤中帳齡與狀態未更新率、逾 90 天沉睡客戶分級指導方針，並升級 5 工作表 Excel 與 3 頁 A4 PDF 月報";
+  const SYSTEM_APP_VERSION = "v1.4.6";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 16:15:00";
+  const SYSTEM_APP_RELEASE_NOTES = "逾 90 天未報價客戶提醒新增風險等級、未聯繫天數、歷史總額即時篩選與排序列，快速鎖定優先回訪名單";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -14039,6 +14039,25 @@ document.addEventListener("DOMContentLoaded", () => {
     setupDashboardDragHandles();
     setupDashboardKpiCardEvents();
 
+    ["dashChurnRiskFilter", "dashChurnDaysFilter", "dashChurnAmtFilter", "dashChurnSortSelect"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener("change", renderDashboardChurnTable);
+    });
+    const btnChurnReset = document.getElementById("btnDashChurnFilterReset");
+    if (btnChurnReset) {
+      btnChurnReset.addEventListener("click", () => {
+        const rSel = document.getElementById("dashChurnRiskFilter");
+        const dSel = document.getElementById("dashChurnDaysFilter");
+        const aSel = document.getElementById("dashChurnAmtFilter");
+        const sSel = document.getElementById("dashChurnSortSelect");
+        if (rSel) rSel.value = "all";
+        if (dSel) dSel.value = "all";
+        if (aSel) aSel.value = "all";
+        if (sSel) sSel.value = "default";
+        renderDashboardChurnTable();
+      });
+    }
+
     // 17. 客戶管理頁面 (Page 6) 事件綁定
     const inputCustSearch = document.getElementById("inputQuoteCustSearch");
     if (inputCustSearch) {
@@ -23561,6 +23580,93 @@ document.addEventListener("DOMContentLoaded", () => {
     };
   }
 
+  // 依風險等級、未聯繫天數、歷史總額與排序方式即時過濾沉睡客戶名單（不更動原始完整清單）
+  function applyDashboardChurnFilters(list, criteria = {}) {
+    const src = Array.isArray(list) ? list : [];
+    const risk = String(criteria.risk || "all");
+    const days = String(criteria.days || "all");
+    const amt = String(criteria.amt || "all");
+    const sort = String(criteria.sort || "default");
+
+    const filtered = src.filter(c => {
+      const lvl = String(c?.guidance?.level || "low");
+      const dVal = Number(c?.silentDays || 0);
+      const aVal = Number(c?.total_amt || 0);
+
+      if (risk === "high" && lvl !== "high") return false;
+      if (risk === "med" && lvl !== "med") return false;
+      if (risk === "priority" && lvl !== "high" && lvl !== "med") return false;
+      if (risk === "low" && lvl !== "low") return false;
+
+      if (days === "91_180" && (dVal < 91 || dVal > 180)) return false;
+      if (days === "91_365" && (dVal < 91 || dVal > 365)) return false;
+      if (days === "181_365" && (dVal < 181 || dVal > 365)) return false;
+      if (days === "365_plus" && dVal <= 365) return false;
+
+      if (amt === "gte_1000w" && aVal < 10000000) return false;
+      if (amt === "gte_500w" && aVal < 5000000) return false;
+      if (amt === "gte_200w" && aVal < 2000000) return false;
+      if (amt === "gte_100w" && aVal < 1000000) return false;
+      if (amt === "gte_50w" && aVal < 500000) return false;
+      if (amt === "lt_200w" && aVal >= 2000000) return false;
+
+      return true;
+    });
+
+    const sorted = [...filtered];
+    if (sort === "amt_desc") {
+      sorted.sort((a, b) => (Number(b.total_amt || 0) - Number(a.total_amt || 0)) || (Number(b.silentDays || 0) - Number(a.silentDays || 0)));
+    } else if (sort === "days_asc") {
+      sorted.sort((a, b) => (Number(a.silentDays || 0) - Number(b.silentDays || 0)) || (Number(b.total_amt || 0) - Number(a.total_amt || 0)));
+    } else if (sort === "days_desc") {
+      sorted.sort((a, b) => (Number(b.silentDays || 0) - Number(a.silentDays || 0)) || (Number(b.total_amt || 0) - Number(a.total_amt || 0)));
+    } else {
+      sorted.sort((a, b) => ((a.guidance?.priority || 9) - (b.guidance?.priority || 9)) || (Number(b.total_amt || 0) - Number(a.total_amt || 0)) || (Number(b.silentDays || 0) - Number(a.silentDays || 0)));
+    }
+    return sorted;
+  }
+
+  function renderDashboardChurnTable() {
+    const churnBody = document.getElementById("dashChurnTableBody");
+    const countEl = document.getElementById("lblDashChurnFilterCount");
+    const fullList = Array.isArray(p4DashMetaCache?.churnList) ? p4DashMetaCache.churnList : [];
+    const criteria = {
+      risk: document.getElementById("dashChurnRiskFilter")?.value || "all",
+      days: document.getElementById("dashChurnDaysFilter")?.value || "all",
+      amt: document.getElementById("dashChurnAmtFilter")?.value || "all",
+      sort: document.getElementById("dashChurnSortSelect")?.value || "default"
+    };
+    const viewList = applyDashboardChurnFilters(fullList, criteria);
+    if (countEl) {
+      countEl.textContent = `顯示 ${viewList.length} / ${fullList.length} 筆`;
+    }
+    if (!churnBody) return;
+    if (fullList.length === 0) {
+      churnBody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:16px; color:#7f8c8d;">目前截至選定日期無超過 90 天未報價之沉睡客戶</td></tr>`;
+      return;
+    }
+    if (viewList.length === 0) {
+      churnBody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:16px; color:#7f8c8d;">查無符合篩選條件的沉睡客戶，請調整條件或點擊「重設」</td></tr>`;
+      return;
+    }
+    churnBody.innerHTML = viewList.map((c, i) => `
+      <tr>
+        <td class="col-idx">${i + 1}</td>
+        <td style="font-weight:600;">${escapeHtml(c.customer_name)}</td>
+        <td style="text-align:center; font-family:Consolas, monospace;">${c.count} 筆</td>
+        <td style="text-align:right; font-family:Consolas, monospace;">$${Math.round(c.total_amt).toLocaleString()}</td>
+        <td style="text-align:center; font-family:Consolas, monospace;">${escapeHtml(c.last_date)}</td>
+        <td style="text-align:center; color:#c0392b; font-weight:700;">${c.silentDays} 天</td>
+        <td>
+          <div class="churn-risk-cell">
+            <span class="churn-risk-badge risk-${c.guidance.level}">${escapeHtml(c.guidance.tag)}</span>
+            <span class="churn-risk-text">${escapeHtml(c.guidance.action)}</span>
+          </div>
+        </td>
+      </tr>
+    `).join("");
+  }
+
   // 對標電腦版 _QuotationApp gui_dashboard.py 快速區間邏輯
   function applyDashboardQuickDateRange(rangeCode) {
     const sInput = document.getElementById("dashStartDate");
@@ -24134,28 +24240,6 @@ document.addEventListener("DOMContentLoaded", () => {
         return { ...c, silentDays, guidance };
       }).filter(c => c.silentDays > 90).sort((a, b) => (a.guidance.priority - b.guidance.priority) || (b.total_amt - a.total_amt) || (b.silentDays - a.silentDays));
 
-      const churnBody = document.getElementById("dashChurnTableBody");
-      if (churnBody) {
-        churnBody.innerHTML = churnList.length === 0
-          ? `<tr><td colspan="7" style="text-align:center; padding:16px; color:#7f8c8d;">目前截至選定日期無超過 90 天未報價之沉睡客戶</td></tr>`
-          : churnList.map((c, i) => `
-              <tr>
-                <td class="col-idx">${i + 1}</td>
-                <td style="font-weight:600;">${escapeHtml(c.customer_name)}</td>
-                <td style="text-align:center; font-family:Consolas, monospace;">${c.count} 筆</td>
-                <td style="text-align:right; font-family:Consolas, monospace;">$${Math.round(c.total_amt).toLocaleString()}</td>
-                <td style="text-align:center; font-family:Consolas, monospace;">${escapeHtml(c.last_date)}</td>
-                <td style="text-align:center; color:#c0392b; font-weight:700;">${c.silentDays} 天</td>
-                <td>
-                  <div class="churn-risk-cell">
-                    <span class="churn-risk-badge risk-${c.guidance.level}">${escapeHtml(c.guidance.tag)}</span>
-                    <span class="churn-risk-text">${escapeHtml(c.guidance.action)}</span>
-                  </div>
-                </td>
-              </tr>
-            `).join("");
-      }
-
       p4DashMetaCache = {
         salesName: activeSales,
         startDate,
@@ -24169,6 +24253,7 @@ document.addEventListener("DOMContentLoaded", () => {
         cmp: { cmpTotal, cmpWon, cmpLost, cmpPend, cmpRate },
         chartSvgs
       };
+      renderDashboardChurnTable();
     } catch (err) {
       console.warn("大數據分析載入失敗:", err);
     }
@@ -27493,8 +27578,35 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜大數據分析全面依選定日期篩選、新增上期比較與帳齡指標，並升級個人版 5 工作表 Excel 與 3 頁 A4 PDF 月報</span>
-        <span class="help-changelog-tag">最新版本・期間分析連動、沉睡分級指導與主管月報輸出</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜逾 90 天沉睡客戶提醒新增風險等級、未聯繫天數、歷史總額即時篩選與排序列</span>
+        <span class="help-changelog-tag">最新版本・沉睡名單多維度即時篩選與優先序排序</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>沉睡客戶名單數量眾多時不易快速鎖定特定對象</strong>：雖然已有風險分級標籤與指導方針，但業務想單獨挑出「91～180 天內剛沉睡且大金額」或「重點＋中度預警客戶」時仍須逐筆捲動尋找，本次於表格上方新增單行精簡篩選列，即時過濾並顯示命中筆數。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code> 與 <code>web/css/style.css</code>：於「逾 90 天未報價客戶提醒」上方加入單行篩選工具列（<code>.dash-churn-filter-bar</code>），提供風險（<code>#dashChurnRiskFilter</code>）、天數（<code>#dashChurnDaysFilter</code>）、金額（<code>#dashChurnAmtFilter</code>）、排序（<code>#dashChurnSortSelect</code>）、重設按鈕（<code>#btnDashChurnFilterReset</code>）與即時筆數顯示（<code>#lblDashChurnFilterCount</code>）；同步更新快取參數 <code>?v=20261214_v1_4_6</code>。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.4.6</code>；新增純過濾／排序函式 <code>applyDashboardChurnFilters</code> 與渲染函式 <code>renderDashboardChurnTable</code>，於 <code>loadQuotationDashboard</code> 與事件綁定掛鉤；更新本履歷。<br>
+          3. <code>web/sw.js</code>：更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.4.6</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>純唯讀前端過濾、不遺漏匯出名單</strong>：<code>applyDashboardChurnFilters</code> 僅對已依業務身分隔離之 <code>p4DashMetaCache.churnList</code> 回傳新陣列渲染畫面，不修改原始完整陣列；匯出 Excel 與 PDF 月報仍維持輸出完整重點名單，避免篩選後忘記重設而漏報重點大戶。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 所有沉睡名單篩選與排序條件集中於純函式 <code>applyDashboardChurnFilters</code>，日後若需擴充區間選項（如新增 300 萬或特定天數），僅須同步於 <code>#dashChurnAmtFilter</code>／<code>#dashChurnDaysFilter</code> 與該函式內補上對應條件即可。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.4.5（2026-12-14）｜大數據分析全面依選定日期篩選、新增上期比較與帳齡指標，並升級個人版 5 工作表 Excel 與 3 頁 A4 PDF 月報</span>
+        <span class="help-changelog-tag">歷史版本・期間分析連動、沉睡分級指導與主管月報輸出</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

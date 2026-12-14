@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.4.2";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 14:00:00";
-  const SYSTEM_APP_RELEASE_NOTES = "校準 Excel 報價單預覽列印 Logo 置中、字型尺寸、頁尾條款一致行距與 A4 實體公分印章／QR Code，並修正重整網頁先閃現主畫面之資安遮罩保護";
+  const SYSTEM_APP_VERSION = "v1.4.3";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 14:30:00";
+  const SYSTEM_APP_RELEASE_NOTES = "修正 Excel 報價單圖片垂直偏移超界觸發修復警告、小尺寸 QR Code 縮放至 A4 2 公分，以及地址與產品規格折行列高裁切問題";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -17501,11 +17501,12 @@ document.addEventListener("DOMContentLoaded", () => {
     return fallback;
   }
 
-  // 等比例縮放圖片至指定像素框並換算成 Excel EMU 單位
-  function fitImageEmuBox(origW, origH, maxPxW, maxPxH) {
+  // 等比例縮放圖片至指定像素框並換算成 Excel EMU 單位（預設不放大原圖，指定 allowUpscale 時可依實體公分縮放）
+  function fitImageEmuBox(origW, origH, maxPxW, maxPxH, allowUpscale = false) {
     const w = Math.max(1, Number(origW) || 200);
     const h = Math.max(1, Number(origH) || 100);
-    const ratio = Math.min(maxPxW / w, maxPxH / h, 1);
+    const rawRatio = Math.min(maxPxW / w, maxPxH / h);
+    const ratio = allowUpscale ? rawRatio : Math.min(rawRatio, 1);
     const pxW = Math.max(12, Math.round(w * ratio));
     const pxH = Math.max(12, Math.round(h * ratio));
     return {
@@ -17544,7 +17545,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (clampedX < acc + wPx || c === colPxList.length - 1) {
           return {
             col0: c,
-            colOffEmu: Math.max(0, Math.round((clampedX - acc) * 9525))
+            colOffEmu: Math.min(Math.max(0, Math.round((clampedX - acc) * 9525)), Math.max(0, wPx * 9525 - 1))
           };
         }
         acc += wPx;
@@ -17585,7 +17586,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const merges = [];
     const sheetRowsXml = [];
+    const rowHeightsMap = {};
     const pushRow = (rIdx, cellsXml, ht = 0) => {
+      if (ht > 0) rowHeightsMap[rIdx] = ht;
       const htAttr = ht > 0 ? ` ht="${ht}" customHeight="1"` : "";
       sheetRowsXml.push(`<row r="${rIdx}"${htAttr}>${cellsXml}</row>`);
     };
@@ -17650,7 +17653,13 @@ document.addEventListener("DOMContentLoaded", () => {
       const r = 7 + i;
       const [lLbl, lVal] = leftFields[i];
       const [rLbl, rVal] = rightFields[i];
-      const rowHt = (i === 5 && (location.length > 26 || String(supplier?.address || "").length > 18)) ? 34 : 21;
+      let rowHt = 21;
+      if (i === 5) {
+        const locLines = Math.max(1, Math.ceil(calcDisplayWidth(location) / 46));
+        const addrLines = Math.max(1, Math.ceil(calcDisplayWidth(supplier?.address) / 22));
+        const maxAddrLines = Math.max(locLines, addrLines);
+        rowHt = maxAddrLines > 1 ? Math.max(38, maxAddrLines * 18) : 21;
+      }
       const cells =
         xlStr(`A${r}`, 3, lLbl) +
         xlStr(`B${r}`, 4, lVal) + xlBlank(`C${r}`, 4) + xlBlank(`D${r}`, 4) +
@@ -17710,9 +17719,10 @@ document.addEventListener("DOMContentLoaded", () => {
         const unitPrice = Number(item.unit_price) || 0;
         const rowSub = Math.round(qty * unitPrice);
         subtotalSum += rowSub;
-        const specLen = String(item.spec || "").length;
-        const noteLen = String(item.delivery || "").length;
-        const rowHt = (specLen > 24 || noteLen > 16) ? 32 : 22;
+        const specLines = Math.max(1, Math.ceil(calcDisplayWidth(item.spec) / 24));
+        const noteLines = Math.max(1, Math.ceil(calcDisplayWidth(item.delivery) / 13));
+        const maxDetailLines = Math.max(specLines, noteLines);
+        const rowHt = maxDetailLines > 1 ? Math.max(36, maxDetailLines * 17) : 22;
         const cells =
           xlNum(`A${curRow}`, 10, seqNum) +
           xlStr(`B${curRow}`, 9, item.model || "") +
@@ -17794,9 +17804,26 @@ document.addEventListener("DOMContentLoaded", () => {
     const drawingRels = [];
     const drawingAnchors = [];
 
+    // 依實際列高將超界垂直偏移量自動進位至正確列，確保 0 <= rowOffEmu < 該列高度，杜絕 Excel 修復警告
+    const resolveRowAnchor = (baseRow0, totalOffsetEmu) => {
+      let r0 = Math.max(0, Math.floor(Number(baseRow0) || 0));
+      let rem = Math.max(0, Math.round(Number(totalOffsetEmu) || 0));
+      for (let guard = 0; guard < 100; guard++) {
+        const rowHtPt = rowHeightsMap[r0 + 1] || 20;
+        const rowHtEmu = Math.max(12700, Math.round(rowHtPt * 12700));
+        if (rem < rowHtEmu) {
+          return { row0: r0, rowOffEmu: rem };
+        }
+        rem -= rowHtEmu;
+        r0 += 1;
+      }
+      return { row0: r0, rowOffEmu: 0 };
+    };
+
     const addDrawingImageAtPx = (nameLabel, decoded, box, targetXpx, row0, rowOffEmu) => {
       if (!decoded || !box) return null;
       const anchorPos = pxToColAnchor(targetXpx);
+      const anchorRow = resolveRowAnchor(row0, rowOffEmu);
       const idx = mediaFiles.length + 1;
       const rId = `rId${idx}`;
       const mediaFileName = `image${idx}.${decoded.ext}`;
@@ -17809,8 +17836,8 @@ document.addEventListener("DOMContentLoaded", () => {
     <xdr:from>
       <xdr:col>${anchorPos.col0}</xdr:col>
       <xdr:colOff>${anchorPos.colOffEmu}</xdr:colOff>
-      <xdr:row>${row0}</xdr:row>
-      <xdr:rowOff>${rowOffEmu}</xdr:rowOff>
+      <xdr:row>${anchorRow.row0}</xdr:row>
+      <xdr:rowOff>${anchorRow.rowOffEmu}</xdr:rowOff>
     </xdr:from>
     <xdr:ext cx="${box.cx}" cy="${box.cy}"/>
     <xdr:pic>
@@ -17854,7 +17881,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const isLandscapeStamp = stampDims.width >= stampDims.height;
       const stampMaxW = isLandscapeStamp ? a4CmToPx(4.1) : a4CmToPx(3.6);
       const stampMaxH = isLandscapeStamp ? a4CmToPx(3.6) : a4CmToPx(4.1);
-      stampBox = fitImageEmuBox(stampDims.width, stampDims.height, stampMaxW, stampMaxH);
+      stampBox = fitImageEmuBox(stampDims.width, stampDims.height, stampMaxW, stampMaxH, true);
       const stampLeftPx = rightZoneStartPx + 8;
       addDrawingImageAtPx("QuoteStamp", stampDecoded, stampBox, stampLeftPx, stampAnchorRow0, 76200);
       stampRightPx = stampLeftPx + stampBox.pxW;
@@ -17864,7 +17891,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (qrcodeDecoded) {
       const qrDims = parseRasterImageDimensions(qrcodeDecoded.bytes, qrcodeDecoded.ext);
       const qrMaxPx = a4CmToPx(2.0);
-      const qrBox = fitImageEmuBox(qrDims.width, qrDims.height, qrMaxPx, qrMaxPx);
+      const qrBox = fitImageEmuBox(qrDims.width, qrDims.height, qrMaxPx, qrMaxPx, true);
       let qrLeftPx = totalSheetPx - 10 - qrBox.pxW;
       if (stampBox) {
         qrLeftPx = Math.min(totalSheetPx - qrBox.pxW, Math.max(qrLeftPx, stampRightPx + 12));
@@ -17899,7 +17926,7 @@ document.addEventListener("DOMContentLoaded", () => {
     <numFmt numFmtId="164" formatCode="#,##0"/>
     <numFmt numFmtId="165" formatCode="#,##0&quot; 元&quot;"/>
   </numFmts>
-  <fonts count="9">
+  <fonts count="8">
     <font><sz val="10"/><name val="微軟正黑體"/><family val="2"/></font>
     <font><b/><sz val="20"/><name val="微軟正黑體"/><family val="2"/></font>
     <font><sz val="11"/><name val="微軟正黑體"/><family val="2"/></font>
@@ -17908,7 +17935,6 @@ document.addEventListener("DOMContentLoaded", () => {
     <font><sz val="12"/><name val="微軟正黑體"/><family val="2"/></font>
     <font><b/><sz val="13"/><name val="微軟正黑體"/><family val="2"/></font>
     <font><b/><sz val="11"/><name val="微軟正黑體"/><family val="2"/></font>
-    <font><sz val="12"/><name val="微軟正黑體"/><family val="2"/></font>
   </fonts>
   <fills count="4">
     <fill><patternFill patternType="none"/></fill>
@@ -17930,9 +17956,9 @@ document.addEventListener("DOMContentLoaded", () => {
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="8" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="8" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="8" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="5" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="5" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="5" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
     <xf numFmtId="0" fontId="3" fillId="2" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
     <xf numFmtId="0" fontId="3" fillId="2" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="0" fontId="3" fillId="2" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
@@ -26266,8 +26292,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜校準 Excel 報價單預覽列印置中與實體公分尺寸，並修正重整閃現主畫面資安遮罩</span>
-        <span class="help-changelog-tag">最新版本・Excel A4 實體排版校準與登入前置遮罩保護</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜修正 Excel 圖片列偏移超界修復警告、小圖 QR Code 縮放至 A4 2 公分與文字折行裁切</span>
+        <span class="help-changelog-tag">最新版本・Excel OOXML 錨點防呆與列高自適應修復</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>開啟下載的 Excel 出現「部分內容有問題／修復」視窗</strong>：QR Code 為了與發票章垂直置中，將 <code>rowOff</code> 計算成 <code>428,625</code> EMU，超過第 35 列本身列高（<code>20pt = 254,000</code> EMU），觸發 Microsoft Excel 嚴格檔案結構驗證警告。<br>
+          2. <strong>第 12 列地址與第 16 列產品規格折行上下略微裁切</strong>：原先以字元數量估算寬度，未計入中文字雙倍寬度，導致自動換為 2 行時列高未同步增加。<br>
+          3. <strong>小尺寸 QR Code 印出不足 2 公分</strong>：實測原始 <code>94×87</code> 像素 QR Code 受既有不放大上限限制，印於 A4 紙張略小於 2 公分。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.4.3</code>；於 <code>fitImageEmuBox</code> 新增可選第五參數 <code>allowUpscale</code>（預設維持 <code>false</code>，僅發票章與 QR Code 傳入 <code>true</code>）；於 <code>buildQuotationDesktopXlsxBytes</code> 的 <code>pushRow</code> 記錄 <code>rowHeightsMap</code>、新增 <code>resolveRowAnchor</code> 自動依列高進位並取餘數、強化 <code>pxToColAnchor</code> 欄內偏移上限夾鉗、改以 <code>calcDisplayWidth</code> 計算第 12 列地址與明細列折行數並自動加高列高、合併 <code>stylesXml</code> 重複 <code>12pt</code> 字型；更新本履歷。<br>
+          2. <code>web/index.html</code> 與 <code>web/sw.js</code>：同步更新資源快取參數 <code>?v=20261214_v1_4_3</code> 與 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.4.3</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>OOXML 錨點嚴格邊界防呆</strong>：所有圖片錨點強制保證 <code>0 &lt;= colOff &lt; 該欄寬度</code> 與 <code>0 &lt;= rowOff &lt; 該列高度</code>，確保 Excel 開啟零警告且無任何資料遺失。<br>
+          2. <strong>既有功能與機密隔離</strong>：完全未更動登入遮罩、雲端讀寫與專案／業績匯出；維持 <code>inlineStr</code> 純文字寫入及絕不輸出經銷價、折數、成本、毛利與內部標記。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 日後於 <code>buildQuotationDesktopXlsxBytes</code> 調整任何圖片垂直偏移量時，必須一律透過 <code>addDrawingImageAtPx</code>（內部呼叫 <code>resolveRowAnchor</code>）換算列索引，不可繞過直接寫入大於單列高度之 <code>rowOffEmu</code>。<br>
+          2. 若調整第 12 列或明細欄寬度，須同步留意 <code>calcDisplayWidth</code> 的單行寬度門檻（目前 <code>location/46</code>、<code>address/22</code>、<code>spec/24</code>、<code>delivery/13</code>）。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.4.2（2026-12-14）｜校準 Excel 報價單預覽列印置中與實體公分尺寸，並修正重整閃現主畫面資安遮罩</span>
+        <span class="help-changelog-tag">歷史版本・Excel A4 實體排版校準與登入前置遮罩保護</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

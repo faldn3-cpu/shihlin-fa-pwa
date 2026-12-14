@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261214_v1_4_6" />
+  <link rel="stylesheet" href="css/style.css?v=20261214_v1_5_0" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -1485,11 +1485,21 @@
             </label>
             <button type="button" id="btnRefreshQuoteDashboard" class="btn-pyside-outline"
               style="height:36px;">重新整理</button>
+            <div id="dashModeSwitchWrap" class="dash-mode-switch hidden" role="tablist" aria-label="分析檢視切換">
+              <button type="button" id="btnDashModePersonal" class="dash-mode-btn is-active" data-mode="personal">個人檢視</button>
+              <button type="button" id="btnDashModeTeam" class="dash-mode-btn" data-mode="team">團隊總覽</button>
+            </div>
             <div style="flex:1;"></div>
             <button type="button" id="btnDashExportExcel" class="btn-pyside-green" style="height:36px;">匯出
               Excel</button>
             <button type="button" id="btnDashExportPdf" class="btn-pyside-blue" style="height:36px;">匯出 PDF 月報</button>
           </div>
+
+          <div id="dashPersonalViewSection">
+            <div id="dashPersonalInspectBar" class="dash-inspect-bar hidden">
+              <span id="lblDashPersonalInspectText" class="dash-inspect-text">目前檢視：個人分析</span>
+              <button type="button" id="btnDashBackToTeam" class="btn-pyside-outline dash-inspect-back-btn">返回團隊總覽</button>
+            </div>
 
           <!-- 3. 待跟進區 (發出 30 天內未回報 : X 筆) + DashboardDragHandle -->
           <fieldset class="pyside-groupbox pyside-full-groupbox" style="margin-bottom:0; border-radius:8px 8px 0 0;">
@@ -1782,6 +1792,144 @@
           </fieldset>
           <div class="pyside-dash-drag-handle" data-target-wrap="dashChurnTableWrap" title="上下拖曳調整表格高度">
             <div class="drag-handle-grip"></div>
+          </div>
+          </div><!-- /#dashPersonalViewSection -->
+
+          <!-- 主管專用團隊總覽檢視 (預設 hidden，僅區經理與管理員登入後由 JS 解除隱藏) -->
+          <div id="dashTeamOverviewSection" class="dash-team-overview hidden">
+            <div class="dash-team-toolbar">
+              <span id="lblDashTeamScopeBadge" class="dash-team-scope-badge">團隊檢視範圍</span>
+              <div id="dashTeamRegionWrap" class="dash-churn-filter-group hidden">
+                <label class="dash-churn-filter-lbl" for="dashTeamRegionSelect">區域篩選：</label>
+                <select id="dashTeamRegionSelect" class="fluent-input dash-churn-select" style="min-width:110px;">
+                  <option value="ALL">全區（北/中/南）</option>
+                  <option value="北區">北區</option>
+                  <option value="中區">中區</option>
+                  <option value="南區">南區</option>
+                </select>
+              </div>
+              <span id="lblDashTeamPeriodNote" class="dash-team-period-note"></span>
+            </div>
+
+            <!-- 團隊 5 大 KPI 卡片 (含上期比較) -->
+            <div class="pyside-kpi-cards-row">
+              <div class="pyside-kpi-card kpi-blue" style="cursor:default;">
+                <div class="kpi-accent-bar"></div>
+                <div class="kpi-inner">
+                  <div class="kpi-title">團隊總報價</div>
+                  <div class="kpi-value" id="teamKpiTotalCount">0 件</div>
+                  <div class="kpi-sub" id="teamKpiTotalAmt">金額: 0 萬</div>
+                  <div class="kpi-sub dash-team-kpi-delta" id="teamKpiTotalDelta">較上期：--</div>
+                </div>
+              </div>
+              <div class="pyside-kpi-card kpi-green" style="cursor:default;">
+                <div class="kpi-accent-bar"></div>
+                <div class="kpi-inner">
+                  <div class="kpi-title">團隊已成交</div>
+                  <div class="kpi-value" id="teamKpiWonCount">0 件</div>
+                  <div class="kpi-sub" id="teamKpiWonAmt">金額: 0 萬</div>
+                  <div class="kpi-sub dash-team-kpi-delta" id="teamKpiWonDelta">較上期：--</div>
+                </div>
+              </div>
+              <div class="pyside-kpi-card kpi-red" style="cursor:default;">
+                <div class="kpi-accent-bar"></div>
+                <div class="kpi-inner">
+                  <div class="kpi-title">團隊未成交/失注</div>
+                  <div class="kpi-value" id="teamKpiLostCount">0 件</div>
+                  <div class="kpi-sub" id="teamKpiLostAmt">金額: 0 萬</div>
+                  <div class="kpi-sub dash-team-kpi-delta" id="teamKpiLostDelta">較上期：--</div>
+                </div>
+              </div>
+              <div class="pyside-kpi-card kpi-orange" style="cursor:default;">
+                <div class="kpi-accent-bar"></div>
+                <div class="kpi-inner">
+                  <div class="kpi-title">團隊追蹤中與未更新率</div>
+                  <div class="kpi-value" id="teamKpiTrackCount">0 件</div>
+                  <div class="kpi-sub" id="teamKpiTrackAmt">金額: 0 萬</div>
+                  <div class="kpi-sub dash-team-kpi-delta" id="teamKpiTrackAging">逾14天未更新：0 件（0.0%）</div>
+                </div>
+              </div>
+              <div class="pyside-kpi-card kpi-purple" style="cursor:default;">
+                <div class="kpi-accent-bar"></div>
+                <div class="kpi-inner">
+                  <div class="kpi-title">團隊平均轉換率</div>
+                  <div class="kpi-value" id="teamKpiConvRate">0.0%</div>
+                  <div class="kpi-sub" id="teamKpiConvSub">0/0 件</div>
+                  <div class="kpi-sub dash-team-kpi-delta" id="teamKpiConvDelta">較上期：--</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 業務人員表現對照總表 -->
+            <fieldset class="pyside-groupbox pyside-full-groupbox" style="margin-bottom:10px;">
+              <legend class="pyside-groupbox-legend" id="lblDashTeamCompareLegend">業務人員表現對照總表（點擊欄位標題可排序，點擊「細看」檢視個人分析）</legend>
+              <div class="pyside-full-table-wrap" id="dashTeamCompareTableWrap" style="height:280px;">
+                <table class="pyside-excel-table dash-team-table" id="dashTeamCompareTable">
+                  <thead>
+                    <tr>
+                      <th class="col-corner-header" style="width:40px;"></th>
+                      <th class="dash-team-th-sort" data-sort-key="region" style="width:68px;">區別</th>
+                      <th class="dash-team-th-sort" data-sort-key="salesName" style="width:92px;">業務姓名</th>
+                      <th class="dash-team-th-sort" data-sort-key="totalCount" style="width:82px; text-align:right;">總報價</th>
+                      <th class="dash-team-th-sort" data-sort-key="totalAmt" style="width:120px; text-align:right;">總報價金額</th>
+                      <th class="dash-team-th-sort" data-sort-key="wonCount" style="width:76px; text-align:right;">已成交</th>
+                      <th class="dash-team-th-sort" data-sort-key="wonAmt" style="width:118px; text-align:right;">成交金額</th>
+                      <th class="dash-team-th-sort" data-sort-key="convRate" style="width:78px; text-align:right;">轉換率</th>
+                      <th class="dash-team-th-sort" data-sort-key="trackCount" style="width:82px; text-align:right;">追蹤中</th>
+                      <th class="dash-team-th-sort" data-sort-key="staleRate" style="width:118px; text-align:right;">狀態未更新率</th>
+                      <th class="dash-team-th-sort" data-sort-key="vipChurnCount" style="width:98px; text-align:right;">沉睡大戶數</th>
+                      <th class="dash-team-th-sort" data-sort-key="midChurnCount" style="width:98px; text-align:right;">中度預警數</th>
+                      <th style="width:76px; text-align:center;">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dashTeamCompareTableBody">
+                    <tr>
+                      <td colspan="13" style="text-align:center; padding:18px; color:#7f8c8d;">載入中...</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </fieldset>
+
+            <!-- 團隊失注原因 + 團隊重點大戶沉睡預警 -->
+            <div class="pyside-dash-2x2-grid">
+              <fieldset class="pyside-groupbox pyside-full-groupbox" style="margin-bottom:0;">
+                <legend class="pyside-groupbox-legend">團隊失注原因分析（前 5 大）</legend>
+                <div class="pyside-full-table-wrap" style="height:240px;">
+                  <table class="pyside-excel-table" id="dashTeamLostReasonTable">
+                    <thead>
+                      <tr>
+                        <th class="col-corner-header" style="width:38px;"></th>
+                        <th>失注原因</th>
+                        <th style="width:76px; text-align:right;">筆數</th>
+                        <th style="width:120px; text-align:right;">失注金額</th>
+                        <th style="width:76px; text-align:right;">佔比</th>
+                      </tr>
+                    </thead>
+                    <tbody id="dashTeamLostReasonTableBody"></tbody>
+                  </table>
+                </div>
+              </fieldset>
+
+              <fieldset class="pyside-groupbox pyside-full-groupbox" style="margin-bottom:0;">
+                <legend class="pyside-groupbox-legend" id="lblDashTeamVipChurnLegend">團隊重點大戶沉睡預警（歷史累積 1,000 萬以上、逾 90 天未報價）</legend>
+                <div class="pyside-full-table-wrap" style="height:240px;">
+                  <table class="pyside-excel-table" id="dashTeamVipChurnTable">
+                    <thead>
+                      <tr>
+                        <th class="col-corner-header" style="width:38px;"></th>
+                        <th style="width:82px;">負責業務</th>
+                        <th>客戶名稱</th>
+                        <th style="width:112px; text-align:right;">歷史累積額</th>
+                        <th style="width:84px; text-align:right;">未聯繫天數</th>
+                        <th style="width:96px;">最後報價日</th>
+                      </tr>
+                    </thead>
+                    <tbody id="dashTeamVipChurnTableBody"></tbody>
+                  </table>
+                </div>
+              </fieldset>
+            </div>
           </div>
 
           <!-- 8. KPI 指標卡片點擊明細視窗 (對標電腦版 DetailListDialog 8 欄表格) -->
@@ -5309,13 +5457,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261214_v1_4_6"></script>
+  <script src="js/app.js?v=20261214_v1_5_0"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261214_v1_4_6')
+        navigator.serviceWorker.register('./sw.js?v=20261214_v1_5_0')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

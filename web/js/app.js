@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.4.6";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 16:15:00";
-  const SYSTEM_APP_RELEASE_NOTES = "逾 90 天未報價客戶提醒新增風險等級、未聯繫天數、歷史總額即時篩選與排序列，快速鎖定優先回訪名單";
+  const SYSTEM_APP_VERSION = "v1.5.0";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 17:30:00";
+  const SYSTEM_APP_RELEASE_NOTES = "新增主管專用團隊總覽大數據分析、細看個人分析雙向切換、區域管理隔離與團隊版 Excel／PDF 月報";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -2142,6 +2142,22 @@ document.addEventListener("DOMContentLoaded", () => {
           ...curAgg,
           prev_summary: prevSummary
         });
+      }
+
+      // 5B. 主管專用團隊總覽大數據統計（嚴格驗證主管／管理員身分並強制鎖定區域權限）
+      if (pathname === "/api/quotation-team-dashboard" && upperMethod === "GET") {
+        const res = computeTeamDashboardData(store, {
+          region: params.get("region") || "ALL",
+          startDate: params.get("start_date") || "",
+          endDate: params.get("end_date") || "",
+          prevStartDate: params.get("prev_start_date") || "",
+          prevEndDate: params.get("prev_end_date") || "",
+          latestOnly: params.get("latest_only") !== "false"
+        });
+        if (!res.ok) {
+          return jsonResponse({ error: res.error || "無權限存取團隊總覽" }, res.status || 403);
+        }
+        return jsonResponse(res.data);
       }
 
       // 6. 歷史單價分析（新增選填 start_date／end_date／latest_only 供大數據分析依期間精準統計，不影響歷史單價頁既有查詢）
@@ -5022,6 +5038,11 @@ document.addEventListener("DOMContentLoaded", () => {
     return canAccessAdminConsole() || isSalesManager(getRealLoggedInSalesName());
   }
 
+  function canAccessTeamDashboard() {
+    // 資安隔離：團隊總覽僅允許管理員與雲端核定之區域經理存取，一般業務嚴格回傳 false
+    return canAccessAdminConsole() || isSalesManager(getRealLoggedInSalesName());
+  }
+
   function syncAdminConsoleCardVisibility() {
     const isAdmin = canAccessAdminConsole();
     const cardStd = document.getElementById("cardAdminStandardProducts");
@@ -5126,6 +5147,11 @@ document.addEventListener("DOMContentLoaded", () => {
       const scopeToggle = document.getElementById("spOverviewScopeToggle");
       if (cardMgrSp) cardMgrSp.classList.add("hidden");
       if (scopeToggle) scopeToggle.classList.add("hidden");
+    }
+
+    // 5. 同步大數據分析「個人檢視｜團隊總覽」權限切換控制
+    if (typeof syncDashboardModeControls === "function") {
+      syncDashboardModeControls();
     }
   }
 
@@ -14043,7 +14069,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const el = document.getElementById(id);
       if (el) el.addEventListener("change", renderDashboardChurnTable);
     });
-    const btnChurnReset = document.getElementById("btnDashChurnFilterReset");
+      const btnChurnReset = document.getElementById("btnDashChurnFilterReset");
     if (btnChurnReset) {
       btnChurnReset.addEventListener("click", () => {
         const rSel = document.getElementById("dashChurnRiskFilter");
@@ -14057,6 +14083,60 @@ document.addEventListener("DOMContentLoaded", () => {
         renderDashboardChurnTable();
       });
     }
+
+    // 16B. 主管專用團隊總覽檢視切換、區域篩選與總表欄位排序
+    const btnDashPersonal = document.getElementById("btnDashModePersonal");
+    if (btnDashPersonal) {
+      btnDashPersonal.addEventListener("click", () => {
+        p4DashViewMode = "personal";
+        syncDashboardModeControls();
+        loadQuotationDashboard();
+      });
+    }
+    const btnDashTeam = document.getElementById("btnDashModeTeam");
+    if (btnDashTeam) {
+      btnDashTeam.addEventListener("click", () => {
+        if (!canAccessTeamDashboard()) {
+          showAuthToast("僅區域經理與管理員可使用團隊總覽功能");
+          return;
+        }
+        p4DashViewMode = "team";
+        p4DashInspectSales = "";
+        syncDashboardModeControls();
+        loadTeamDashboardOverview();
+      });
+    }
+    const btnDashBackToTeam = document.getElementById("btnDashBackToTeam");
+    if (btnDashBackToTeam) {
+      btnDashBackToTeam.addEventListener("click", () => {
+        if (!canAccessTeamDashboard()) return;
+        p4DashInspectSales = "";
+        p4DashViewMode = "team";
+        syncDashboardModeControls();
+        loadTeamDashboardOverview();
+      });
+    }
+    const dashTeamRegionSelect = document.getElementById("dashTeamRegionSelect");
+    if (dashTeamRegionSelect) {
+      dashTeamRegionSelect.addEventListener("change", () => {
+        if (p4DashViewMode === "team" && canAccessTeamDashboard()) {
+          loadTeamDashboardOverview();
+        }
+      });
+    }
+    document.querySelectorAll("#dashTeamCompareTable thead th[data-sort-key]").forEach(th => {
+      th.addEventListener("click", () => {
+        const key = th.getAttribute("data-sort-key") || "";
+        if (!key) return;
+        if (p4TeamSortKey === key) {
+          p4TeamSortDir = p4TeamSortDir === "asc" ? "desc" : "asc";
+        } else {
+          p4TeamSortKey = key;
+          p4TeamSortDir = (key === "region" || key === "salesName") ? "asc" : "desc";
+        }
+        renderTeamSalesCompareTable();
+      });
+    });
 
     // 17. 客戶管理頁面 (Page 6) 事件綁定
     const inputCustSearch = document.getElementById("inputQuoteCustSearch");
@@ -23456,6 +23536,11 @@ document.addEventListener("DOMContentLoaded", () => {
   let p4DashQuotesCache = [];
   let p4DashMetaCache = null;
   let selectedKpiDetailQuoteNo = "";
+  let p4DashViewMode = "personal";
+  let p4DashInspectSales = "";
+  let p4TeamMetaCache = null;
+  let p4TeamSortKey = "wonAmt";
+  let p4TeamSortDir = "desc";
 
   // 格式化本地日期為 YYYY-MM-DD（避免時區偏差）
   function formatYmdDashLocal(dateObj) {
@@ -23755,8 +23840,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const tbody = document.getElementById("dashKpiDetailTableBody");
     if (!modal || !tbody) return;
 
-    // 資安隔離：嚴格僅顯示目前登入業務本人的報價單
-    const activeSales = getActiveSalesName();
+    // 資安隔離：依目前大數據檢視的目標業務（個人或主管細看之授權成員）過濾明細，未授權時嚴格鎖定本人
+    const fallbackSelf = getActiveSalesName();
+    const activeSales = (canAccessTeamDashboard() && p4DashMetaCache?.salesName)
+      ? String(p4DashMetaCache.salesName).trim()
+      : fallbackSelf;
     const scopedQuotes = (p4DashQuotesCache || []).filter(q => {
       return !q.sales_name || String(q.sales_name).trim() === activeSales;
     });
@@ -23902,8 +23990,557 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  // 計算主管團隊總覽分析資料（資安鐵則：嚴格驗證管理員／區經理權限，非管理員鎖死所屬營運區域）
+  function computeTeamDashboardData(store, opts = {}) {
+    const realSales = getRealLoggedInSalesName();
+    const isAdmin = canAccessAdminConsole();
+    const isMgr = isSalesManager(realSales);
+    if (!isAdmin && !isMgr) {
+      return { ok: false, status: 403, error: "權限不足：僅區域經理或管理員可檢視團隊總覽分析" };
+    }
+
+    let effectiveRegion = "ALL";
+    if (!isAdmin) {
+      effectiveRegion = getSalespersonRegion(realSales);
+      if (!effectiveRegion) {
+        return { ok: false, status: 403, error: "權限不足：無法確認主管營運區域" };
+      }
+    } else {
+      const reqReg = String(opts?.region || "ALL").trim();
+      effectiveRegion = (reqReg === "北區" || reqReg === "中區" || reqReg === "南區") ? reqReg : "ALL";
+    }
+
+    const normYmd = (v) => String(v || "").trim().replace(/\//g, "-").slice(0, 10);
+    let startDate = normYmd(opts?.startDate);
+    let endDate = normYmd(opts?.endDate);
+    if (startDate && endDate && startDate > endDate) {
+      const tmp = startDate;
+      startDate = endDate;
+      endDate = tmp;
+    }
+    let prevStartDate = normYmd(opts?.prevStartDate);
+    let prevEndDate = normYmd(opts?.prevEndDate);
+    if (prevStartDate && prevEndDate && prevStartDate > prevEndDate) {
+      const tmp = prevStartDate;
+      prevStartDate = prevEndDate;
+      prevEndDate = tmp;
+    }
+    const latestOnly = opts?.latestOnly !== false;
+
+    const inRange = (q, s, e) => {
+      if (!s && !e) return true;
+      const qd = normYmd(q?.quote_date);
+      if (!qd) return false;
+      if (s && qd < s) return false;
+      if (e && qd > e) return false;
+      return true;
+    };
+
+    const nowMs = Date.now();
+    const endRefParsed = endDate ? Date.parse(`${endDate}T23:59:59`) : nowMs;
+    const agingRefMs = !isNaN(endRefParsed) ? Math.min(endRefParsed, nowMs) : nowMs;
+
+    const cutoffYmd = endDate || formatYmdDashLocal(new Date());
+    const cutoffParsed = Date.parse(`${cutoffYmd}T23:59:59`);
+    const refCutoffMs = !isNaN(cutoffParsed) ? cutoffParsed : nowMs;
+    const threeYearsAgoDate = new Date(refCutoffMs);
+    threeYearsAgoDate.setFullYear(threeYearsAgoDate.getFullYear() - 3);
+    const threeYearsCutoffYmd = formatYmdDashLocal(threeYearsAgoDate);
+
+    // 整理在職成員名冊並補齊該區域內尚有報價資料之人員，維持明確且不越權的範圍
+    const memberMap = new Map();
+    getOrderedSalespersonsByRegion(effectiveRegion).forEach(s => {
+      const nm = String(s?.name || "").trim();
+      if (!nm) return;
+      memberMap.set(nm, { salesName: nm, region: normalizeSalesRegion(s.region) });
+    });
+    const rawBuckets = (store && store.quotations_by_sales) ? store.quotations_by_sales : {};
+    Object.keys(rawBuckets).forEach(nmKey => {
+      const nm = String(nmKey || "").trim();
+      if (!nm || memberMap.has(nm)) return;
+      const reg = getSalespersonRegion(nm);
+      if (effectiveRegion === "ALL" || reg === effectiveRegion) {
+        memberMap.set(nm, { salesName: nm, region: reg });
+      }
+    });
+
+    const teamLostReasonMap = new Map();
+    const vipChurnAlerts = [];
+    const members = [];
+
+    let teamTotalCount = 0, teamTotalAmt = 0;
+    let teamWonCount = 0, teamWonAmt = 0;
+    let teamLostCount = 0, teamLostAmt = 0;
+    let teamPendingCount = 0, teamPendingAmt = 0, teamStalePendingCount = 0;
+    let prevTotalCount = 0, prevTotalAmt = 0;
+    let prevWonCount = 0, prevWonAmt = 0;
+    let prevLostCount = 0, prevLostAmt = 0;
+
+    memberMap.forEach((mMeta) => {
+      const mSales = mMeta.salesName;
+      const rawList = Array.isArray(rawBuckets[mSales]) ? rawBuckets[mSales] : [];
+      const validList = rawList.filter(q => Number(q.is_deleted) === 0 && (!latestOnly || Number(q.is_latest ?? 1) === 1));
+
+      let totalCount = 0, totalAmt = 0;
+      let wonCount = 0, wonAmt = 0;
+      let lostCount = 0, lostAmt = 0;
+      let pendingCount = 0, pendingAmt = 0, stalePendingCount = 0;
+
+      validList.forEach(r => {
+        if (!inRange(r, startDate, endDate)) return;
+        const st = String(r.status || "追蹤中");
+        const isIgn = Number(r.is_ignored) === 1 || st === "不跟進" || st === "不計入";
+        if (isIgn) return;
+
+        const sub = Number(r.subtotal) || 0;
+        const wAmt = Number(r.won_amount) || 0;
+        const isW = Number(r.is_won) === 1 || st === "已成交";
+        const isL = Number(r.is_lost) === 1 || st === "已失注" || st === "未成交";
+        totalCount += 1;
+        totalAmt += sub;
+
+        if (isW) {
+          const actualW = wAmt > 0 ? wAmt : sub;
+          wonCount += 1;
+          wonAmt += actualW;
+        } else if (isL) {
+          lostCount += 1;
+          lostAmt += sub;
+          let reasonText = String(r.lost_reason || "").trim();
+          if (!reasonText && Array.isArray(r.items)) {
+            const itemWithReason = r.items.find(it => String(it?.lost_reason || "").trim());
+            if (itemWithReason) reasonText = String(itemWithReason.lost_reason).trim();
+          }
+          if (!reasonText) reasonText = "未填寫原因";
+          const lr = teamLostReasonMap.get(reasonText) || { reason: reasonText, count: 0, amount: 0 };
+          lr.count += 1;
+          lr.amount += sub;
+          teamLostReasonMap.set(reasonText, lr);
+        } else {
+          pendingCount += 1;
+          pendingAmt += sub;
+          const qMs = Date.parse(normYmd(r.quote_date));
+          const diffDays = isNaN(qMs) ? 0 : Math.max(0, Math.floor((agingRefMs - qMs) / 86400000));
+          // 業務追蹤中超過 14 天尚未回報更新狀態，計入狀態未更新率
+          if (diffDays > 14) stalePendingCount += 1;
+        }
+      });
+
+      if (prevStartDate || prevEndDate) {
+        validList.forEach(r => {
+          if (!inRange(r, prevStartDate, prevEndDate)) return;
+          const st = String(r.status || "追蹤中");
+          const isIgn = Number(r.is_ignored) === 1 || st === "不跟進" || st === "不計入";
+          if (isIgn) return;
+          const sub = Number(r.subtotal) || 0;
+          const wAmt = Number(r.won_amount) || 0;
+          const isW = Number(r.is_won) === 1 || st === "已成交";
+          const isL = Number(r.is_lost) === 1 || st === "已失注" || st === "未成交";
+          prevTotalCount += 1;
+          prevTotalAmt += sub;
+          if (isW) {
+            prevWonCount += 1;
+            prevWonAmt += (wAmt > 0 ? wAmt : sub);
+          } else if (isL) {
+            prevLostCount += 1;
+            prevLostAmt += sub;
+          }
+        });
+      }
+
+      // 統計個人逾 90 天沉睡客戶（對齊千萬重點大戶與 200~999.999 萬中度預警標準）
+      const custLastMap = new Map();
+      validList.forEach(q => {
+        const cName = String(q.customer_name || "").trim();
+        if (!cName) return;
+        const qd = normYmd(q.quote_date);
+        if (!qd || qd > cutoffYmd) return;
+        const cur = custLastMap.get(cName) || { customer_name: cName, last_date: "", count: 0, total_amt: 0, recent_3y_amt: 0 };
+        const sub = Number(q.subtotal || 0);
+        cur.count += 1;
+        cur.total_amt += sub;
+        if (qd >= threeYearsCutoffYmd) cur.recent_3y_amt += sub;
+        if (!cur.last_date || qd > cur.last_date) cur.last_date = qd;
+        custLastMap.set(cName, cur);
+      });
+
+      let vipChurnCount = 0;
+      let midChurnCount = 0;
+      custLastMap.forEach(c => {
+        const ms = Date.parse(c.last_date);
+        const silentDays = isNaN(ms) ? 0 : Math.floor((refCutoffMs - ms) / 86400000);
+        if (silentDays <= 90) return;
+        const guidance = buildChurnRiskGuidance(silentDays, c.total_amt, c.recent_3y_amt);
+        if (guidance.level === "high") {
+          vipChurnCount += 1;
+          vipChurnAlerts.push({
+            salesName: mSales,
+            region: mMeta.region,
+            customer_name: c.customer_name,
+            count: c.count,
+            total_amt: Math.round(c.total_amt),
+            recent_3y_amt: Math.round(c.recent_3y_amt),
+            last_date: c.last_date,
+            silentDays,
+            guidance
+          });
+        } else if (guidance.level === "med" || guidance.level === "medium") {
+          midChurnCount += 1;
+        }
+      });
+
+      const convRate = totalCount > 0 ? Number(((wonCount / totalCount) * 100).toFixed(1)) : 0;
+      const staleRate = pendingCount > 0 ? Number(((stalePendingCount / pendingCount) * 100).toFixed(1)) : 0;
+
+      members.push({
+        salesName: mSales,
+        region: mMeta.region,
+        totalCount,
+        totalAmt: Math.round(totalAmt),
+        wonCount,
+        wonAmt: Math.round(wonAmt),
+        lostCount,
+        lostAmt: Math.round(lostAmt),
+        pendingCount,
+        pendingAmt: Math.round(pendingAmt),
+        stalePendingCount,
+        staleRate,
+        convRate,
+        vipChurnCount,
+        midChurnCount
+      });
+
+      teamTotalCount += totalCount;
+      teamTotalAmt += Math.round(totalAmt);
+      teamWonCount += wonCount;
+      teamWonAmt += Math.round(wonAmt);
+      teamLostCount += lostCount;
+      teamLostAmt += Math.round(lostAmt);
+      teamPendingCount += pendingCount;
+      teamPendingAmt += Math.round(pendingAmt);
+      teamStalePendingCount += stalePendingCount;
+    });
+
+    const lostReasonsAll = Array.from(teamLostReasonMap.values())
+      .sort((a, b) => (b.count - a.count) || (b.amount - a.amount));
+    vipChurnAlerts.sort((a, b) => (b.total_amt - a.total_amt) || (b.silentDays - a.silentDays));
+
+    const hasPrev = Boolean(prevStartDate && prevEndDate);
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        scope: {
+          isAdmin,
+          roleLabel: isAdmin ? "全區管理員" : "區域經理",
+          region: effectiveRegion,
+          operator: realSales
+        },
+        start_date: startDate,
+        end_date: endDate,
+        member_count: members.length,
+        totals: {
+          total_count: teamTotalCount,
+          total_quoted_amount: teamTotalAmt,
+          won_count: teamWonCount,
+          won_amount: teamWonAmt,
+          lost_count: teamLostCount,
+          lost_amount: teamLostAmt,
+          pending_count: teamPendingCount,
+          pending_amount: teamPendingAmt,
+          stale_pending_count: teamStalePendingCount,
+          stale_rate_pct: teamPendingCount > 0 ? Number(((teamStalePendingCount / teamPendingCount) * 100).toFixed(1)) : 0,
+          win_rate_count_pct: teamTotalCount > 0 ? Number(((teamWonCount / teamTotalCount) * 100).toFixed(1)) : 0
+        },
+        prev_summary: hasPrev ? {
+          start_date: prevStartDate,
+          end_date: prevEndDate,
+          total_count: prevTotalCount,
+          total_quoted_amount: prevTotalAmt,
+          won_count: prevWonCount,
+          won_amount: prevWonAmt,
+          lost_count: prevLostCount,
+          lost_amount: prevLostAmt,
+          win_rate_count_pct: prevTotalCount > 0 ? Number(((prevWonCount / prevTotalCount) * 100).toFixed(1)) : 0
+        } : null,
+        members,
+        lost_reasons: lostReasonsAll,
+        lost_reasons_top5: lostReasonsAll.slice(0, 5),
+        vip_churn_alerts: vipChurnAlerts
+      }
+    };
+  }
+
+  // 同步大數據分析「個人檢視｜團隊總覽」權限按鈕、區域篩選與細看返回列顯示狀態
+  function syncDashboardModeControls() {
+    const canTeam = canAccessTeamDashboard();
+    const isAdmin = canAccessAdminConsole();
+    const switchWrap = document.getElementById("dashModeSwitchWrap");
+    const personalSec = document.getElementById("dashPersonalViewSection");
+    const teamSec = document.getElementById("dashTeamOverviewSection");
+    const inspectBar = document.getElementById("dashPersonalInspectBar");
+    const btnPersonal = document.getElementById("btnDashModePersonal");
+    const btnTeam = document.getElementById("btnDashModeTeam");
+    const teamRegionWrap = document.getElementById("dashTeamRegionWrap");
+
+    if (!canTeam) {
+      p4DashViewMode = "personal";
+      p4DashInspectSales = "";
+      if (switchWrap) switchWrap.classList.add("hidden");
+      if (teamSec) teamSec.classList.add("hidden");
+      if (inspectBar) inspectBar.classList.add("hidden");
+      if (personalSec) personalSec.classList.remove("hidden");
+      return;
+    }
+
+    if (switchWrap) switchWrap.classList.remove("hidden");
+    const isTeamMode = p4DashViewMode === "team";
+    if (btnPersonal) btnPersonal.classList.toggle("is-active", !isTeamMode);
+    if (btnTeam) btnTeam.classList.toggle("is-active", isTeamMode);
+    if (personalSec) personalSec.classList.toggle("hidden", isTeamMode);
+    if (teamSec) teamSec.classList.toggle("hidden", !isTeamMode);
+    if (teamRegionWrap) teamRegionWrap.classList.toggle("hidden", !isAdmin);
+
+    const showInspect = !isTeamMode && Boolean(p4DashInspectSales) && p4DashInspectSales !== getActiveSalesName();
+    if (inspectBar) inspectBar.classList.toggle("hidden", !showInspect);
+  }
+
+  // 主管於團隊總覽點選單一成員之「細看」，安全切入該成員個人檢視（絕不修改全系統登入權限）
+  function inspectTeamMemberPersonalDashboard(memberName) {
+    if (!canAccessTeamDashboard()) return;
+    const cleanName = String(memberName || "").trim();
+    if (!cleanName) return;
+    if (!canAccessAdminConsole()) {
+      const myRegion = getSalespersonRegion(getRealLoggedInSalesName());
+      if (getSalespersonRegion(cleanName) !== myRegion) {
+        showAuthToast("權限隔離：區域經理僅能細看同區業務人員資料");
+        return;
+      }
+    }
+    p4DashInspectSales = cleanName;
+    p4DashViewMode = "personal";
+    syncDashboardModeControls();
+    loadQuotationDashboard();
+  }
+
+  // 渲染團隊業務人員表現對照總表（支援點擊標題排序與點選細看）
+  function renderTeamSalesCompareTable() {
+    const tbody = document.getElementById("dashTeamCompareTableBody");
+    if (!tbody) return;
+    const members = Array.isArray(p4TeamMetaCache?.data?.members) ? [...p4TeamMetaCache.data.members] : [];
+
+    document.querySelectorAll("#dashTeamCompareTable thead th[data-sort-key]").forEach(th => {
+      const k = th.getAttribute("data-sort-key");
+      th.classList.remove("is-sort-asc", "is-sort-desc");
+      if (k === p4TeamSortKey) {
+        th.classList.add(p4TeamSortDir === "asc" ? "is-sort-asc" : "is-sort-desc");
+      }
+    });
+
+    if (members.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="13" style="text-align:center; padding:18px; color:#7f8c8d;">選定範圍內尚無團隊成員資料</td></tr>`;
+      return;
+    }
+
+    const dirSign = p4TeamSortDir === "asc" ? 1 : -1;
+    members.sort((a, b) => {
+      const va = a[p4TeamSortKey];
+      const vb = b[p4TeamSortKey];
+      if (typeof va === "string" || typeof vb === "string") {
+        return String(va || "").localeCompare(String(vb || ""), "zh-Hant") * dirSign;
+      }
+      return ((Number(va) || 0) - (Number(vb) || 0)) * dirSign;
+    });
+
+    tbody.innerHTML = members.map((m, idx) => {
+      const staleCls = m.staleRate >= 30 ? "dash-team-stale-warn" : "";
+      const vipBadge = m.vipChurnCount > 0 ? `<span class="dash-team-vip-pill">${m.vipChurnCount} 家</span>` : "0";
+      return `
+        <tr>
+          <td class="col-idx">${idx + 1}</td>
+          <td style="text-align:center;">${escapeHtml(m.region)}</td>
+          <td style="font-weight:700;">${escapeHtml(m.salesName)}</td>
+          <td style="text-align:right; font-family:Consolas, monospace;">${m.totalCount} 件</td>
+          <td style="text-align:right; font-family:Consolas, monospace;">$${Number(m.totalAmt || 0).toLocaleString()}</td>
+          <td style="text-align:right; font-family:Consolas, monospace; color:#15803d; font-weight:700;">${m.wonCount} 件</td>
+          <td style="text-align:right; font-family:Consolas, monospace; color:#15803d; font-weight:700;">$${Number(m.wonAmt || 0).toLocaleString()}</td>
+          <td style="text-align:right; font-family:Consolas, monospace;">${Number(m.convRate || 0).toFixed(1)}%</td>
+          <td style="text-align:right; font-family:Consolas, monospace;">${m.pendingCount} 件</td>
+          <td style="text-align:right; font-family:Consolas, monospace;" class="${staleCls}">${Number(m.staleRate || 0).toFixed(1)}% (${m.stalePendingCount})</td>
+          <td style="text-align:right;">${vipBadge}</td>
+          <td style="text-align:right; font-family:Consolas, monospace;">${m.midChurnCount} 家</td>
+          <td style="text-align:center;">
+            <button type="button" class="dash-team-detail-btn" data-member="${escapeHtml(m.salesName)}">細看</button>
+          </td>
+        </tr>
+      `;
+    }).join("");
+
+    tbody.querySelectorAll(".dash-team-detail-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        inspectTeamMemberPersonalDashboard(btn.getAttribute("data-member") || "");
+      });
+    });
+  }
+
+  // 載入並渲染主管專用團隊總覽分析（含 5 KPI 上期比較、業務對照表、失注前5大與重點大戶預警）
+  async function loadTeamDashboardOverview() {
+    if (!canAccessTeamDashboard()) return;
+    syncDashboardModeControls();
+    const sInput = document.getElementById("dashStartDate");
+    const eInput = document.getElementById("dashEndDate");
+    const quickRangeSel = document.getElementById("dashQuickRangeSelect");
+    const quickRangeVal = quickRangeSel?.value || "this_month";
+    const latestOnly = document.getElementById("chkQuoteDashLatestOnly")?.checked !== false;
+
+    if (sInput && eInput && (!sInput.value || !eInput.value)) {
+      applyDashboardQuickDateRange(quickRangeVal);
+    }
+    let startDate = normalizeQuoteYmd(sInput?.value);
+    let endDate = normalizeQuoteYmd(eInput?.value);
+    if (startDate && endDate && startDate > endDate) {
+      const tmp = startDate;
+      startDate = endDate;
+      endDate = tmp;
+      if (sInput) sInput.value = startDate;
+      if (eInput) eInput.value = endDate;
+      syncDesktopDateButtons();
+    }
+    const { prevStart, prevEnd } = computePreviousDateRange(startDate, endDate, quickRangeVal);
+
+    const regionSel = document.getElementById("dashTeamRegionSelect");
+    const reqRegion = canAccessAdminConsole()
+      ? (regionSel?.value || "ALL")
+      : getSalespersonRegion(getRealLoggedInSalesName());
+
+    try {
+      const qParams = new URLSearchParams({
+        region: reqRegion,
+        latest_only: String(latestOnly)
+      });
+      if (startDate) qParams.set("start_date", startDate);
+      if (endDate) qParams.set("end_date", endDate);
+      if (prevStart) qParams.set("prev_start_date", prevStart);
+      if (prevEnd) qParams.set("prev_end_date", prevEnd);
+
+      const resp = await fetch(`/api/quotation-team-dashboard?${qParams.toString()}`);
+      if (!resp.ok) {
+        const errPayload = await resp.json().catch(() => ({}));
+        showAuthToast(errPayload.error || "無法讀取團隊總覽分析");
+        return;
+      }
+      const data = await resp.json();
+      const t = data.totals || {};
+      const prev = data.prev_summary || null;
+      const hasPrev = Boolean(prev && prev.start_date && prev.end_date);
+
+      const cmpTotal = formatPeriodDeltaText(Number(t.total_count || 0), prev?.total_count || 0, "pct", hasPrev, false);
+      const cmpWon = formatPeriodDeltaText(Number(t.won_amount || 0), prev?.won_amount || 0, "pct", hasPrev, false);
+      const cmpLost = formatPeriodDeltaText(Number(t.lost_amount || 0), prev?.lost_amount || 0, "pct", hasPrev, true);
+      const cmpRate = formatPeriodDeltaText(Number(t.win_rate_count_pct || 0), prev?.win_rate_count_pct || 0, "pp", hasPrev, false);
+
+      p4TeamMetaCache = {
+        startDate,
+        endDate,
+        quickRangeVal,
+        data,
+        cmp: { cmpTotal, cmpWon, cmpLost, cmpRate }
+      };
+
+      const setTxt = (id, txt) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = txt;
+      };
+      const scopeDesc = data.scope?.isAdmin
+        ? (data.scope.region === "ALL" ? "全區管理員檢視（全區：北 / 中 / 南）" : `全區管理員檢視（已篩選：${data.scope.region}）`)
+        : `區域經理權限鎖定：${data.scope?.region || ""}（僅限本區成員）`;
+      setTxt("lblDashTeamScopeBadge", scopeDesc);
+      const periodText = (startDate && endDate)
+        ? `${startDate.replace(/-/g, "/")} ~ ${endDate.replace(/-/g, "/")}`
+        : "全部期間";
+      setTxt("lblDashTeamPeriodNote", `統計期間：${periodText}｜成員人數：${data.member_count || 0} 位`);
+
+      setTxt("teamKpiTotalCount", `${t.total_count || 0} 件`);
+      setTxt("teamKpiTotalAmt", `金額: ${(Number(t.total_quoted_amount || 0) / 10000).toFixed(1)} 萬`);
+      setTxt("teamKpiTotalDelta", cmpTotal.text);
+
+      setTxt("teamKpiWonCount", `${t.won_count || 0} 件`);
+      setTxt("teamKpiWonAmt", `金額: ${(Number(t.won_amount || 0) / 10000).toFixed(1)} 萬`);
+      setTxt("teamKpiWonDelta", cmpWon.text);
+
+      setTxt("teamKpiLostCount", `${t.lost_count || 0} 件`);
+      setTxt("teamKpiLostAmt", `金額: ${(Number(t.lost_amount || 0) / 10000).toFixed(1)} 萬`);
+      setTxt("teamKpiLostDelta", cmpLost.text);
+
+      setTxt("teamKpiTrackCount", `${t.pending_count || 0} 件`);
+      setTxt("teamKpiTrackAmt", `金額: ${(Number(t.pending_amount || 0) / 10000).toFixed(1)} 萬`);
+      setTxt("teamKpiTrackAging", `逾14天未更新：${t.stale_pending_count || 0} 件（${Number(t.stale_rate_pct || 0).toFixed(1)}%）`);
+
+      setTxt("teamKpiConvRate", `${Number(t.win_rate_count_pct || 0).toFixed(1)}%`);
+      setTxt("teamKpiConvSub", `${t.won_count || 0}/${t.total_count || 0} 件`);
+      setTxt("teamKpiConvDelta", cmpRate.text);
+
+      renderTeamSalesCompareTable();
+
+      const lostBody = document.getElementById("dashTeamLostReasonTableBody");
+      const lostTop5 = Array.isArray(data.lost_reasons_top5) ? data.lost_reasons_top5 : [];
+      if (lostBody) {
+        if (lostTop5.length === 0) {
+          lostBody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding:18px; color:#95a5a6;">選定期間內無團隊失注紀錄</td></tr>`;
+        } else {
+          const totalLostCnt = Math.max(1, Number(t.lost_count || 0));
+          lostBody.innerHTML = lostTop5.map((lr, idx) => {
+            const pct = ((Number(lr.count || 0) / totalLostCnt) * 100).toFixed(1);
+            return `
+              <tr>
+                <td class="col-idx">${idx + 1}</td>
+                <td style="font-weight:600;">${escapeHtml(lr.reason)}</td>
+                <td style="text-align:right; font-family:Consolas, monospace;">${lr.count} 件</td>
+                <td style="text-align:right; font-family:Consolas, monospace;">$${Number(lr.amount || 0).toLocaleString()}</td>
+                <td style="text-align:right; font-family:Consolas, monospace;">${pct}%</td>
+              </tr>
+            `;
+          }).join("");
+        }
+      }
+
+      const vipBody = document.getElementById("dashTeamVipChurnTableBody");
+      const vipList = Array.isArray(data.vip_churn_alerts) ? data.vip_churn_alerts : [];
+      setTxt("lblDashTeamVipChurnLegend", `團隊重點大戶沉睡預警（歷史累積 1,000 萬以上、逾 90 天未報價：${vipList.length} 筆）`);
+      if (vipBody) {
+        if (vipList.length === 0) {
+          vipBody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:18px; color:#15803d;">目前無逾 90 天未聯繫之千萬級重點大戶</td></tr>`;
+        } else {
+          vipBody.innerHTML = vipList.map((v, idx) => `
+            <tr>
+              <td class="col-idx">${idx + 1}</td>
+              <td style="text-align:center; font-weight:700;">${escapeHtml(v.salesName)}</td>
+              <td style="font-weight:600;">${escapeHtml(v.customer_name)}</td>
+              <td style="text-align:right; font-family:Consolas, monospace; color:#b91c1c; font-weight:700;">$${Number(v.total_amt || 0).toLocaleString()}</td>
+              <td style="text-align:right; font-family:Consolas, monospace; color:#b91c1c; font-weight:700;">${v.silentDays} 天</td>
+              <td style="text-align:center; font-family:Consolas, monospace;">${escapeHtml(v.last_date || "")}</td>
+            </tr>
+          `).join("");
+        }
+      }
+    } catch (err) {
+      console.warn("團隊總覽分析載入失敗:", err);
+      showAuthToast(`載入團隊總覽失敗：${err.message || err}`);
+    }
+  }
+
   async function loadQuotationDashboard() {
-    const activeSales = getActiveSalesName();
+    syncDashboardModeControls();
+    if (p4DashViewMode === "team" && canAccessTeamDashboard()) {
+      return await loadTeamDashboardOverview();
+    }
+    const activeSales = (canAccessTeamDashboard() && p4DashInspectSales)
+      ? p4DashInspectSales
+      : getActiveSalesName();
+    const inspectLbl = document.getElementById("lblDashPersonalInspectText");
+    if (inspectLbl && canAccessTeamDashboard() && p4DashInspectSales) {
+      inspectLbl.textContent = `目前正在細看：【${getSalespersonRegion(activeSales)}】${activeSales} 的個人分析（不影響目前登入權限）`;
+    }
     const latestOnly = document.getElementById("chkQuoteDashLatestOnly")?.checked !== false;
     const sInput = document.getElementById("dashStartDate");
     const eInput = document.getElementById("dashEndDate");
@@ -24393,22 +25030,8 @@ document.addEventListener("DOMContentLoaded", () => {
     return { pieHtml, barHtml, lineHtml, trendList: mList };
   }
 
-  // 產出 5 工作表個人版標準 .xlsx 覆盤活頁簿（營運總覽／期間報價明細／待跟進清單／客戶與產品排行／逾90天沉睡預警）
-  function buildDashboardWorkbookXlsxBytes(meta) {
-    const d = meta?.d || {};
-    const salesName = String(meta?.salesName || "").trim() || "業務";
-    const periodText = (meta?.startDate && meta?.endDate) ? `${meta.startDate} ~ ${meta.endDate}` : "全部期間";
-    const aging = d.pending_aging || { d0_30: 0, d31_60: 0, d61_90: 0, d90_plus: 0, stale_rate_pct: 0 };
-    const topCusts = Array.isArray(d.top_customers) ? d.top_customers : [];
-    const lostReasons = Array.isArray(d.lost_reasons) ? d.lost_reasons : [];
-    const projTypes = Array.isArray(d.project_types) ? d.project_types : [];
-    const trendList = Array.isArray(meta?.chartSvgs?.trendList) ? meta.chartSvgs.trendList : [];
-    const periodQuotes = Array.isArray(meta?.periodQuotes) ? meta.periodQuotes : [];
-    const followups = Array.isArray(meta?.followups) ? meta.followups : [];
-    const topItems = Array.isArray(meta?.topItems) ? meta.topItems : [];
-    const churnList = Array.isArray(meta?.churnList) ? meta.churnList : [];
-    const cmp = meta?.cmp || {};
-
+  // 共用大數據分析標準 .xlsx OpenXML 打包器（個人版 5 工作表與主管團隊版 3 工作表共用，避免重複邏輯）
+  function packDashboardXlsxSheets(sheetsSpec) {
     const colName = (idx1) => {
       let n = idx1;
       let s = "";
@@ -24454,6 +25077,98 @@ document.addEventListener("DOMContentLoaded", () => {
   <pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>
 </worksheet>`;
     };
+
+    const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="2">
+    <numFmt numFmtId="164" formatCode="#,##0"/>
+    <numFmt numFmtId="165" formatCode="$#,##0"/>
+  </numFmts>
+  <fonts count="4">
+    <font><sz val="10"/><name val="微軟正黑體"/><family val="2"/></font>
+    <font><b/><sz val="12"/><color rgb="FF0F4C81"/><name val="微軟正黑體"/><family val="2"/></font>
+    <font><b/><sz val="10"/><name val="微軟正黑體"/><family val="2"/></font>
+    <font><b/><sz val="10"/><color rgb="FFB91C1C"/><name val="微軟正黑體"/><family val="2"/></font>
+  </fonts>
+  <fills count="4">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFEF2F2"/></patternFill></fill>
+  </fills>
+  <borders count="3">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border><left/><right/><top/><bottom style="thin"><color rgb="FFD1D5DB"/></bottom><diagonal/></border>
+    <border><left/><right/><top style="thin"><color rgb="FF334155"/></top><bottom style="thin"><color rgb="FF334155"/></bottom><diagonal/></border>
+  </borders>
+  <cellStyleXfs count="1">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
+  </cellStyleXfs>
+  <cellXfs count="8">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="2" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>`;
+
+    const sheetXmls = sheetsSpec.map(s => buildSheetXml(s.rows, s.colWidths, Boolean(s.freezeTopRow)));
+    const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-officedocument.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  ${sheetsSpec.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("\n  ")}
+</Types>`;
+
+    const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    ${sheetsSpec.map((s, i) => `<sheet name="${escapeXmlText(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("\n    ")}
+  </sheets>
+</workbook>`;
+
+    const workbookRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  ${sheetsSpec.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("\n  ")}
+  <Relationship Id="rId${sheetsSpec.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+
+    const files = [
+      { name: "[Content_Types].xml", data: contentTypesXml },
+      {
+        name: "_rels/.rels",
+        data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'
+      },
+      { name: "xl/workbook.xml", data: workbookXml },
+      { name: "xl/_rels/workbook.xml.rels", data: workbookRelsXml },
+      { name: "xl/styles.xml", data: stylesXml },
+      ...sheetXmls.map((xml, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: xml }))
+    ];
+    return packZipEntriesToUint8Array(files);
+  }
+
+  // 產出 5 工作表個人版標準 .xlsx 覆盤活頁簿（營運總覽／期間報價明細／待跟進清單／客戶與產品排行／逾90天沉睡預警）
+  function buildDashboardWorkbookXlsxBytes(meta) {
+    const d = meta?.d || {};
+    const salesName = String(meta?.salesName || "").trim() || "業務";
+    const periodText = (meta?.startDate && meta?.endDate) ? `${meta.startDate} ~ ${meta.endDate}` : "全部期間";
+    const aging = d.pending_aging || { d0_30: 0, d31_60: 0, d61_90: 0, d90_plus: 0, stale_rate_pct: 0 };
+    const topCusts = Array.isArray(d.top_customers) ? d.top_customers : [];
+    const lostReasons = Array.isArray(d.lost_reasons) ? d.lost_reasons : [];
+    const projTypes = Array.isArray(d.project_types) ? d.project_types : [];
+    const trendList = Array.isArray(meta?.chartSvgs?.trendList) ? meta.chartSvgs.trendList : [];
+    const periodQuotes = Array.isArray(meta?.periodQuotes) ? meta.periodQuotes : [];
+    const followups = Array.isArray(meta?.followups) ? meta.followups : [];
+    const topItems = Array.isArray(meta?.topItems) ? meta.topItems : [];
+    const churnList = Array.isArray(meta?.churnList) ? meta.churnList : [];
+    const cmp = meta?.cmp || {};
 
     const hdrRow = (titles) => ({ ht: 24, cells: titles.map(t => ({ v: t, s: 2 })) });
     const secRow = (title) => ({ ht: 24, cells: [{ v: title, s: 1 }] });
@@ -24632,91 +25347,132 @@ document.addEventListener("DOMContentLoaded", () => {
       }))
     ];
 
-    const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <numFmts count="2">
-    <numFmt numFmtId="164" formatCode="#,##0"/>
-    <numFmt numFmtId="165" formatCode="$#,##0"/>
-  </numFmts>
-  <fonts count="4">
-    <font><sz val="10"/><name val="微軟正黑體"/><family val="2"/></font>
-    <font><b/><sz val="12"/><color rgb="FF0F4C81"/><name val="微軟正黑體"/><family val="2"/></font>
-    <font><b/><sz val="10"/><name val="微軟正黑體"/><family val="2"/></font>
-    <font><b/><sz val="10"/><color rgb="FFB91C1C"/><name val="微軟正黑體"/><family val="2"/></font>
-  </fonts>
-  <fills count="4">
-    <fill><patternFill patternType="none"/></fill>
-    <fill><patternFill patternType="gray125"/></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFFEF2F2"/></patternFill></fill>
-  </fills>
-  <borders count="3">
-    <border><left/><right/><top/><bottom/><diagonal/></border>
-    <border><left/><right/><top/><bottom style="thin"><color rgb="FFD1D5DB"/></bottom><diagonal/></border>
-    <border><left/><right/><top style="thin"><color rgb="FF334155"/></top><bottom style="thin"><color rgb="FF334155"/></bottom><diagonal/></border>
-  </borders>
-  <cellStyleXfs count="1">
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
-  </cellStyleXfs>
-  <cellXfs count="8">
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
-    <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="2" fillId="2" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-  </cellXfs>
-  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
-</styleSheet>`;
+    return packDashboardXlsxSheets([
+      { name: "營運總覽", rows: s1Rows, colWidths: [28, 18, 28, 28, 18, 16], freezeTopRow: false },
+      { name: "期間報價明細", rows: s2Rows, colWidths: [18, 13, 28, 13, 15, 16, 12, 16, 26], freezeTopRow: true },
+      { name: "待跟進清單", rows: s3Rows, colWidths: [18, 13, 28, 13, 16, 15, 16, 15], freezeTopRow: true },
+      { name: "客戶與產品排行", rows: s4Rows, colWidths: [10, 28, 14, 18, 22, 14], freezeTopRow: false },
+      { name: "逾90天沉睡預警", rows: s5Rows, colWidths: [8, 26, 12, 18, 18, 14, 12, 22, 52], freezeTopRow: true }
+    ]);
+  }
 
-    const sheetNames = ["營運總覽", "期間報價明細", "待跟進清單", "客戶與產品排行", "逾90天沉睡預警"];
-    const sheetXmls = [
-      buildSheetXml(s1Rows, [28, 18, 28, 28, 18, 16], false),
-      buildSheetXml(s2Rows, [18, 13, 28, 13, 15, 16, 12, 16, 26], true),
-      buildSheetXml(s3Rows, [18, 13, 28, 13, 16, 15, 16, 15], true),
-      buildSheetXml(s4Rows, [10, 28, 14, 18, 22, 14], false),
-      buildSheetXml(s5Rows, [8, 26, 12, 18, 18, 14, 12, 22, 52], true)
+  // 產出 3 工作表主管團隊版標準 .xlsx 報表（團隊表現對照總表／團隊失注原因統計／團隊重點沉睡預警）
+  function buildTeamDashboardWorkbookXlsxBytes(teamMeta) {
+    const data = teamMeta?.data || {};
+    const t = data.totals || {};
+    const cmp = teamMeta?.cmp || {};
+    const members = Array.isArray(data.members) ? data.members : [];
+    const lostReasons = Array.isArray(data.lost_reasons) ? data.lost_reasons : [];
+    const vipAlerts = Array.isArray(data.vip_churn_alerts) ? data.vip_churn_alerts : [];
+    const regionLabel = data.scope?.region === "ALL" ? "全區（北/中/南）" : (data.scope?.region || "團隊");
+    const periodText = (teamMeta?.startDate && teamMeta?.endDate)
+      ? `${teamMeta.startDate} ~ ${teamMeta.endDate}`
+      : "全部期間";
+
+    const hdrRow = (titles) => ({ ht: 24, cells: titles.map(title => ({ v: title, s: 2 })) });
+    const secRow = (title) => ({ ht: 24, cells: [{ v: title, s: 1 }] });
+    const blankRow = () => ({ ht: 12, cells: [] });
+
+    const s1Rows = [
+      secRow(`士林電機 FA 主管團隊營運總覽｜範圍：${regionLabel}｜分析期間：${periodText}`),
+      blankRow(),
+      secRow("一、團隊核心指標彙總與上期比較"),
+      hdrRow(["團隊指標項目", "件數 / 比率", "未稅金額 (元)", "與上期比較 / 追蹤帳齡說明"]),
+      { ht: 21, cells: [{ v: "團隊總報價", s: 3 }, { v: `${t.total_count || 0} 件`, s: 4 }, { type: "num", v: t.total_quoted_amount || 0, s: 6 }, { v: cmp.cmpTotal?.text || "-", s: 4 }] },
+      { ht: 21, cells: [{ v: "團隊已成交", s: 3 }, { v: `${t.won_count || 0} 件`, s: 4 }, { type: "num", v: t.won_amount || 0, s: 6 }, { v: cmp.cmpWon?.text || "-", s: 4 }] },
+      { ht: 21, cells: [{ v: "團隊未成交 / 失注", s: 3 }, { v: `${t.lost_count || 0} 件`, s: 4 }, { type: "num", v: t.lost_amount || 0, s: 6 }, { v: cmp.cmpLost?.text || "-", s: 4 }] },
+      { ht: 21, cells: [{ v: "團隊追蹤中與未更新率", s: 3 }, { v: `${t.pending_count || 0} 件`, s: 4 }, { type: "num", v: t.pending_amount || 0, s: 6 }, { v: `逾14天未更新：${t.stale_pending_count || 0} 件（${Number(t.stale_rate_pct || 0).toFixed(1)}%）`, s: Number(t.stale_rate_pct || 0) >= 30 ? 7 : 4 }] },
+      { ht: 21, cells: [{ v: "團隊平均轉換率", s: 3 }, { v: `${Number(t.win_rate_count_pct || 0).toFixed(1)}%`, s: 4 }, { v: `${t.won_count || 0}/${t.total_count || 0} 件`, s: 4 }, { v: cmp.cmpRate?.text || "-", s: 4 }] },
+      blankRow(),
+      secRow("二、業務人員表現對照明細"),
+      hdrRow(["序號", "區別", "業務姓名", "總報價件數", "總報價金額(元)", "已成交件數", "成交金額(元)", "轉換率(%)", "追蹤中件數", "逾14天未更新數", "狀態未更新率(%)", "沉睡大戶(千萬級)", "中度預警(200~999萬)"]),
+      ...(members.length > 0 ? members.map((m, idx) => ({
+        ht: 21,
+        cells: [
+          { type: "num", v: idx + 1, s: 5 },
+          { v: m.region, s: 4 },
+          { v: m.salesName, s: 4 },
+          { type: "num", v: m.totalCount, s: 5 },
+          { type: "num", v: m.totalAmt, s: 6 },
+          { type: "num", v: m.wonCount, s: 5 },
+          { type: "num", v: m.wonAmt, s: 6 },
+          { v: `${Number(m.convRate || 0).toFixed(1)}%`, s: 4 },
+          { type: "num", v: m.pendingCount, s: 5 },
+          { type: "num", v: m.stalePendingCount, s: 5 },
+          { v: `${Number(m.staleRate || 0).toFixed(1)}%`, s: Number(m.staleRate || 0) >= 30 ? 7 : 4 },
+          { type: "num", v: m.vipChurnCount, s: Number(m.vipChurnCount || 0) > 0 ? 7 : 5 },
+          { type: "num", v: m.midChurnCount, s: 5 }
+        ]
+      })) : [{ ht: 21, cells: [{ v: "選定範圍無成員資料", s: 4 }] }])
     ];
 
-    const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-officedocument.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/xml"/>
-  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
-  ${sheetNames.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("\n  ")}
-</Types>`;
-
-    const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <sheets>
-    ${sheetNames.map((nm, i) => `<sheet name="${escapeXmlText(nm)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("\n    ")}
-  </sheets>
-</workbook>`;
-
-    const workbookRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  ${sheetNames.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("\n  ")}
-  <Relationship Id="rId${sheetNames.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-</Relationships>`;
-
-    const files = [
-      { name: "[Content_Types].xml", data: contentTypesXml },
-      {
-        name: "_rels/.rels",
-        data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'
-      },
-      { name: "xl/workbook.xml", data: workbookXml },
-      { name: "xl/_rels/workbook.xml.rels", data: workbookRelsXml },
-      { name: "xl/styles.xml", data: stylesXml },
-      ...sheetXmls.map((xml, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: xml }))
+    const totalLostCnt = Math.max(1, Number(t.lost_count || 0));
+    const s2Rows = [
+      hdrRow(["排名", "失注原因", "團隊失注件數", "團隊失注金額(元)", "佔總失注比例(%)"]),
+      ...(lostReasons.length > 0 ? lostReasons.map((lr, idx) => ({
+        ht: 21,
+        cells: [
+          { type: "num", v: idx + 1, s: 5 },
+          { v: lr.reason, s: 3 },
+          { type: "num", v: lr.count, s: 5 },
+          { type: "num", v: lr.amount, s: 6 },
+          { v: `${((Number(lr.count || 0) / totalLostCnt) * 100).toFixed(1)}%`, s: 4 }
+        ]
+      })) : [{ ht: 21, cells: [{ v: "選定期間無失注紀錄", s: 4 }] }])
     ];
-    return packZipEntriesToUint8Array(files);
+
+    const s3Rows = [
+      hdrRow(["序號", "區別", "負責業務", "客戶名稱", "歷史總單數", "歷史累積總額(元)", "最後報價日", "未聯繫天數", "風險等級", "建議行動"]),
+      ...(vipAlerts.length > 0 ? vipAlerts.map((v, idx) => ({
+        ht: 22,
+        cells: [
+          { type: "num", v: idx + 1, s: 5 },
+          { v: v.region, s: 4 },
+          { v: v.salesName, s: 4 },
+          { v: v.customer_name, s: 3 },
+          { type: "num", v: v.count, s: 5 },
+          { type: "num", v: v.total_amt, s: 6 },
+          { v: v.last_date, s: 4 },
+          { type: "num", v: v.silentDays, s: 5 },
+          { v: v.guidance?.tag || "[極高風險・重點大戶]", s: 7 },
+          { v: v.guidance?.action || "", s: 3 }
+        ]
+      })) : [{ ht: 21, cells: [{ v: "目前無逾 90 天未聯繫之千萬級重點大戶", s: 4 }] }])
+    ];
+
+    return packDashboardXlsxSheets([
+      { name: "團隊表現對照總表", rows: s1Rows, colWidths: [24, 12, 16, 14, 18, 12, 18, 12, 12, 16, 16, 16, 18], freezeTopRow: false },
+      { name: "團隊失注原因統計", rows: s2Rows, colWidths: [10, 32, 16, 20, 18], freezeTopRow: true },
+      { name: "團隊重點沉睡預警", rows: s3Rows, colWidths: [8, 10, 14, 28, 12, 20, 14, 12, 22, 54], freezeTopRow: true }
+    ]);
   }
 
   function exportDashboardReportCsv() {
+    if (p4DashViewMode === "team" && canAccessTeamDashboard()) {
+      if (!p4TeamMetaCache || !p4TeamMetaCache.data) {
+        showAuthToast("請先載入團隊總覽分析資料");
+        return;
+      }
+      try {
+        const xlsxBytes = buildTeamDashboardWorkbookXlsxBytes(p4TeamMetaCache);
+        const regRaw = p4TeamMetaCache.data.scope?.region === "ALL" ? "全區" : (p4TeamMetaCache.data.scope?.region || "團隊");
+        const regSafe = String(regRaw).replace(/[\\/:*?"<>|]/g, "");
+        const sPart = (p4TeamMetaCache.startDate || "").replace(/-/g, "");
+        const ePart = (p4TeamMetaCache.endDate || "").replace(/-/g, "");
+        const rangePart = (sPart && ePart) ? `${sPart}_${ePart}` : new Date().toISOString().slice(0, 10).replace(/-/g, "");
+        const blob = new Blob([xlsxBytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `主管團隊營運總表_${regSafe}_${rangePart}.xlsx`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showAuthToast("已匯出 3 工作表主管團隊 Excel 報表");
+      } catch (err) {
+        showAuthToast(`匯出團隊 Excel 失敗：${err.message || err}`);
+      }
+      return;
+    }
     if (!p4DashMetaCache || !p4DashDataCache) {
       showAuthToast("請先載入大數據分析資料");
       return;
@@ -25028,7 +25784,188 @@ document.addEventListener("DOMContentLoaded", () => {
     `;
   }
 
+  // 組合團隊版 2 頁 A4 主管月報 PDF HTML（資安鐵則：嚴禁出現客戶電話／手機與產品折數比例）
+  function buildTeamDashboardPdfPrintHtml(teamMeta) {
+    const data = teamMeta?.data || {};
+    const t = data.totals || {};
+    const cmp = teamMeta?.cmp || {};
+    const members = Array.isArray(data.members) ? [...data.members].sort((a, b) => Number(b.wonAmt || 0) - Number(a.wonAmt || 0)) : [];
+    const lostTop5 = Array.isArray(data.lost_reasons_top5) ? data.lost_reasons_top5 : [];
+    const vipAlerts = Array.isArray(data.vip_churn_alerts) ? data.vip_churn_alerts.slice(0, 20) : [];
+    const regionLabel = data.scope?.region === "ALL" ? "全區（北 / 中 / 南）" : (data.scope?.region || "團隊");
+    const periodText = (teamMeta?.startDate && teamMeta?.endDate)
+      ? `${teamMeta.startDate.replace(/-/g, "/")} ~ ${teamMeta.endDate.replace(/-/g, "/")}`
+      : "全部期間";
+    const genDate = formatYmdDashLocal(new Date()).replace(/-/g, "/");
+    const fmtWan = (v) => `${(Number(v || 0) / 10000).toFixed(1)} 萬`;
+    const totalLostCnt = Math.max(1, Number(t.lost_count || 0));
+
+    return `
+      <div class="dp-page">
+        <div class="dp-header">
+          <div>
+            <h1>士林電機 FA 主管團隊營運分析月報</h1>
+            <div class="dp-header-meta">範圍：${escapeHtml(regionLabel)}（共 ${data.member_count || 0} 位）｜統計期間：${escapeHtml(periodText)}｜列印日期：${escapeHtml(genDate)}</div>
+          </div>
+          <div class="dp-header-page">第 1 頁 / 共 2 頁</div>
+        </div>
+
+        <div class="dp-kpi-grid">
+          <div class="dp-kpi-box">
+            <div class="dp-kpi-title">團隊總報價</div>
+            <div class="dp-kpi-val">${t.total_count || 0} 件</div>
+            <div class="dp-kpi-sub">${fmtWan(t.total_quoted_amount)}｜${escapeHtml(cmp.cmpTotal?.text || "-")}</div>
+          </div>
+          <div class="dp-kpi-box">
+            <div class="dp-kpi-title">團隊已成交</div>
+            <div class="dp-kpi-val" style="color:#15803d;">${t.won_count || 0} 件</div>
+            <div class="dp-kpi-sub">${fmtWan(t.won_amount)}｜${escapeHtml(cmp.cmpWon?.text || "-")}</div>
+          </div>
+          <div class="dp-kpi-box">
+            <div class="dp-kpi-title">團隊未成交 / 失注</div>
+            <div class="dp-kpi-val" style="color:#b91c1c;">${t.lost_count || 0} 件</div>
+            <div class="dp-kpi-sub">${fmtWan(t.lost_amount)}｜${escapeHtml(cmp.cmpLost?.text || "-")}</div>
+          </div>
+          <div class="dp-kpi-box">
+            <div class="dp-kpi-title">追蹤中與未更新率</div>
+            <div class="dp-kpi-val" style="color:#c2410c;">${t.pending_count || 0} 件</div>
+            <div class="dp-kpi-sub">逾14天未更新：${t.stale_pending_count || 0} 件（${Number(t.stale_rate_pct || 0).toFixed(1)}%）</div>
+          </div>
+          <div class="dp-kpi-box">
+            <div class="dp-kpi-title">團隊平均轉換率</div>
+            <div class="dp-kpi-val" style="color:#6d28d9;">${Number(t.win_rate_count_pct || 0).toFixed(1)}%</div>
+            <div class="dp-kpi-sub">${t.won_count || 0}/${t.total_count || 0} 件｜${escapeHtml(cmp.cmpRate?.text || "-")}</div>
+          </div>
+        </div>
+
+        <div class="dp-section-title">一、業務人員表現對照總表（依成交金額排序）</div>
+        <table class="dp-table">
+          <thead>
+            <tr>
+              <th style="width:28px;">#</th>
+              <th style="width:44px;">區別</th>
+              <th>業務姓名</th>
+              <th class="num">總報價</th>
+              <th class="num">總金額(未稅)</th>
+              <th class="num">成交件</th>
+              <th class="num">成交金額(未稅)</th>
+              <th class="num">轉換率</th>
+              <th class="num">追蹤中</th>
+              <th class="num">未更新率</th>
+              <th class="num">沉睡大戶</th>
+              <th class="num">中度預警</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${members.length > 0 ? members.map((m, i) => `
+              <tr>
+                <td class="ctr">${i + 1}</td>
+                <td class="ctr">${escapeHtml(m.region)}</td>
+                <td>${escapeHtml(m.salesName)}</td>
+                <td class="num">${m.totalCount}</td>
+                <td class="num">$${Number(m.totalAmt || 0).toLocaleString()}</td>
+                <td class="num">${m.wonCount}</td>
+                <td class="num">$${Number(m.wonAmt || 0).toLocaleString()}</td>
+                <td class="num">${Number(m.convRate || 0).toFixed(1)}%</td>
+                <td class="num">${m.pendingCount}</td>
+                <td class="num">${Number(m.staleRate || 0).toFixed(1)}%</td>
+                <td class="num">${m.vipChurnCount}</td>
+                <td class="num">${m.midChurnCount}</td>
+              </tr>
+            `).join("") : `<tr><td colspan="12" class="ctr">選定範圍內無成員資料</td></tr>`}
+          </tbody>
+        </table>
+        <div class="dp-foot-note">為維護客戶隱私與商業價格機密，本團隊月報已自動隱藏客戶聯絡電話、手機與產品折讓比例。</div>
+      </div>
+
+      <div class="dp-page dp-page-break">
+        <div class="dp-header">
+          <div>
+            <h1>團隊失注分析與重點大戶沉睡預警</h1>
+            <div class="dp-header-meta">範圍：${escapeHtml(regionLabel)}｜統計期間：${escapeHtml(periodText)}</div>
+          </div>
+          <div class="dp-header-page">第 2 頁 / 共 2 頁</div>
+        </div>
+
+        <div class="dp-section-title">二、團隊失注原因分析（前 5 大）</div>
+        <table class="dp-table">
+          <thead>
+            <tr><th style="width:32px;">#</th><th>失注原因</th><th class="num">失注件數</th><th class="num">失注金額(未稅)</th><th class="num">佔比</th></tr>
+          </thead>
+          <tbody>
+            ${lostTop5.length > 0 ? lostTop5.map((lr, i) => `
+              <tr>
+                <td class="ctr">${i + 1}</td>
+                <td>${escapeHtml(lr.reason)}</td>
+                <td class="num">${lr.count} 件</td>
+                <td class="num">$${Number(lr.amount || 0).toLocaleString()}</td>
+                <td class="num">${((Number(lr.count || 0) / totalLostCnt) * 100).toFixed(1)}%</td>
+              </tr>
+            `).join("") : `<tr><td colspan="5" class="ctr">選定期間內無團隊失注紀錄</td></tr>`}
+          </tbody>
+        </table>
+
+        <div class="dp-section-title">三、團隊重點大戶沉睡預警（歷史累積 1,000 萬以上、逾 90 天未報價）</div>
+        <table class="dp-table">
+          <thead>
+            <tr><th style="width:28px;">#</th><th style="width:68px;">負責業務</th><th>客戶名稱</th><th class="num">歷史累積總額</th><th class="num">未聯繫天數</th><th style="width:82px;">最後報價日</th></tr>
+          </thead>
+          <tbody>
+            ${vipAlerts.length > 0 ? vipAlerts.map((v, i) => `
+              <tr>
+                <td class="ctr">${i + 1}</td>
+                <td class="ctr">${escapeHtml(v.salesName)}</td>
+                <td>${escapeHtml(v.customer_name)}</td>
+                <td class="num">$${Number(v.total_amt || 0).toLocaleString()}</td>
+                <td class="num">${v.silentDays} 天</td>
+                <td class="ctr">${escapeHtml(v.last_date || "")}</td>
+              </tr>
+            `).join("") : `<tr><td colspan="6" class="ctr">目前無逾 90 天未聯繫之千萬級重點大戶</td></tr>`}
+          </tbody>
+        </table>
+        <div class="dp-foot-note">為維護客戶隱私與商業價格機密，本團隊 PDF 月報僅供內部主管營運檢討，嚴禁對外流傳客戶明細。</div>
+      </div>
+    `;
+  }
+
   function printDashboardPdfReport() {
+    const isTeamMode = p4DashViewMode === "team" && canAccessTeamDashboard();
+    if (isTeamMode) {
+      if (!p4TeamMetaCache || !p4TeamMetaCache.data) {
+        showAuthToast("請先載入團隊總覽分析資料");
+        return;
+      }
+      const sheet = document.getElementById("dashPrintSheet");
+      if (!sheet) {
+        window.print();
+        return;
+      }
+      const regRaw = p4TeamMetaCache.data.scope?.region === "ALL" ? "全區" : (p4TeamMetaCache.data.scope?.region || "團隊");
+      const regSafe = String(regRaw).replace(/[\\/:*?"<>|]/g, "");
+      const sPart = (p4TeamMetaCache.startDate || "").replace(/-/g, "");
+      const ePart = (p4TeamMetaCache.endDate || "").replace(/-/g, "");
+      const rangePart = (sPart && ePart) ? `${sPart}_${ePart}` : new Date().toISOString().slice(0, 10).replace(/-/g, "");
+
+      sheet.innerHTML = buildTeamDashboardPdfPrintHtml(p4TeamMetaCache);
+      const oldTitle = document.title;
+      document.title = `主管團隊營運月報_${regSafe}_${rangePart}`;
+      sheet.classList.add("print-active");
+      showAuthToast("請於列印視窗選擇「另存為 PDF」");
+
+      let cleaned = false;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        document.title = oldTitle;
+        sheet.classList.remove("print-active");
+        sheet.innerHTML = "";
+      };
+      window.addEventListener("afterprint", cleanup, { once: true });
+      setTimeout(cleanup, 60000);
+      window.print();
+      return;
+    }
+
     if (!p4DashMetaCache || !p4DashDataCache) {
       showAuthToast("請先載入大數據分析資料");
       return;
@@ -27578,8 +28515,39 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜逾 90 天沉睡客戶提醒新增風險等級、未聯繫天數、歷史總額即時篩選與排序列</span>
-        <span class="help-changelog-tag">最新版本・沉睡名單多維度即時篩選與優先序排序</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜新增主管專用「團隊總覽」大數據分析、雙向細看個人切換與團隊版 3 工作表 Excel／2 頁 A4 PDF 月報</span>
+        <span class="help-changelog-tag">最新版本・次版號進位（新增獨立團隊分析模組與主管月報輸出）</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>主管免請業務逐一匯出檔案，直接於單一分頁檢視整體團隊與各區實況</strong>：原大數據分析僅能查看單一登入人員之報價數據，區域經理與管理員無法一次掌握團隊成員成交率、追蹤中案件停滯狀況（逾 14 天狀態未更新率）與千萬級重點大戶沉睡預警。本次依版號規則因新增獨立團隊分析與主管月報模組，由 v1.4.6 進位次版號至 v1.5.0。<br>
+          2. <strong>維持介面簡潔與單一權限分層隔離</strong>：團隊總覽按鈕與區塊對一般業務 100% 隱藏；區域經理嚴格鎖定自身營運區域（北／中／南區），管理員則可自由切換全區或單區，並可隨時點擊任一成員列「細看」切入該成員個人分析後一鍵返回團隊總覽。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code> 與 <code>web/css/style.css</code>：於大數據控制列新增預設隱藏之檢視切換鈕（<code>#dashModeSwitchWrap</code>）；將個人區塊包入 <code>#dashPersonalViewSection</code> 並新增細看返回提示列（<code>#dashPersonalInspectBar</code>）；新增獨立主管團隊總覽區塊（<code>#dashTeamOverviewSection</code>，含團隊 5 大 KPI、可排序表現對照總表、團隊失注前 5 大原因與千萬級沉睡大戶預警）；同步更新快取版本至 <code>?v=20261214_v1_5_0</code>。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.5.0</code>；新增權限判斷 <code>canAccessTeamDashboard</code> 與後端統計核心 <code>computeTeamDashboardData</code> 及 <code>/api/quotation-team-dashboard</code> 路由；新增切換同步 <code>syncDashboardModeControls</code>、成員細看 <code>inspectTeamMemberPersonalDashboard</code>、團隊渲染 <code>loadTeamDashboardOverview</code>／<code>renderTeamSalesCompareTable</code>；抽出共用 OpenXML 打包器 <code>packDashboardXlsxSheets</code> 並實作團隊 3 工作表 Excel（<code>buildTeamDashboardWorkbookXlsxBytes</code>）與團隊 2 頁 A4 PDF（<code>buildTeamDashboardPdfPrintHtml</code>）；於 <code>updateManagerUIVisibility</code> 與 <code>performSafeLogout</code> 掛鉤清空與重置機制。<br>
+          3. <code>web/sw.js</code>：更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.5.0</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>雙層權限驗證與區域強制鎖定</strong>：一般業務人員前端不渲染團隊入口，且即使手動呼叫 <code>/api/quotation-team-dashboard</code> 亦由 <code>computeTeamDashboardData</code> 強制回傳 403 拒絕存取；非管理員之區域經理僅鎖定讀取 <code>getSalespersonRegion(getRealLoggedInSalesName())</code> 所屬分區，忽略任何外部竄改之區域參數。<br>
+          2. <strong>核心營運與預警口徑對齊</strong>：團隊總報價、已成交、未成交與追蹤中總額皆由各授權成員彙總加總，維持 100% 加總一致；追蹤中超過 14 天尚未回報狀態者計入「狀態未更新率」；「沉睡大戶」沿用歷史累積 1,000 萬以上且逾 90 天未報價，「中度預警」沿用近三年總額 200 萬（含以上不含 200 萬本數）～未滿 1,000 萬口徑。<br>
+          3. <strong>PDF 月報資安遮蔽與登出清空</strong>：團隊版 PDF 嚴格隱藏客戶電話／手機與產品折讓比例；登出或切換身分時於 <code>performSafeLogout</code> 強制重置檢視模式並清空 <code>p4TeamMetaCache</code> 與細看對象，防範跨帳號畫面殘留。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 團隊統計、區域鎖定與權限防呆邏輯全部集中於 <code>computeTeamDashboardData</code>，日後若從 Google 硬碟試算表搬遷至公司伺服器 SQL Server Express，僅須於後端 API 維持相同權限驗證與回傳 JSON 欄位結構即可無縫對接。<br>
+          2. 團隊版 PDF 僅使用獨立列印容器 <code>#dashPrintSheet</code> 與專屬 <code>.dp-*</code> 樣式，嚴禁與客戶報價單 <code>#quotePrintSheet</code> 共用樣式規則，以免互相干擾 A4 版面。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.4.6（2026-12-14）｜逾 90 天沉睡客戶提醒新增風險等級、未聯繫天數、歷史總額即時篩選與排序列</span>
+        <span class="help-changelog-tag">歷史版本・沉睡名單多維度即時篩選與優先序排序</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">
@@ -30736,6 +31704,14 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (typeof window.__shihlinClearImageDraftUI === "function") {
       window.__shihlinClearImageDraftUI();
+    }
+
+    // 登出或切換帳號時強制清空團隊總覽暫存並切回個人檢視，避免跨角色畫面殘留
+    p4DashViewMode = "personal";
+    p4DashInspectSales = "";
+    p4TeamMetaCache = null;
+    if (typeof syncDashboardModeControls === "function") {
+      syncDashboardModeControls();
     }
 
     const topAdminWrap = document.getElementById("topAdminImpersonateWrap");

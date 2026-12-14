@@ -28,6 +28,7 @@
 var DEFAULT_CLOUD_ROOT_FOLDER = "士林FA業務系統_雲端資料庫";
 var SUBFOLDER_SHARED_NAME = "00_系統共用主檔";
 var SUBFOLDER_SALES_NAME = "01_業務個人隔離庫";
+var SUBFOLDER_ATTACHMENTS_NAME = "報價附件圖檔";
 var WHITELIST_DEFAULT_FILENAME = "報價系統業務白名單";
 var REGIONAL_SHEET_NAMES = ["北區", "中區", "南區"];
 var REGIONAL_SHEET_HEADERS = ["授權 Email", "業務姓名", "角色權限", "通路", "狀態", "異動日期", "職務"];
@@ -257,6 +258,14 @@ function doPost(e) {
 
     if (action === "sync_ogsm_to_crm") {
       return handleSyncOgsmToCrm(auth, req);
+    }
+
+    if (action === "upload_quote_attachment") {
+      return handleUploadQuoteAttachment(auth, req);
+    }
+
+    if (action === "get_quote_attachment") {
+      return handleGetQuoteAttachment(auth, req);
     }
 
     return createJsonOutput({
@@ -3538,4 +3547,226 @@ function createJsonOutput(obj) {
   return ContentService
     .createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+/**
+ * 清洗業務姓名作為資料夾名稱（移除路徑穿越與系統禁止字元）
+ */
+function sanitizeSalesFolderName(salesName) {
+  var clean = String(salesName || "").replace(/[\\/:*?"<>|\r\n\t]/g, "").trim();
+  return clean || "未分類";
+}
+
+/**
+ * 取得或建立業務專屬的報價附件圖檔子資料夾：
+ * 01_業務個人隔離庫 / 報價附件圖檔 / <業務姓名> /
+ */
+function getSalesAttachmentsFolder(folders, targetSales) {
+  var attachRoot = getOrCreateFolder(folders.salesFolder, SUBFOLDER_ATTACHMENTS_NAME);
+  var safeSalesFolder = sanitizeSalesFolderName(targetSales);
+  return getOrCreateFolder(attachRoot, safeSalesFolder);
+}
+
+/**
+ * 核對呼叫者對指定業務附件資料夾的存取權限（一般業務限本人、主管限同區、管理員全區）
+ */
+function authorizeAttachmentScope_(auth, req, folders) {
+  var props = PropertiesService.getScriptProperties();
+  var existingSettings = readJsonFileInFolder(folders.sharedFolder, "system_settings.json", {});
+  var liveRoster = readFullRosterFromRegionalSheets(props, { useCache: true });
+  var liveSettings = buildSharedSettingsFromRoster(existingSettings, liveRoster);
+  var scope = getUserAuthorizedScope(auth, liveSettings);
+
+  var targetSales = String(req.target_sales || "").trim() || auth.salesName;
+  if (!scope.isManager) {
+    targetSales = auth.salesName;
+  } else if (!scope.isAdmin && targetSales !== auth.salesName) {
+    if (getSalespersonRegionInSettings(targetSales, liveSettings) !== scope.region) {
+      return {
+        ok: false,
+        response: createJsonOutput({
+          status: "error",
+          code: 403,
+          msg: "[跨區禁止] 區域主管僅可存取「" + scope.region + "」轄區資料。"
+        })
+      };
+    }
+  }
+  return { ok: true, targetSales: targetSales };
+}
+
+/**
+ * 上傳報價單產品外觀圖至業務專屬 Google 硬碟子資料夾（維持私人受限權限，不公開分享）
+ */
+function handleUploadQuoteAttachment(auth, req) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    return createJsonOutput({
+      status: "error",
+      code: 429,
+      msg: "[系統忙碌] 目前正有其他上傳排隊中，請稍後再試一次。"
+    });
+  }
+
+  try {
+    var folders = ensureCloudFolderStructure();
+    var authCheck = authorizeAttachmentScope_(auth, req, folders);
+    if (!authCheck.ok) {
+      return authCheck.response;
+    }
+
+    var mimeType = String(req.mime_type || "").trim().toLowerCase();
+    var extMap = {
+      "image/jpeg": "jpg",
+      "image/png": "png",
+      "image/webp": "webp"
+    };
+    var ext = extMap[mimeType];
+    if (!ext) {
+      return createJsonOutput({
+        status: "error",
+        code: 400,
+        msg: "不支援的圖片格式，僅接受 JPG、PNG、WEBP。"
+      });
+    }
+
+    var rawBase64 = String(req.base64_data || "").trim();
+    if (rawBase64.indexOf("base64,") !== -1) {
+      rawBase64 = rawBase64.split("base64,")[1];
+    }
+    if (!rawBase64) {
+      return createJsonOutput({
+        status: "error",
+        code: 400,
+        msg: "圖片內容不可為空白。"
+      });
+    }
+
+    var bytes = Utilities.base64Decode(rawBase64);
+    if (!bytes || bytes.length <= 0 || bytes.length > 2 * 1024 * 1024) {
+      return createJsonOutput({
+        status: "error",
+        code: 400,
+        msg: "單張圖片大小須介於 1 位元組至 2MB 之間。"
+      });
+    }
+
+    var safeQuoteNo = String(req.quote_no || "QUOTE").replace(/[\\/:*?"<>|\r\n\t]/g, "_").trim() || "QUOTE";
+    var idxNum = parseInt(req.index, 10);
+    var idxPad = (isNaN(idxNum) || idxNum < 1) ? "01" : (idxNum < 10 ? "0" + idxNum : String(idxNum));
+    var rawOrigName = String(req.file_name || "image").replace(/[\\/:*?"<>|\r\n\t]/g, "").trim();
+    var safeOrigBase = rawOrigName.replace(/\.[^.]+$/, "").slice(0, 40) || "image";
+    var finalName = safeQuoteNo + "_" + idxPad + "_" + safeOrigBase + "." + ext;
+
+    var salesAttachFolder = getSalesAttachmentsFolder(folders, authCheck.targetSales);
+    var blob = Utilities.newBlob(bytes, mimeType, finalName);
+    var createdFile = salesAttachFolder.createFile(blob);
+
+    return createJsonOutput({
+      status: "ok",
+      file_id: createdFile.getId(),
+      file_name: createdFile.getName(),
+      mime_type: mimeType,
+      size_bytes: bytes.length,
+      owner_sales: authCheck.targetSales
+    });
+  } catch (err) {
+    console.error("handleUploadQuoteAttachment error:", err);
+    return createJsonOutput({
+      status: "error",
+      code: 500,
+      msg: "雲端圖片上傳失敗，請稍後再試。"
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 讀取報價單產品外觀圖（強制驗證目標檔案之直接父資料夾屬於授權業務之報價附件資料夾）
+ */
+function handleGetQuoteAttachment(auth, req) {
+  try {
+    var folders = ensureCloudFolderStructure();
+    var authCheck = authorizeAttachmentScope_(auth, req, folders);
+    if (!authCheck.ok) {
+      return authCheck.response;
+    }
+
+    var fileId = String(req.file_id || "").trim();
+    if (!fileId) {
+      return createJsonOutput({
+        status: "error",
+        code: 400,
+        msg: "缺少檔案編號參數。"
+      });
+    }
+
+    var salesAttachFolder = getSalesAttachmentsFolder(folders, authCheck.targetSales);
+    var expectedFolderId = salesAttachFolder.getId();
+
+    var file = null;
+    try {
+      file = DriveApp.getFileById(fileId);
+    } catch (e) {
+      file = null;
+    }
+    if (!file || file.isTrashed()) {
+      return createJsonOutput({
+        status: "error",
+        code: 404,
+        msg: "找不到指定的雲端圖片檔案。"
+      });
+    }
+
+    var isInsideSalesAttachFolder = false;
+    var parents = file.getParents();
+    while (parents.hasNext()) {
+      var p = parents.next();
+      if (p && p.getId() === expectedFolderId) {
+        isInsideSalesAttachFolder = true;
+        break;
+      }
+    }
+    if (!isInsideSalesAttachFolder) {
+      return createJsonOutput({
+        status: "error",
+        code: 403,
+        msg: "[權限拒絕] 該檔案不屬於指定業務之報價附件圖檔資料夾。"
+      });
+    }
+
+    var mimeType = String(file.getMimeType() || "").toLowerCase();
+    if (mimeType.indexOf("image/") !== 0 || mimeType === "image/svg+xml") {
+      return createJsonOutput({
+        status: "error",
+        code: 400,
+        msg: "不允許讀取非一般圖片格式之檔案。"
+      });
+    }
+    if (file.getSize() > 5 * 1024 * 1024) {
+      return createJsonOutput({
+        status: "error",
+        code: 400,
+        msg: "檔案超過讀取大小上限。"
+      });
+    }
+
+    var blob = file.getBlob();
+    var b64 = Utilities.base64Encode(blob.getBytes());
+    return createJsonOutput({
+      status: "ok",
+      file_id: fileId,
+      file_name: file.getName(),
+      mime_type: mimeType,
+      data_url: "data:" + mimeType + ";base64," + b64
+    });
+  } catch (err) {
+    console.error("handleGetQuoteAttachment error:", err);
+    return createJsonOutput({
+      status: "error",
+      code: 500,
+      msg: "讀取雲端圖片失敗，請稍後再試。"
+    });
+  }
 }

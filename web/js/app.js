@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.3.6";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 11:30:00";
-  const SYSTEM_APP_RELEASE_NOTES = "列印圖檔改存大容量本機庫解決空間不足、新建報價自動清除產品附圖，且儲存報價後停留在原畫面";
+  const SYSTEM_APP_VERSION = "v1.4.0";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 12:00:00";
+  const SYSTEM_APP_RELEASE_NOTES = "核心快取全面搬移至瀏覽器大倉庫、產品附圖可選上傳 Google 硬碟資料夾，報價清單新增 Excel 與 PDF 快捷鈕";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -132,6 +132,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const IDB_DB_VERSION = 1;
   const IDB_STORE_NAME = "pwa_delta_store";
   const IDB_KEY = "centralized_delta_v1";
+  const IDB_INVENTORY_KEY = "inventory_snapshot_v1";
 
   function openShihlinIdb() {
     return new Promise((resolve) => {
@@ -570,30 +571,33 @@ document.addEventListener("DOMContentLoaded", () => {
           forecast_erp_base: store.forecast_erp_base || { updated_at: "", base_by_sales: {}, summary: {} }
         };
 
-        // 優先非同步寫入 IndexedDB 做為大容量完整儲存主力（不受 5MB 限制）
-        saveToShihlinIdb(IDB_KEY, deltaPayload).catch(() => {});
-
-        try {
-          const serialized = JSON.stringify(deltaPayload);
-          localStorage.setItem(CENTRALIZED_LOCAL_STORAGE_KEY, serialized);
-        } catch (quotaErr) {
-          // 當匯入數千張歷史報價單超出 localStorage 5MB 上限時，自動啟動防爆精簡層，完整歷史單據由 IndexedDB 承載
-          try {
-            const slimQuotations = {};
-            Object.keys(deltaQuotations).forEach(sales => {
-              const nonLegacy = (deltaQuotations[sales] || []).filter(q => q && q.source_type !== "LEGACY_IMPORT");
-              if (nonLegacy.length > 0) slimQuotations[sales] = nonLegacy;
-            });
-            const slimPayload = {
-              ...deltaPayload,
-              _overflow_to_idb: true,
-              quotations_by_sales: slimQuotations
-            };
-            localStorage.setItem(CENTRALIZED_LOCAL_STORAGE_KEY, JSON.stringify(slimPayload));
-          } catch (innerErr) {
-            console.warn("[內建資料庫] localStorage 配額已滿，已自動轉由 IndexedDB 大容量資料庫保存:", innerErr);
+        // 優先非同步寫入 IndexedDB 做為大容量完整儲存主力（不受 5MB 限制），成功後移除 localStorage 舊副本騰出空間
+        saveToShihlinIdb(IDB_KEY, deltaPayload).then((ok) => {
+          if (ok) {
+            try { localStorage.removeItem(CENTRALIZED_LOCAL_STORAGE_KEY); } catch (e) {}
+          } else {
+            try {
+              const serialized = JSON.stringify(deltaPayload);
+              localStorage.setItem(CENTRALIZED_LOCAL_STORAGE_KEY, serialized);
+            } catch (quotaErr) {
+              try {
+                const slimQuotations = {};
+                Object.keys(deltaQuotations).forEach(sales => {
+                  const nonLegacy = (deltaQuotations[sales] || []).filter(q => q && q.source_type !== "LEGACY_IMPORT");
+                  if (nonLegacy.length > 0) slimQuotations[sales] = nonLegacy;
+                });
+                const slimPayload = {
+                  ...deltaPayload,
+                  _overflow_to_idb: true,
+                  quotations_by_sales: slimQuotations
+                };
+                localStorage.setItem(CENTRALIZED_LOCAL_STORAGE_KEY, JSON.stringify(slimPayload));
+              } catch (innerErr) {
+                console.warn("[內建資料庫] 寫入瀏覽器備援空間失敗:", innerErr);
+              }
+            }
           }
-        }
+        }).catch(() => {});
       } catch (err) {
         console.warn("[內建資料庫] 寫入瀏覽器本機儲存空間失敗:", err);
       }
@@ -654,11 +658,24 @@ document.addEventListener("DOMContentLoaded", () => {
         if (lsDelta && idbDelta) {
           if (lsDelta._overflow_to_idb || String(idbDelta.saved_at || "") >= String(lsDelta.saved_at || "")) {
             delta = idbDelta;
+            try { localStorage.removeItem(CENTRALIZED_LOCAL_STORAGE_KEY); } catch (e) {}
           } else {
             delta = lsDelta;
+            saveToShihlinIdb(IDB_KEY, delta).then((ok) => {
+              if (ok) {
+                try { localStorage.removeItem(CENTRALIZED_LOCAL_STORAGE_KEY); } catch (e) {}
+              }
+            }).catch(() => {});
           }
+        } else if (lsDelta && !idbDelta) {
+          delta = lsDelta;
+          saveToShihlinIdb(IDB_KEY, delta).then((ok) => {
+            if (ok) {
+              try { localStorage.removeItem(CENTRALIZED_LOCAL_STORAGE_KEY); } catch (e) {}
+            }
+          }).catch(() => {});
         } else {
-          delta = idbDelta || lsDelta;
+          delta = idbDelta || null;
         }
 
         if (delta && typeof delta === "object") {
@@ -782,6 +799,7 @@ document.addEventListener("DOMContentLoaded", () => {
           baseStore.settings._restored_multi_contact_del_v1072 = "1";
         }
 
+        await hydrateInventorySnapshotFromIdb();
         storeMem = baseStore;
         return storeMem;
       })();
@@ -1613,6 +1631,19 @@ document.addEventListener("DOMContentLoaded", () => {
           lost_reason: null
         }));
 
+        const sanitizeQuoteAttachmentsMeta = (rawAtts) => {
+          if (!Array.isArray(rawAtts)) return [];
+          return rawAtts
+            .filter(a => a && typeof a === "object" && String(a.file_id || "").trim())
+            .slice(0, 4)
+            .map(a => ({
+              file_id: String(a.file_id || "").trim(),
+              file_name: String(a.file_name || "").trim(),
+              mime_type: String(a.mime_type || "image/jpeg").trim(),
+              owner_sales: normalizeSales(a.owner_sales || sName)
+            }));
+        };
+
         const nowStr = new Date().toISOString().slice(0, 19).replace("T", " ");
         const newQuote = {
           id: computeNextId(allQuotes),
@@ -1651,6 +1682,7 @@ document.addEventListener("DOMContentLoaded", () => {
           deleted_at: null,
           created_at: nowStr,
           updated_at: nowStr,
+          attachments: sanitizeQuoteAttachmentsMeta(header.attachments),
           items
         };
         bucket.push(newQuote);
@@ -1698,6 +1730,22 @@ document.addEventListener("DOMContentLoaded", () => {
           target._modified = true;
           persistLocalDelta(store);
           return jsonResponse({ status: "success", message: `報價單【${quoteNo}】已成功自垃圾桶復原` });
+        }
+        if (action === "attachments" && upperMethod === "POST") {
+          const rawAtts = Array.isArray(bodyObj?.attachments) ? bodyObj.attachments : [];
+          target.attachments = rawAtts
+            .filter(a => a && typeof a === "object" && String(a.file_id || "").trim())
+            .slice(0, 4)
+            .map(a => ({
+              file_id: String(a.file_id || "").trim(),
+              file_name: String(a.file_name || "").trim(),
+              mime_type: String(a.mime_type || "image/jpeg").trim(),
+              owner_sales: normalizeSales(a.owner_sales || target.sales_name)
+            }));
+          target._modified = true;
+          persistLocalDelta(store);
+          scheduleCloudSalesSync(target.sales_name);
+          return jsonResponse({ status: "success", attachments: target.attachments });
         }
         if (action === "status" && upperMethod === "POST") {
           const st = String(bodyObj?.status || "追蹤中");
@@ -3410,7 +3458,7 @@ document.addEventListener("DOMContentLoaded", () => {
         throw new Error("尚未取得 Google 登入通行證，請先完成 Google 帳號登入");
       }
       const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-      const timeoutMs = action === "admin_upload_forecast_base" ? 45000 : 20000;
+      const timeoutMs = action === "admin_upload_forecast_base" ? 45000 : ((action === "upload_quote_attachment" || action === "get_quote_attachment") ? 35000 : 20000);
       const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
       try {
         const resp = await origFetch(targetUrl, {
@@ -3929,6 +3977,46 @@ document.addEventListener("DOMContentLoaded", () => {
       return candidatesBySpec;
     }
 
+    async function hydrateInventorySnapshotFromIdb() {
+      if (cachedInventorySnapshot && typeof cachedInventorySnapshot === "object") {
+        return cachedInventorySnapshot;
+      }
+      try {
+        const idbSnap = await loadFromShihlinIdb(IDB_INVENTORY_KEY);
+        if (idbSnap && typeof idbSnap === "object" && typeof idbSnap.bySku === "object") {
+          const skuCount = Object.keys(idbSnap.bySku || {}).length;
+          if (skuCount <= INVENTORY_SNAPSHOT_MAX_ITEMS) {
+            if (!idbSnap.candidatesBySpec || typeof idbSnap.candidatesBySpec !== "object") {
+              idbSnap.candidatesBySpec = buildInventoryCandidatesIndex(idbSnap.bySku || {}, idbSnap.bySpec || {});
+            }
+            cachedInventorySnapshot = idbSnap;
+            try { localStorage.removeItem(INVENTORY_SNAPSHOT_KEY); } catch (e) {}
+            return cachedInventorySnapshot;
+          }
+        }
+      } catch (e) {}
+      try {
+        const raw = localStorage.getItem(INVENTORY_SNAPSHOT_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object" || typeof parsed.bySku !== "object") return null;
+        const skuCount = Object.keys(parsed.bySku || {}).length;
+        if (skuCount > INVENTORY_SNAPSHOT_MAX_ITEMS) return null;
+        if (!parsed.candidatesBySpec || typeof parsed.candidatesBySpec !== "object") {
+          parsed.candidatesBySpec = buildInventoryCandidatesIndex(parsed.bySku || {}, parsed.bySpec || {});
+        }
+        cachedInventorySnapshot = parsed;
+        saveToShihlinIdb(IDB_INVENTORY_KEY, parsed).then((ok) => {
+          if (ok) {
+            try { localStorage.removeItem(INVENTORY_SNAPSHOT_KEY); } catch (e) {}
+          }
+        }).catch(() => {});
+        return cachedInventorySnapshot;
+      } catch (e) {
+        return null;
+      }
+    }
+
     function loadInventorySnapshot() {
       if (cachedInventorySnapshot && typeof cachedInventorySnapshot === "object") {
         return cachedInventorySnapshot;
@@ -3953,11 +4041,15 @@ document.addEventListener("DOMContentLoaded", () => {
     function saveInventorySnapshot(snap) {
       if (!snap || typeof snap !== "object") return;
       cachedInventorySnapshot = snap;
-      try {
-        localStorage.setItem(INVENTORY_SNAPSHOT_KEY, JSON.stringify(snap));
-      } catch (e) {
-        // 若瀏覽器儲存空間已滿，僅保留記憶體快取不影響使用
-      }
+      saveToShihlinIdb(IDB_INVENTORY_KEY, snap).then((ok) => {
+        if (ok) {
+          try { localStorage.removeItem(INVENTORY_SNAPSHOT_KEY); } catch (e) {}
+        } else {
+          try {
+            localStorage.setItem(INVENTORY_SNAPSHOT_KEY, JSON.stringify(snap));
+          } catch (e) {}
+        }
+      }).catch(() => {});
     }
 
     function getSkuCandidatesFromSnapshot(snap, modelNo, specText = "", currentSku = "") {
@@ -4245,6 +4337,8 @@ document.addEventListener("DOMContentLoaded", () => {
       getStockInfoForSku: (modelNo, specText = "", partNumber = "") =>
         getStockInfoFromSnapshot(loadInventorySnapshot(), modelNo, specText, partNumber),
       formatStockModDateTaiwan,
+      uploadQuoteAttachment: async (payload) => callCloudGatewayAction("upload_quote_attachment", payload || {}),
+      getQuoteAttachment: async (payload) => callCloudGatewayAction("get_quote_attachment", payload || {}),
       getOgsmDailyReports: async (opts = {}) => {
         return await callCloudGatewayAction("get_ogsm_daily_reports", opts || {});
       },
@@ -11411,6 +11505,7 @@ document.addEventListener("DOMContentLoaded", () => {
   let quoteProductsCache = [];
   let itemSkuMap = {};
   let quoteAttachedImages = [];
+  let quoteAttachmentsLoadToken = 0;
   let isTrashViewActive = false;
   let currentActiveQuoteTab = 'create';
   let pendingDeleteQuoteNo = null;
@@ -13896,8 +13991,11 @@ document.addEventListener("DOMContentLoaded", () => {
     if (detailCard) detailCard.classList.add("hidden");
 
     quoteAttachedImages = [];
+    quoteAttachmentsLoadToken += 1;
     const imgUploaderEl = document.getElementById("quoteImageUploader");
     if (imgUploaderEl) imgUploaderEl.value = "";
+    const chkUploadImgEl = document.getElementById("chkUploadQuoteImagesToCloud");
+    if (chkUploadImgEl) chkUploadImgEl.checked = false;
     renderAttachedImagesPreview();
 
     updateDesktopBannerForRow(null);
@@ -17200,23 +17298,92 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  // 附加圖片處理 (FileReader)
-  function handleImageUpload(e) {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+  const MAX_QUOTE_ATTACHMENTS = 4;
 
-    Array.from(files).forEach(file => {
-      if (!file.type.startsWith("image/")) return;
+  // 附加產品外觀圖處理（JPG/PNG/WEBP，單張<=2MB，每單<=4張，自動縮圖至長邊 1200px）
+  function handleImageUpload(e) {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = "";
+    if (files.length === 0) return;
+
+    const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
+    let remainingSlots = MAX_QUOTE_ATTACHMENTS - quoteAttachedImages.length;
+    if (remainingSlots <= 0) {
+      showAuthToast(`每張報價單最多附加 ${MAX_QUOTE_ATTACHMENTS} 張圖片`);
+      return;
+    }
+
+    for (const file of files) {
+      if (remainingSlots <= 0) {
+        showAuthToast(`每張報價單最多附加 ${MAX_QUOTE_ATTACHMENTS} 張圖片，已略過多餘檔案`);
+        break;
+      }
+      if (!allowedTypes.includes(file.type)) {
+        showAuthToast("僅支援 JPG、PNG、WEBP 圖檔格式");
+        continue;
+      }
+      if (file.size > 2 * 1024 * 1024) {
+        showAuthToast(`圖片「${file.name}」超過 2MB 上限`);
+        continue;
+      }
+      remainingSlots -= 1;
+
       const reader = new FileReader();
       reader.onload = (evt) => {
-        quoteAttachedImages.push({
-          name: file.name,
-          dataUrl: evt.target.result
-        });
-        renderAttachedImagesPreview();
+        const rawUrl = String(evt.target?.result || "");
+        const img = new Image();
+        img.onload = () => {
+          try {
+            if (quoteAttachedImages.length >= MAX_QUOTE_ATTACHMENTS) {
+              showAuthToast(`每張報價單最多附加 ${MAX_QUOTE_ATTACHMENTS} 張圖片`);
+              return;
+            }
+            const origW = img.naturalWidth || img.width || 1;
+            const origH = img.naturalHeight || img.height || 1;
+            const maxSide = 1200;
+
+            let outUrl = "";
+            let outMime = "image/jpeg";
+            if (file.type === "image/png" && file.size <= 300 * 1024 && Math.max(origW, origH) <= maxSide) {
+              outUrl = rawUrl;
+              outMime = "image/png";
+            } else {
+              let targetW = origW;
+              let targetH = origH;
+              if (Math.max(targetW, targetH) > maxSide) {
+                const scale = maxSide / Math.max(targetW, targetH);
+                targetW = Math.max(1, Math.round(targetW * scale));
+                targetH = Math.max(1, Math.round(targetH * scale));
+              }
+              const canvas = document.createElement("canvas");
+              canvas.width = targetW;
+              canvas.height = targetH;
+              const ctx = canvas.getContext("2d");
+              ctx.fillStyle = "#ffffff";
+              ctx.fillRect(0, 0, targetW, targetH);
+              ctx.drawImage(img, 0, 0, targetW, targetH);
+              outUrl = canvas.toDataURL("image/jpeg", 0.82);
+              outMime = "image/jpeg";
+            }
+
+            quoteAttachedImages.push({
+              name: file.name,
+              dataUrl: outUrl,
+              mimeType: outMime,
+              file_id: "",
+              owner_sales: ""
+            });
+            renderAttachedImagesPreview();
+          } catch (err) {
+            showAuthToast("圖片處理失敗，請重新選擇");
+          }
+        };
+        img.onerror = () => showAuthToast(`無法讀取圖片「${file.name}」`);
+        img.src = rawUrl;
       };
+      reader.onerror = () => showAuthToast(`讀取檔案「${file.name}」失敗`);
       reader.readAsDataURL(file);
-    });
+    }
   }
 
   function renderAttachedImagesPreview() {
@@ -17228,43 +17395,49 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
-    container.innerHTML = quoteAttachedImages.map((img, idx) => `
-      <div class="quote-attachment-card" title="${escapeHtml(img.name)}">
-        <img src="${img.dataUrl}" alt="產品圖">
-        <button type="button" class="quote-attachment-remove" data-idx="${idx}" title="刪除圖片">&times;</button>
-      </div>
-    `).join("");
+    container.innerHTML = quoteAttachedImages.map((img, idx) => {
+      const safeSrc = (img.dataUrl && String(img.dataUrl).startsWith("data:image/")) ? img.dataUrl : "";
+      const badgeHtml = img.loading
+        ? `<span class="quote-attachment-cloud-badge is-loading">載入中...</span>`
+        : (img.file_id ? `<span class="quote-attachment-cloud-badge">已存雲端</span>` : "");
+      return `
+        <div class="quote-attachment-card" title="${escapeHtml(img.name || "產品圖")}">
+          ${safeSrc ? `<img src="${safeSrc}" alt="產品圖">` : `<span style="font-size:11px; color:#cbd5e1;">雲端圖片</span>`}
+          ${badgeHtml}
+          <button type="button" class="quote-attachment-remove" data-idx="${idx}" title="移除圖片">&times;</button>
+        </div>
+      `;
+    }).join("");
 
     container.querySelectorAll('.quote-attachment-remove').forEach(btn => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         const idx = parseInt(btn.dataset.idx, 10);
+        // 選項 1：僅從本次編輯畫面解除關聯，保留 Google 硬碟舊圖檔供歷史版次檢視
         quoteAttachedImages.splice(idx, 1);
         renderAttachedImagesPreview();
       });
     });
   }
 
-  // 匯出報價單為 Excel (CSV UTF-8 BOM 防亂碼格式，內含系統完整還原標記)
-  function exportQuoteToExcel() {
+  // 共用匯出報價單為 Excel (CSV UTF-8 BOM 防亂碼格式，內含系統完整還原標記)
+  function exportQuoteDataToExcel(docData) {
     const csvCell = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
-    const custName = (document.getElementById("quoteCustomerInput")?.value || document.getElementById("customerName")?.value || "").trim() || "士林電機報價客戶";
-    const projName = document.getElementById("quoteProjectName")?.value.trim() || "";
-    const qDate = document.getElementById("quoteDate")?.value || new Date().toISOString().split("T")[0];
-    const taxId = document.getElementById("quoteTaxId")?.value.trim() || "";
-    const contactName = document.getElementById("quoteContactSelect")?.value.trim() || "";
-    const phone = document.getElementById("quotePhone")?.value.trim() || "";
-    const fax = document.getElementById("quoteFax")?.value.trim() || "";
-    const location = document.getElementById("quoteDeliveryLocation")?.value.trim() || "";
-    const payment = document.getElementById("quotePaymentTerms")?.value.trim() || "";
-    const validDate = document.getElementById("quoteValidDate")?.value || "";
-    const projectType = document.getElementById("quoteProjectAttribute")?.value || "";
-    const quoteNo = `${document.getElementById("quotePrefixInput")?.value || ""}-${document.getElementById("quoteSeqInput")?.value || ""}-${document.getElementById("quoteRevInput")?.value || ""}`.replace(/^-+|-+$/g, "");
+    const custName = String(docData.customer_name || "").trim() || "士林電機報價客戶";
+    const projName = String(docData.project_name || "").trim();
+    const qDate = String(docData.quote_date || "").trim() || new Date().toISOString().split("T")[0];
+    const taxId = String(docData.tax_id || "").trim();
+    const contactName = String(docData.contact_name || "").trim();
+    const phone = String(docData.phone || "").trim();
+    const fax = String(docData.fax || "").trim();
+    const location = String(docData.delivery_address || "").trim();
+    const payment = String(docData.payment_terms || "").trim();
+    const validDate = String(docData.valid_date || "").trim();
+    const projectType = String(docData.project_type || "").trim();
+    const quoteNo = String(docData.quote_no || "").trim();
+    const rawItems = Array.isArray(docData.items) ? docData.items : [];
 
-    const itemsContainer = document.getElementById("itemsContainer");
-    const mRows = itemsContainer ? itemsContainer.querySelectorAll('.item-row') : [];
-
-    if (mRows.length === 0) {
+    if (rawItems.length === 0) {
       showAuthToast("報價單目前無品項可匯出");
       return;
     }
@@ -17280,25 +17453,24 @@ document.addEventListener("DOMContentLoaded", () => {
 
     let subtotal = 0;
     const metaItems = [];
-    mRows.forEach((r, idx) => {
-      const itemId = r.id;
-      const model = document.getElementById(`${itemId}-code`)?.value || "-";
-      const spec = r.dataset.spec || "";
-      const dpStr = (document.getElementById(`${itemId}-dealer-price`)?.value || "0").replace(/[^0-9.]/g, '');
-      const disc = document.getElementById(`${itemId}-sug-discount`)?.value || "100";
-      const price = parseFloat(document.getElementById(`${itemId}-unit-price-num`)?.value) || 0;
-      const qty = parseInt(document.getElementById(`${itemId}-qty`)?.value, 10) || 1;
+    rawItems.forEach((it, idx) => {
+      const model = String(it.model_no || "-").trim() || "-";
+      const spec = String(it.spec || "");
+      const dpNum = parseFloat(String(it.dealer_price ?? "0").replace(/[^0-9.]/g, "")) || 0;
+      const discNum = it.discount_pct != null && it.discount_pct !== "" ? String(it.discount_pct) : "100";
+      const price = parseFloat(it.final_unit_price) || 0;
+      const qty = parseInt(it.quantity, 10) || 1;
       const rowSub = Math.round(price * qty);
       subtotal += rowSub;
-      const delivery = document.getElementById(`${itemId}-delivery`)?.value || "";
+      const delivery = String(it.note_lead_time || "");
 
-      csvContent += `${idx + 1},${csvCell(model)},${csvCell(spec)},${dpStr},${disc}%,${price},${qty},${rowSub},${csvCell(delivery)}\n`;
+      csvContent += `${idx + 1},${csvCell(model)},${csvCell(spec)},${dpNum},${discNum}%,${price},${qty},${rowSub},${csvCell(delivery)}\n`;
       if (model !== "-" || spec || price > 0) {
         metaItems.push({
           model_no: model === "-" ? "" : model,
           spec,
-          dealer_price: parseFloat(dpStr) || 0,
-          discount_pct: parseFloat(disc) || 100,
+          dealer_price: dpNum,
+          discount_pct: parseFloat(discNum) || 100,
           final_unit_price: price,
           quantity: qty,
           note_lead_time: delivery
@@ -17306,11 +17478,13 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     });
 
-    const tax = Math.round(subtotal * 0.05);
+    const parsedTax = parseFloat(docData.tax_rate);
+    const taxRatePct = Number.isFinite(parsedTax) && parsedTax >= 0 ? parsedTax : 5;
+    const tax = Math.round(subtotal * (taxRatePct / 100));
     const grandTotal = subtotal + tax;
 
     csvContent += `\n未稅小計,,,,,,,${subtotal}\n`;
-    csvContent += `營業稅(5%),,,,,,,${tax}\n`;
+    csvContent += `營業稅(${taxRatePct}%),,,,,,,${tax}\n`;
     csvContent += `含稅總計,,,,,,,${grandTotal}\n`;
 
     const metaPayload = {
@@ -17332,11 +17506,73 @@ document.addEventListener("DOMContentLoaded", () => {
     };
     csvContent += `\n\n系統還原資料標記,___SHIHLIN_META___,${csvCell(JSON.stringify(metaPayload))}\n`;
 
+    const safeCustFile = custName.replace(/[\\/:*?"<>|\r\n\t]/g, "").trim() || "士林電機報價客戶";
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = `報價單_${custName}_${qDate}.csv`;
+    link.download = `報價單_${safeCustFile}_${qDate}.csv`;
     link.click();
+  }
+
+  // 編輯區匯出報價單為 Excel
+  function exportQuoteToExcel() {
+    const custName = (document.getElementById("quoteCustomerInput")?.value || document.getElementById("customerName")?.value || "").trim() || "士林電機報價客戶";
+    const projName = document.getElementById("quoteProjectName")?.value.trim() || "";
+    const qDate = document.getElementById("quoteDate")?.value || new Date().toISOString().split("T")[0];
+    const taxId = document.getElementById("quoteTaxId")?.value.trim() || "";
+    const contactName = document.getElementById("quoteContactSelect")?.value.trim() || "";
+    const phone = document.getElementById("quotePhone")?.value.trim() || "";
+    const fax = document.getElementById("quoteFax")?.value.trim() || "";
+    const location = document.getElementById("quoteDeliveryLocation")?.value.trim() || "";
+    const payment = document.getElementById("quotePaymentTerms")?.value.trim() || "";
+    const validDate = document.getElementById("quoteValidDate")?.value || "";
+    const projectType = document.getElementById("quoteProjectAttribute")?.value || "";
+    const quoteNo = `${document.getElementById("quotePrefixInput")?.value || ""}-${document.getElementById("quoteSeqInput")?.value || ""}-${document.getElementById("quoteRevInput")?.value || ""}`.replace(/^-+|-+$/g, "");
+
+    const itemsContainer = document.getElementById("itemsContainer");
+    const mRows = itemsContainer ? itemsContainer.querySelectorAll('.item-row') : [];
+    if (mRows.length === 0) {
+      showAuthToast("報價單目前無品項可匯出");
+      return;
+    }
+
+    const items = [];
+    mRows.forEach(r => {
+      const itemId = r.id;
+      const model = document.getElementById(`${itemId}-code`)?.value || "-";
+      const spec = r.dataset.spec || "";
+      const dpStr = (document.getElementById(`${itemId}-dealer-price`)?.value || "0").replace(/[^0-9.]/g, '');
+      const disc = document.getElementById(`${itemId}-sug-discount`)?.value || "100";
+      const price = parseFloat(document.getElementById(`${itemId}-unit-price-num`)?.value) || 0;
+      const qty = parseInt(document.getElementById(`${itemId}-qty`)?.value, 10) || 1;
+      const delivery = document.getElementById(`${itemId}-delivery`)?.value || "";
+      items.push({
+        model_no: model,
+        spec,
+        dealer_price: parseFloat(dpStr) || 0,
+        discount_pct: parseFloat(disc) || 100,
+        final_unit_price: price,
+        quantity: qty,
+        note_lead_time: delivery
+      });
+    });
+
+    exportQuoteDataToExcel({
+      quote_no: quoteNo,
+      quote_date: qDate,
+      valid_date: validDate,
+      customer_name: custName,
+      tax_id: taxId,
+      contact_name: contactName,
+      phone,
+      fax,
+      delivery_address: location,
+      payment_terms: payment,
+      project_name: projName,
+      project_type: projectType,
+      tax_rate: 5,
+      items
+    });
   }
 
   const ALLOWED_PRINT_ASSET_KINDS = new Set(["logo", "stamp", "qrcode"]);
@@ -17516,86 +17752,36 @@ document.addEventListener("DOMContentLoaded", () => {
     renderQuotePrintAssetPreviews();
   }
 
-  // 產生並開啟對標電腦版 A4 格式之報價單 PDF 列印視圖（不輸出經銷價與折數）
-  async function printQuoteAsDesktopPdf() {
-    const printRows = [];
-    let subtotalSum = 0;
-
-    const desktopTbody = document.getElementById("quoteDesktopTableBody");
-    const desktopAllTrs = desktopTbody ? Array.from(desktopTbody.querySelectorAll("tr")) : [];
-
-    if (desktopAllTrs.length > 0) {
-      desktopAllTrs.forEach(tr => {
-        if (tr.classList.contains("subtotal-divider-row")) {
-          const title = (tr.querySelector(".subtotal-title-input")?.value || "").trim() || "--- 方案小計 ---";
-          const rawSub = (tr.querySelector(".segment-subtotal-val")?.textContent || "0").replace(/,/g, "").trim();
-          const subVal = Math.round(parseFloat(rawSub) || 0);
-          const note = (tr.querySelector(".subtotal-note-input")?.value || "").trim();
-          printRows.push({ type: "subtotal", title, subtotal: subVal, note });
-        } else if (tr.classList.contains("desktop-item-row")) {
-          const id = tr.getAttribute("data-itemid") || "";
-          if (!id) return;
-          const model = (document.getElementById(`d-${id}-model-input`)?.value || document.getElementById(`${id}-code`)?.value || "").trim();
-          const specEl = document.getElementById(`d-${id}-spec`);
-          const mRowEl = document.getElementById(id);
-          const spec = (specEl ? getCellVal(specEl) : "").trim() || (mRowEl?.dataset?.spec || "").trim();
-          const priceRaw = document.getElementById(`${id}-unit-price-num`)?.value || document.getElementById(`d-${id}-price`)?.value || "0";
-          const price = parseFloat(String(priceRaw).replace(/,/g, "")) || 0;
-          const qtyRaw = document.getElementById(`d-${id}-qty`)?.value || document.getElementById(`${id}-qty`)?.value || "1";
-          const qty = parseInt(qtyRaw, 10) || 1;
-          const delivery = (document.getElementById(`d-${id}-delivery`)?.value || document.getElementById(`${id}-delivery`)?.value || "").trim();
-          const rowSub = Math.round(price * qty);
-          subtotalSum += rowSub;
-          if (!model || price === 0) return;
-          printRows.push({ type: "item", model, spec, qty, unit_price: price, subtotal: rowSub, delivery });
-        }
-      });
-    } else {
-      const itemsContainer = document.getElementById("itemsContainer");
-      const mRows = itemsContainer ? Array.from(itemsContainer.querySelectorAll(".item-row")) : [];
-      mRows.forEach(r => {
-        const id = r.id;
-        if (!id) return;
-        const model = (document.getElementById(`d-${id}-model-input`)?.value || document.getElementById(`${id}-code`)?.value || "").trim();
-        const spec = (r.dataset?.spec || "").trim();
-        const priceRaw = document.getElementById(`${id}-unit-price-num`)?.value || document.getElementById(`d-${id}-price`)?.value || "0";
-        const price = parseFloat(String(priceRaw).replace(/,/g, "")) || 0;
-        const qtyRaw = document.getElementById(`d-${id}-qty`)?.value || document.getElementById(`${id}-qty`)?.value || "1";
-        const qty = parseInt(qtyRaw, 10) || 1;
-        const delivery = (document.getElementById(`d-${id}-delivery`)?.value || document.getElementById(`${id}-delivery`)?.value || "").trim();
-        const rowSub = Math.round(price * qty);
-        subtotalSum += rowSub;
-        if (!model || price === 0) return;
-        printRows.push({ type: "item", model, spec, qty, unit_price: price, subtotal: rowSub, delivery });
-      });
-    }
-
+  // 共用：產生並開啟對標電腦版 A4 格式之報價單 PDF 列印視圖（不輸出任何底價或成數）
+  async function printQuoteDataAsDesktopPdf(docData, attachUrls = []) {
+    const printRows = Array.isArray(docData?.rows) ? docData.rows : [];
     if (printRows.length === 0) {
       showAuthToast("無資料可匯出");
       return;
     }
 
-    const parsedTaxRate = parseFloat(quoteFinanceSettings.tax_rate);
-    const effectiveTaxRate = Number.isFinite(parsedTaxRate) && parsedTaxRate >= 0 ? parsedTaxRate : 5;
+    const subtotalSum = Number(docData.subtotal) || 0;
+    const rawTaxRate = docData.tax_rate != null ? parseFloat(docData.tax_rate) : parseFloat(quoteFinanceSettings.tax_rate);
+    const effectiveTaxRate = Number.isFinite(rawTaxRate) && rawTaxRate >= 0 ? rawTaxRate : 5;
     const tax = Math.round(subtotalSum * (effectiveTaxRate / 100));
     const grandTotal = subtotalSum + tax;
     const taxRateLabel = Number.isInteger(effectiveTaxRate) ? String(effectiveTaxRate) : String(effectiveTaxRate);
 
-    const quoteNo = `${document.getElementById("quotePrefixInput")?.value || ""}-${document.getElementById("quoteSeqInput")?.value || ""}-${document.getElementById("quoteRevInput")?.value || ""}`.replace(/^-+|-+$/g, "");
-    const qDate = (document.getElementById("quoteDate")?.value || "").trim() || new Date().toISOString().split("T")[0];
-    const validDate = (document.getElementById("quoteValidDate")?.value || "").trim();
-    const projectName = (document.getElementById("quoteProjectName")?.value || "").trim();
-    const projectType = (document.getElementById("quoteProjectAttribute")?.value || "").trim();
-    let custName = (document.getElementById("quoteCustomerInput")?.value || document.getElementById("customerName")?.value || "").trim();
+    const quoteNo = String(docData.quote_no || "").trim();
+    const qDate = String(docData.quote_date || "").trim() || new Date().toISOString().split("T")[0];
+    const validDate = String(docData.valid_date || "").trim();
+    const projectName = String(docData.project_name || "").trim();
+    const projectType = String(docData.project_type || "").trim();
+    let custName = String(docData.customer_name || "").trim();
     if (custName === "-- 請選擇客戶 --") custName = "";
-    const taxId = (document.getElementById("quoteTaxId")?.value || "").trim();
-    const contactName = (document.getElementById("quoteContactSelect")?.value || "").trim();
-    const clientPhone = (document.getElementById("quotePhone")?.value || "").trim();
-    const clientFax = (document.getElementById("quoteFax")?.value || "").trim();
-    const location = (document.getElementById("quoteDeliveryLocation")?.value || "").trim();
-    const payment = (document.getElementById("quotePaymentTerms")?.value || "").trim();
+    const taxId = String(docData.tax_id || "").trim();
+    const contactName = String(docData.contact_name || "").trim();
+    const clientPhone = String(docData.phone || "").trim();
+    const clientFax = String(docData.fax || "").trim();
+    const location = String(docData.delivery_address || "").trim();
+    const payment = String(docData.payment_terms || "").trim();
 
-    const activeSales = getActiveSalesName();
+    const activeSales = String(docData.sales_name || "").trim() || getActiveSalesName();
     let supplier = {};
     try {
       const resp = await fetch(`/api/quotation-supplier?sales_name=${encodeURIComponent(activeSales)}`);
@@ -17624,8 +17810,8 @@ document.addEventListener("DOMContentLoaded", () => {
       loadQuotePrintAsset("qrcode")
     ]);
 
-    const attachImgs = (Array.isArray(quoteAttachedImages) ? quoteAttachedImages : [])
-      .map(x => String(x?.dataUrl || ""))
+    const attachImgs = (Array.isArray(attachUrls) ? attachUrls : [])
+      .map(u => String(u || ""))
       .filter(u => u.startsWith("data:image/"));
     let attachHtml = "";
     for (let i = 0; i < attachImgs.length; i += 4) {
@@ -17636,10 +17822,10 @@ document.addEventListener("DOMContentLoaded", () => {
     let seqNum = 0;
     const tbodyHtml = printRows.map(row => {
       if (row.type === "subtotal") {
-        return `<tr class="qp-subtotal-row"><td colspan="3" class="qp-subtotal-title">${escapeHtml(row.title)}</td><td></td><td></td><td class="qp-num">${row.subtotal.toLocaleString()}</td><td>${escapeHtml(row.note || "")}</td></tr>`;
+        return `<tr class="qp-subtotal-row"><td colspan="3" class="qp-subtotal-title">${escapeHtml(row.title)}</td><td></td><td></td><td class="qp-num">${Number(row.subtotal || 0).toLocaleString()}</td><td>${escapeHtml(row.note || "")}</td></tr>`;
       }
       seqNum += 1;
-      return `<tr class="qp-item-row"><td>${seqNum}</td><td>${escapeHtml(row.model)}</td><td>${escapeHtml(row.spec)}</td><td class="qp-num">${row.qty.toLocaleString()}</td><td class="qp-num">${row.unit_price.toLocaleString()}</td><td class="qp-num">${row.subtotal.toLocaleString()}</td><td>${escapeHtml(row.delivery)}</td></tr>`;
+      return `<tr class="qp-item-row"><td>${seqNum}</td><td>${escapeHtml(row.model)}</td><td>${escapeHtml(row.spec)}</td><td class="qp-num">${Number(row.qty || 0).toLocaleString()}</td><td class="qp-num">${Number(row.unit_price || 0).toLocaleString()}</td><td class="qp-num">${Number(row.subtotal || 0).toLocaleString()}</td><td>${escapeHtml(row.delivery)}</td></tr>`;
     }).join("");
 
     const stampsHtml = (stampUrl || qrcodeUrl)
@@ -17753,6 +17939,96 @@ document.addEventListener("DOMContentLoaded", () => {
     const imgs = Array.from(sheet.querySelectorAll("img"));
     await Promise.all(imgs.map(im => (typeof im.decode === "function" ? im.decode().catch(() => {}) : Promise.resolve())));
     window.print();
+  }
+
+  // 編輯區列印報價單 PDF
+  async function printQuoteAsDesktopPdf() {
+    const printRows = [];
+    let subtotalSum = 0;
+
+    const desktopTbody = document.getElementById("quoteDesktopTableBody");
+    const desktopAllTrs = desktopTbody ? Array.from(desktopTbody.querySelectorAll("tr")) : [];
+
+    if (desktopAllTrs.length > 0) {
+      desktopAllTrs.forEach(tr => {
+        if (tr.classList.contains("subtotal-divider-row")) {
+          const title = (tr.querySelector(".subtotal-title-input")?.value || "").trim() || "--- 方案小計 ---";
+          const rawSub = (tr.querySelector(".segment-subtotal-val")?.textContent || "0").replace(/,/g, "").trim();
+          const subVal = Math.round(parseFloat(rawSub) || 0);
+          const note = (tr.querySelector(".subtotal-note-input")?.value || "").trim();
+          printRows.push({ type: "subtotal", title, subtotal: subVal, note });
+        } else if (tr.classList.contains("desktop-item-row")) {
+          const id = tr.getAttribute("data-itemid") || "";
+          if (!id) return;
+          const model = (document.getElementById(`d-${id}-model-input`)?.value || document.getElementById(`${id}-code`)?.value || "").trim();
+          const specEl = document.getElementById(`d-${id}-spec`);
+          const mRowEl = document.getElementById(id);
+          const spec = (specEl ? getCellVal(specEl) : "").trim() || (mRowEl?.dataset?.spec || "").trim();
+          const priceRaw = document.getElementById(`${id}-unit-price-num`)?.value || document.getElementById(`d-${id}-price`)?.value || "0";
+          const price = parseFloat(String(priceRaw).replace(/,/g, "")) || 0;
+          const qtyRaw = document.getElementById(`d-${id}-qty`)?.value || document.getElementById(`${id}-qty`)?.value || "1";
+          const qty = parseInt(qtyRaw, 10) || 1;
+          const delivery = (document.getElementById(`d-${id}-delivery`)?.value || document.getElementById(`${id}-delivery`)?.value || "").trim();
+          const rowSub = Math.round(price * qty);
+          subtotalSum += rowSub;
+          if (!model || price === 0) return;
+          printRows.push({ type: "item", model, spec, qty, unit_price: price, subtotal: rowSub, delivery });
+        }
+      });
+    } else {
+      const itemsContainer = document.getElementById("itemsContainer");
+      const mRows = itemsContainer ? Array.from(itemsContainer.querySelectorAll(".item-row")) : [];
+      mRows.forEach(r => {
+        const id = r.id;
+        if (!id) return;
+        const model = (document.getElementById(`d-${id}-model-input`)?.value || document.getElementById(`${id}-code`)?.value || "").trim();
+        const spec = (r.dataset?.spec || "").trim();
+        const priceRaw = document.getElementById(`${id}-unit-price-num`)?.value || document.getElementById(`d-${id}-price`)?.value || "0";
+        const price = parseFloat(String(priceRaw).replace(/,/g, "")) || 0;
+        const qtyRaw = document.getElementById(`d-${id}-qty`)?.value || document.getElementById(`${id}-qty`)?.value || "1";
+        const qty = parseInt(qtyRaw, 10) || 1;
+        const delivery = (document.getElementById(`d-${id}-delivery`)?.value || document.getElementById(`${id}-delivery`)?.value || "").trim();
+        const rowSub = Math.round(price * qty);
+        subtotalSum += rowSub;
+        if (!model || price === 0) return;
+        printRows.push({ type: "item", model, spec, qty, unit_price: price, subtotal: rowSub, delivery });
+      });
+    }
+
+    if (printRows.length === 0) {
+      showAuthToast("無資料可匯出");
+      return;
+    }
+
+    const quoteNo = `${document.getElementById("quotePrefixInput")?.value || ""}-${document.getElementById("quoteSeqInput")?.value || ""}-${document.getElementById("quoteRevInput")?.value || ""}`.replace(/^-+|-+$/g, "");
+    const qDate = (document.getElementById("quoteDate")?.value || "").trim() || new Date().toISOString().split("T")[0];
+    const validDate = (document.getElementById("quoteValidDate")?.value || "").trim();
+    const projectName = (document.getElementById("quoteProjectName")?.value || "").trim();
+    const projectType = (document.getElementById("quoteProjectAttribute")?.value || "").trim();
+    let custName = (document.getElementById("quoteCustomerInput")?.value || document.getElementById("customerName")?.value || "").trim();
+    if (custName === "-- 請選擇客戶 --") custName = "";
+
+    const attachImgs = (Array.isArray(quoteAttachedImages) ? quoteAttachedImages : [])
+      .map(x => String(x?.dataUrl || ""))
+      .filter(u => u.startsWith("data:image/"));
+
+    await printQuoteDataAsDesktopPdf({
+      quote_no: quoteNo,
+      quote_date: qDate,
+      valid_date: validDate,
+      project_name: projectName,
+      project_type: projectType,
+      customer_name: custName,
+      tax_id: (document.getElementById("quoteTaxId")?.value || "").trim(),
+      contact_name: (document.getElementById("quoteContactSelect")?.value || "").trim(),
+      phone: (document.getElementById("quotePhone")?.value || "").trim(),
+      fax: (document.getElementById("quoteFax")?.value || "").trim(),
+      delivery_address: (document.getElementById("quoteDeliveryLocation")?.value || "").trim(),
+      payment_terms: (document.getElementById("quotePaymentTerms")?.value || "").trim(),
+      sales_name: getActiveSalesName(),
+      subtotal: subtotalSum,
+      rows: printRows
+    }, attachImgs);
   }
 
   function printQuotePDF() {
@@ -18661,6 +18937,16 @@ document.addEventListener("DOMContentLoaded", () => {
     const payload = collectCurrentQuoteFormData();
     if (!payload) return;
 
+    payload.attachments = (Array.isArray(quoteAttachedImages) ? quoteAttachedImages : [])
+      .filter(img => img && img.file_id)
+      .slice(0, MAX_QUOTE_ATTACHMENTS)
+      .map(img => ({
+        file_id: img.file_id,
+        file_name: img.name || "",
+        mime_type: img.mimeType || "image/jpeg",
+        owner_sales: img.owner_sales || payload.sales_name
+      }));
+
     const btnSaveTop = document.getElementById("btnSaveQuoteTop");
     if (btnSaveTop) {
       btnSaveTop.disabled = true;
@@ -18806,7 +19092,66 @@ document.addEventListener("DOMContentLoaded", () => {
         currentLoadedDraftId = null;
       }
 
-      showAuthToast(`已儲存報價單「${result.quote_no}」`);
+      // 若勾選同時上傳附圖至 Google 硬碟，將尚未上傳的新圖逐張上傳並關聯至本張報價單
+      const shouldUploadCloudImgs = Boolean(document.getElementById("chkUploadQuoteImagesToCloud")?.checked);
+      const pendingLocalImgs = (Array.isArray(quoteAttachedImages) ? quoteAttachedImages : [])
+        .filter(img => img && !img.file_id && img.dataUrl && String(img.dataUrl).startsWith("data:image/"));
+      let attachWarnMsg = "";
+      if (shouldUploadCloudImgs && pendingLocalImgs.length > 0 && window.__shihlinDataGateway?.uploadQuoteAttachment) {
+        if (btnSaveTop) btnSaveTop.textContent = "上傳附圖中...";
+        let uploadedCount = 0;
+        let failedCount = 0;
+        for (let i = 0; i < quoteAttachedImages.length; i++) {
+          const img = quoteAttachedImages[i];
+          if (!img || img.file_id || !img.dataUrl || !String(img.dataUrl).startsWith("data:image/")) continue;
+          try {
+            const upRes = await window.__shihlinDataGateway.uploadQuoteAttachment({
+              target_sales: payload.sales_name,
+              quote_no: result.quote_no,
+              file_name: img.name || `image_${i + 1}.jpg`,
+              mime_type: img.mimeType || "image/jpeg",
+              base64_data: img.dataUrl,
+              index: i + 1
+            });
+            if (upRes && upRes.file_id) {
+              img.file_id = upRes.file_id;
+              img.owner_sales = upRes.owner_sales || payload.sales_name;
+              uploadedCount += 1;
+            } else {
+              failedCount += 1;
+            }
+          } catch (upErr) {
+            failedCount += 1;
+            console.warn("上傳報價附圖失敗:", upErr);
+          }
+        }
+        const boundMetas = quoteAttachedImages
+          .filter(img => img && img.file_id)
+          .slice(0, MAX_QUOTE_ATTACHMENTS)
+          .map(img => ({
+            file_id: img.file_id,
+            file_name: img.name || "",
+            mime_type: img.mimeType || "image/jpeg",
+            owner_sales: img.owner_sales || payload.sales_name
+          }));
+        if (boundMetas.length > 0) {
+          try {
+            await fetch(`/api/quotations/${encodeURIComponent(result.quote_no)}/attachments`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ attachments: boundMetas })
+            });
+          } catch (bindErr) {
+            console.warn("綁定報價單附圖關聯失敗:", bindErr);
+          }
+        }
+        renderAttachedImagesPreview();
+        if (failedCount > 0) {
+          attachWarnMsg = `（${uploadedCount} 張附圖成功，${failedCount} 張上傳失敗；請確認已部署最新版雲端程式）`;
+        }
+      }
+
+      showAuthToast(attachWarnMsg ? `已儲存報價單「${result.quote_no}」${attachWarnMsg}` : `已儲存報價單「${result.quote_no}」`);
     } catch (err) {
       console.error("儲存報價單失敗:", err);
       showAuthToast(`儲存失敗：${err.message}`);
@@ -19885,6 +20230,135 @@ document.addEventListener("DOMContentLoaded", () => {
     if (btnConfirmCloseDetail) btnConfirmCloseDetail.addEventListener("click", closeDetailModal);
   }
 
+  // 報價清單直接匯出指定報價單為 Excel（不動編輯區草稿）
+  async function exportP3QuoteToExcel(quoteNo) {
+    try {
+      const resp = await fetch(`/api/quotations/${encodeURIComponent(quoteNo)}`);
+      if (!resp.ok) throw new Error("讀取報價單明細失敗");
+      const data = await resp.json();
+      const header = data.header || data;
+      const rawItems = Array.isArray(data.items) ? data.items : [];
+      const normalItems = rawItems.filter(it => String(it?.model_no || "").trim() !== "[小計]");
+      if (normalItems.length === 0) {
+        showAuthToast("此報價單無可匯出的產品明細");
+        return;
+      }
+      exportQuoteDataToExcel({
+        quote_no: header.quote_no || quoteNo,
+        quote_date: header.quote_date || "",
+        valid_date: header.valid_date || "",
+        customer_name: header.customer_name || "",
+        tax_id: header.tax_id || "",
+        contact_name: header.contact_name || "",
+        phone: header.phone || "",
+        fax: header.fax || "",
+        delivery_address: header.delivery_address || "",
+        payment_terms: header.payment_terms || "",
+        project_name: (header.project_name && header.project_name !== "標準設備報價") ? header.project_name : "",
+        project_type: header.project_type || "",
+        tax_rate: header.tax_rate != null ? header.tax_rate : 5,
+        items: normalItems
+      });
+    } catch (err) {
+      showAuthToast(`匯出失敗：${err.message}`);
+    }
+  }
+
+  // 報價清單直接列印指定報價單為電腦版格式 PDF（不輸出任何底價或成數）
+  async function printP3QuoteToPdf(quoteNo) {
+    try {
+      const resp = await fetch(`/api/quotations/${encodeURIComponent(quoteNo)}`);
+      if (!resp.ok) throw new Error("讀取報價單明細失敗");
+      const data = await resp.json();
+      const header = data.header || data;
+      const rawItems = Array.isArray(data.items) ? data.items : [];
+
+      const printRows = [];
+      let subtotalSum = 0;
+      rawItems.forEach(it => {
+        const model = String(it?.model_no || "").trim();
+        const spec = String(it?.spec || "").trim();
+        const isSubtotal = (model === "[小計]") || model.includes("小計") || spec.includes("方案小計");
+        if (isSubtotal) {
+          printRows.push({
+            type: "subtotal",
+            title: spec || "--- 方案小計 ---",
+            subtotal: Math.round(Number(it?.row_subtotal) || 0),
+            note: String(it?.note_lead_time || "").trim()
+          });
+          return;
+        }
+        const unitPrice = parseFloat(it?.final_unit_price) || 0;
+        const qty = parseInt(it?.quantity, 10) || 1;
+        const rowSub = Math.round(Number(it?.row_subtotal) || (unitPrice * qty));
+        subtotalSum += rowSub;
+        if (!model || unitPrice === 0) return;
+        printRows.push({
+          type: "item",
+          model,
+          spec,
+          qty,
+          unit_price: unitPrice,
+          subtotal: rowSub,
+          delivery: String(it?.note_lead_time || "").trim()
+        });
+      });
+
+      if (printRows.length === 0) {
+        showAuthToast("無資料可匯出");
+        return;
+      }
+
+      const attachUrls = [];
+      const savedAtts = Array.isArray(header.attachments) ? header.attachments : (Array.isArray(data.attachments) ? data.attachments : []);
+      if (savedAtts.length > 0 && window.__shihlinDataGateway?.getQuoteAttachment) {
+        showAuthToast("正在載入雲端產品附圖...", 2500);
+        const targetSales = String(header.sales_name || getActiveSalesName() || "").trim();
+        let failedAtts = 0;
+        for (const att of savedAtts.slice(0, MAX_QUOTE_ATTACHMENTS)) {
+          if (!att || !att.file_id) continue;
+          try {
+            const res = await window.__shihlinDataGateway.getQuoteAttachment({
+              target_sales: att.owner_sales || targetSales,
+              file_id: att.file_id
+            });
+            if (res && res.data_url) {
+              attachUrls.push(res.data_url);
+            } else {
+              failedAtts += 1;
+            }
+          } catch (attErr) {
+            failedAtts += 1;
+          }
+        }
+        if (failedAtts > 0) {
+          showAuthToast("部分雲端附圖載入失敗，將先列印報價單主體", 3000);
+        }
+      }
+
+      await printQuoteDataAsDesktopPdf({
+        quote_no: header.quote_no || quoteNo,
+        quote_date: header.quote_date || "",
+        valid_date: header.valid_date || "",
+        project_name: (header.project_name && header.project_name !== "標準設備報價") ? header.project_name : "",
+        project_type: header.project_type || "",
+        customer_name: header.customer_name || "",
+        tax_id: header.tax_id || "",
+        contact_name: header.contact_name || "",
+        phone: header.phone || "",
+        fax: header.fax || "",
+        delivery_address: header.delivery_address || "",
+        payment_terms: header.payment_terms || "",
+        sales_name: header.sales_name || getActiveSalesName(),
+        tax_rate: header.tax_rate != null ? header.tax_rate : 5,
+        subtotal: subtotalSum,
+        rows: printRows
+      }, attachUrls);
+    } catch (err) {
+      showAuthToast(`列印失敗：${err.message}`);
+    }
+  }
+
   function updateP3SelectedBanner(qObj, isTrash = false) {
     const badge = document.getElementById("historyCurrentEditBadge");
     const actBox = document.getElementById("historyRowActionsContainer");
@@ -19931,6 +20405,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
         const editSvg = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5"/><path d="M9.5 16.5l4.8-4.8a1.2 1.2 0 0 1 1.7 1.7l-4.8 4.8-2.2.5.5-2.2z"/></svg>`;
         const viewSvg = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>`;
+        const excelSvg = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="9" height="16" rx="1.2"/><path d="M6.2 9.2l3.6 5.6M9.8 9.2l-3.6 5.6"/><path d="M12.5 6.5h7.5a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-7.5"/><path d="M14.5 10h4M14.5 13h4M14.5 16h4"/></svg>`;
+        const pdfSvg = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5"/><path d="M8.5 16.5c2.2-1 4.2-4 3.5-6.5-.5 2.5 1.2 5.2 3.8 5.8-1.8-.3-5 .3-7.3.7z"/></svg>`;
         const delSvg = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>`;
 
         actBox.classList.remove("hidden");
@@ -19938,6 +20414,8 @@ document.addEventListener("DOMContentLoaded", () => {
           <button type="button" class="p3-icon-action-btn ${statusBtnClass}" id="btnP3ActStatus" title="${escapeHtml(statusTitle)}" aria-label="${escapeHtml(statusTitle)}">${statusSvg}</button>
           <button type="button" class="p3-icon-action-btn is-load" id="btnP3ActLoad" title="複製並升級版號 (改版)" aria-label="複製並升級版號">${editSvg}</button>
           <button type="button" class="p3-icon-action-btn is-view" id="btnP3ActView" title="檢視明細" aria-label="檢視明細">${viewSvg}</button>
+          <button type="button" class="p3-icon-action-btn is-excel" id="btnP3ActExcel" title="匯出至 Excel" aria-label="匯出至 Excel">${excelSvg}</button>
+          <button type="button" class="p3-icon-action-btn is-pdf" id="btnP3ActPdf" title="列印 PDF" aria-label="列印 PDF">${pdfSvg}</button>
           <button type="button" class="p3-icon-action-btn is-delete" id="btnP3ActDelete" title="刪除此報價單" aria-label="刪除此報價單">${delSvg}</button>
         `;
 
@@ -19949,6 +20427,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
         const bView = document.getElementById("btnP3ActView");
         if (bView) bView.addEventListener("click", () => openP3DetailModal(qObj.quote_no));
+
+        const bExcel = document.getElementById("btnP3ActExcel");
+        if (bExcel) bExcel.addEventListener("click", () => exportP3QuoteToExcel(qObj.quote_no));
+
+        const bPdf = document.getElementById("btnP3ActPdf");
+        if (bPdf) bPdf.addEventListener("click", () => printP3QuoteToPdf(qObj.quote_no));
 
         const bDelete = document.getElementById("btnP3ActDelete");
         if (bDelete) {
@@ -20178,6 +20662,50 @@ document.addEventListener("DOMContentLoaded", () => {
         items.forEach(itm => addBlankItem(itm));
         if (items.length < defaultRowCount) {
           for (let i = items.length; i < defaultRowCount; i++) addBlankItem();
+        }
+      }
+
+      quoteAttachedImages = [];
+      const curAttachToken = ++quoteAttachmentsLoadToken;
+      const imgUploaderEl = document.getElementById("quoteImageUploader");
+      if (imgUploaderEl) imgUploaderEl.value = "";
+      const chkUploadImgEl = document.getElementById("chkUploadQuoteImagesToCloud");
+      if (chkUploadImgEl) chkUploadImgEl.checked = false;
+      renderAttachedImagesPreview();
+
+      const savedAtts = Array.isArray(header.attachments) ? header.attachments : (Array.isArray(data.attachments) ? data.attachments : []);
+      if (savedAtts.length > 0) {
+        quoteAttachedImages = savedAtts
+          .filter(a => a && a.file_id)
+          .slice(0, MAX_QUOTE_ATTACHMENTS)
+          .map(a => ({
+            name: a.file_name || "雲端圖片",
+            dataUrl: "",
+            mimeType: a.mime_type || "image/jpeg",
+            file_id: a.file_id,
+            owner_sales: a.owner_sales || header.sales_name || getActiveSalesName(),
+            loading: true
+          }));
+        renderAttachedImagesPreview();
+
+        if (window.__shihlinDataGateway?.getQuoteAttachment) {
+          quoteAttachedImages.forEach(item => {
+            window.__shihlinDataGateway.getQuoteAttachment({
+              target_sales: item.owner_sales || header.sales_name || getActiveSalesName(),
+              file_id: item.file_id
+            }).then(res => {
+              if (curAttachToken !== quoteAttachmentsLoadToken) return;
+              item.loading = false;
+              if (res && res.data_url && String(res.data_url).startsWith("data:image/")) {
+                item.dataUrl = res.data_url;
+              }
+              renderAttachedImagesPreview();
+            }).catch(() => {
+              if (curAttachToken !== quoteAttachmentsLoadToken) return;
+              item.loading = false;
+              renderAttachedImagesPreview();
+            });
+          });
         }
       }
 
@@ -25110,8 +25638,41 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜列印圖檔改存大容量本機庫、新建報價自動清附圖與儲存後停留在原畫面</span>
-        <span class="help-changelog-tag">最新版本・容量防爆優化與連續打單列印動線</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜核心快取移至大容量本機庫、產品附圖可選上傳 Google 硬碟與報價清單快捷匯出列印</span>
+        <span class="help-changelog-tag">最新版本・容量擴容、雲端附圖管理與清單快捷輸出</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>釋放 5MB localStorage 空間</strong>：原本客戶名單、歷史報價單與 L 廠庫存快照皆塞入只有 5MB 上限的 <code>localStorage</code>，易造成系統小設定與圖片寫入受阻，現全面改由瀏覽器大容量 <code>IndexedDB</code> 承載並自動清理舊副本。<br>
+          2. <strong>產品外觀圖可選雲端留存</strong>：提供「儲存報價時同時上傳附圖至 Google 硬碟」勾選框（預設不勾選），避免單純列印時浪費雲端空間；有勾選時自動存入業務專屬子資料夾並與該張報價單關聯。<br>
+          3. <strong>報價清單直接匯出 Excel 與列印 PDF</strong>：免再雙擊載入編輯區升版即可於清單選取橫幅直接匯出 Excel 或列印電腦版格式 PDF。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>cloud_backend/cloud_gateway.gs</code>：新增常數 <code>SUBFOLDER_ATTACHMENTS_NAME</code>（<code>報價附件圖檔</code>）、<code>doPost</code> 路由 <code>upload_quote_attachment</code> 與 <code>get_quote_attachment</code>，以及 <code>sanitizeSalesFolderName</code>、<code>getSalesAttachmentsFolder</code>、<code>authorizeAttachmentScope_</code>、<code>handleUploadQuoteAttachment</code>、<code>handleGetQuoteAttachment</code> 五支獨立函式。<br>
+          2. <code>web/index.html</code> 與 <code>web/css/style.css</code>：於「附加產品外觀圖」區塊新增 <code>#chkUploadQuoteImagesToCloud</code> 核取方塊與限制說明列；新增 <code>.p3-icon-action-btn.is-excel</code>／<code>.is-pdf</code> 及 <code>.quote-attachment-cloud-badge</code> 樣式；更新資源參數至 <code>?v=20261214_v1_4_0</code>。<br>
+          3. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.4.0</code>；將 <code>persistLocalDelta</code>、<code>ensureSeedLoaded</code>、<code>hydrateInventorySnapshotFromIdb</code>、<code>saveInventorySnapshot</code> 全面轉存 <code>IndexedDB</code>（<code>IDB_KEY</code> 與 <code>IDB_INVENTORY_KEY</code>）；新增 <code>window.__shihlinDataGateway.uploadQuoteAttachment</code>／<code>getQuoteAttachment</code> 與內部路由 <code>POST /api/quotations/:quoteNo/attachments</code>；重寫 <code>handleImageUpload</code>、<code>renderAttachedImagesPreview</code>、<code>saveFormalQuotation</code>、<code>loadQuotationToForm</code> 串接雲端附圖與非同步載回；抽出共用 <code>exportQuoteDataToExcel</code>、<code>printQuoteDataAsDesktopPdf</code>，新增 <code>exportP3QuoteToExcel</code>、<code>printP3QuoteToPdf</code> 並掛載至 <code>updateP3SelectedBanner</code> 兩顆快捷按鈕。<br>
+          4. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.4.0</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>附圖規格與上傳防護</strong>：僅接受 JPG／PNG／WEBP（嚴禁 SVG）、單張上限 2MB、每單最多 4 張；超過 300KB 或長邊超過 1200px 自動縮圖壓縮為 JPEG 82%。<br>
+          2. <strong>雲端權限隔離與不公開原則</strong>：雲端圖檔存放於 <code>01_業務個人隔離庫 / 報價附件圖檔 / &lt;業務姓名&gt; /</code> 且維持私人權限，絕不設公開連結；讀取端 <code>handleGetQuoteAttachment</code> 強制驗證該檔案直接父資料夾屬於授權業務資料夾，防止藉檔案編號越權存取。<br>
+          3. <strong>舊版歷史保留（選項 1）</strong>：在編輯區刪除已存雲端圖片僅解除新版次關聯，不刪除 Google 硬碟舊圖檔以確保歷史版次完整；報價清單列印 PDF 絕不輸出經銷價與折數。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 每次修改 <code>cloud_backend/cloud_gateway.gs</code> 後，管理員必須至 Google Apps Script 後台更新貼上程式碼並「部署 → 管理部署作業 → 建立新版本」，雲端附圖上傳／讀取接口才會生效。<br>
+          2. <code>loadInventorySnapshot</code> 為維持眾多呼叫端相容仍保留同步介面，系統啟動時會透過 <code>ensureSeedLoaded</code> 預先呼叫 <code>hydrateInventorySnapshotFromIdb</code> 將庫存快照載入記憶體。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.3.6（2026-12-14）｜列印圖檔改存大容量本機庫、新建報價自動清附圖與儲存後停留在原畫面</span>
+        <span class="help-changelog-tag">歷史版本・容量防爆優化與連續打單列印動線</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

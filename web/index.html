@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261214_v1_3_6" />
+  <link rel="stylesheet" href="css/style.css?v=20261214_v1_4_0" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -939,13 +939,17 @@
               <legend class="pyside-groupbox-legend">附加產品外觀圖</legend>
               <div class="pyside-attachment-body">
                 <label for="quoteImageUploader" class="btn-pyside-dark"
-                  style="cursor:pointer; display:inline-flex; align-items:center; justify-content:center; width:180px;">
-                  <span>附加圖片 (JPG/PNG)</span>
+                  style="cursor:pointer; display:inline-flex; align-items:center; justify-content:center; width:210px;">
+                  <span>附加圖片 (JPG/PNG/WEBP)</span>
                   <input type="file" id="quoteImageUploader" accept="image/png,image/jpeg,image/webp" multiple
                     style="display:none;">
                 </label>
-                <span class="attachment-hint-text">可附加多張圖片</span>
+                <label class="pyside-checkbox-label" style="margin-left:8px;">
+                  <input type="checkbox" id="chkUploadQuoteImagesToCloud" />
+                  <span>儲存報價時同時上傳附圖至 Google 硬碟</span>
+                </label>
               </div>
+              <div class="attachment-limit-hint">支援 JPG、PNG、WEBP，單張上限 2MB，每張報價單最多 4 張</div>
               <div id="quoteAttachmentsPreview" class="quote-attachments-grid">
                 <span class="text-muted" style="font-size:0.82rem;" id="noAttachmentsHint">尚未附加圖片</span>
               </div>
@@ -5201,13 +5205,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261214_v1_3_6"></script>
+  <script src="js/app.js?v=20261214_v1_4_0"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261214_v1_3_6')
+        navigator.serviceWorker.register('./sw.js?v=20261214_v1_4_0')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

@@ -2880,7 +2880,8 @@ function resolveAuthorizedSalesScopeForExternalSheets(auth, req, allowWriteOther
     ok: true,
     targetSales: resolvedTarget,
     allowedNamesMap: allowedNamesMap,
-    scope: scope
+    scope: scope,
+    sharedSettings: sharedSettings
   };
 }
 
@@ -3094,34 +3095,9 @@ function handleGetInventory(auth, req) {
   return createJsonOutput(result);
 }
 
-/**
- * 唯讀讀取《業務日報表_資料庫》OGSM 日報資料（嚴格依登入身分與轄區隔離）
- */
-function handleGetOgsmDailyReports(auth, req) {
-  var scopeRes = resolveAuthorizedSalesScopeForExternalSheets(auth, req, false);
-  if (!scopeRes.ok) {
-    return createJsonOutput({ status: "error", code: scopeRes.code, msg: scopeRes.msg });
-  }
-
-  var props = PropertiesService.getScriptProperties();
-  var isTestMode = isOgsmTestModeEnabled(props);
-  var opened = openConfiguredSpreadsheetByPropOrName(props, "REPORT_SHEET_ID", REPORT_DEFAULT_FILENAME);
-  var targetSales = scopeRes.targetSales === "ALL" ? auth.salesName : scopeRes.targetSales;
-  var sheet = findOgsmUserSheet(opened.ss, targetSales, isTestMode, false);
-
-  if (!sheet) {
-    return createJsonOutput({
-      status: "ok",
-      sales_name: targetSales,
-      is_test_mode: isTestMode,
-      records: [],
-      count: 0
-    });
-  }
-
+function readSingleOgsmSheetRecords_(sheet, salesName, limit, filterYm) {
+  if (!sheet) return [];
   var data = sheet.getDataRange().getValues();
-  var limit = Math.min(Math.max(parseInt((req && req.limit) || "300", 10) || 300, 10), 800);
-  var filterYm = String((req && req.year_month) || "").trim();
   var records = [];
 
   for (var r = data.length - 1; r >= 1; r--) {
@@ -3142,14 +3118,14 @@ function handleGetOgsmDailyReports(auth, req) {
       item_no: row[0] || r,
       report_date: ymd,
       weekday: String(row[2] || "").trim() || getTwWeekdayLabelGas(ymd),
-      sales_name: targetSales,
+      sales_name: salesName,
       customer_name: clientName,
       client_type: String(row[4] || "").trim(),
       visit_type: actionPlan || "實地拜訪",
       content_summary: String(row[5] || "").trim(),
       actual_result: String(row[6] || "").trim(),
       updated_at: formatTwDateTimeGas(row[7]),
-      client_owner: String(row[8] || "").trim() || targetSales,
+      client_owner: String(row[8] || "").trim() || salesName,
       industry_type: String(row[9] || "").trim(),
       channel: String(row[10] || "").trim(),
       comp_channel: String(row[11] || "").trim(),
@@ -3164,6 +3140,107 @@ function handleGetOgsmDailyReports(auth, req) {
     });
     if (records.length >= limit) break;
   }
+  return records;
+}
+
+/**
+ * 唯讀讀取《業務日報表_資料庫》OGSM 日報資料（嚴格依登入身分與轄區隔離，主管可傳 ALL 彙整轄區全員）
+ */
+function handleGetOgsmDailyReports(auth, req) {
+  var scopeRes = resolveAuthorizedSalesScopeForExternalSheets(auth, req, false);
+  if (!scopeRes.ok) {
+    return createJsonOutput({ status: "error", code: scopeRes.code, msg: scopeRes.msg });
+  }
+
+  var props = PropertiesService.getScriptProperties();
+  var isTestMode = isOgsmTestModeEnabled(props);
+  var opened = openConfiguredSpreadsheetByPropOrName(props, "REPORT_SHEET_ID", REPORT_DEFAULT_FILENAME);
+  var limit = Math.min(Math.max(parseInt((req && req.limit) || "300", 10) || 300, 10), 800);
+  var filterYm = String((req && req.year_month) || "").trim();
+
+  if (scopeRes.targetSales === "ALL") {
+    var allowedMap = scopeRes.allowedNamesMap || {};
+    var targetNames = [];
+    var seenNames = {};
+    var pushTargetName = function (rawName) {
+      var n = String(rawName || "").trim();
+      if (!n || seenNames[n]) return;
+      seenNames[n] = true;
+      targetNames.push(n);
+    };
+
+    if (allowedMap["*"] === true) {
+      var reqRegion = String((req && req.region) || "").trim();
+      var normReqRegion = reqRegion ? normalizeCloudRegion(reqRegion) : "";
+      var shared = scopeRes.sharedSettings || {};
+      var actList = Array.isArray(shared.salespersons_order) ? shared.salespersons_order : [];
+      for (var i = 0; i < actList.length; i++) {
+        var item = actList[i];
+        if (!item || !item.name) continue;
+        if (normReqRegion && normalizeCloudRegion(item.region) !== normReqRegion) continue;
+        pushTargetName(item.name);
+      }
+      if (!normReqRegion || normalizeCloudRegion((scopeRes.scope && scopeRes.scope.region) || "") === normReqRegion) {
+        pushTargetName(auth.salesName);
+      }
+    } else {
+      var keys = Object.keys(allowedMap);
+      for (var k = 0; k < keys.length; k++) {
+        var kn = keys[k];
+        if (kn && kn !== "*" && allowedMap[kn]) {
+          pushTargetName(kn);
+        }
+      }
+    }
+
+    var perSalesLimit = Math.min(80, Math.max(20, Math.floor(limit / Math.max(1, targetNames.length))));
+    var allRecords = [];
+    var recordsBySales = {};
+
+    for (var t = 0; t < targetNames.length; t++) {
+      var memberName = targetNames[t];
+      var memberSheet = findOgsmUserSheet(opened.ss, memberName, isTestMode, false);
+      var memberRecs = readSingleOgsmSheetRecords_(memberSheet, memberName, perSalesLimit, filterYm);
+      recordsBySales[memberName] = memberRecs;
+      for (var m = 0; m < memberRecs.length; m++) {
+        allRecords.push(memberRecs[m]);
+      }
+    }
+
+    allRecords.sort(function (a, b) {
+      var cmp = String(b.report_date || "").localeCompare(String(a.report_date || ""));
+      if (cmp !== 0) return cmp;
+      return (Number(b.cloud_row_index) || 0) - (Number(a.cloud_row_index) || 0);
+    });
+    if (allRecords.length > 800) {
+      allRecords = allRecords.slice(0, 800);
+    }
+
+    return createJsonOutput({
+      status: "ok",
+      sales_name: "ALL",
+      multi_sales: true,
+      is_test_mode: isTestMode,
+      count: allRecords.length,
+      records: allRecords,
+      records_by_sales: recordsBySales
+    });
+  }
+
+  var targetSales = scopeRes.targetSales;
+  var sheet = findOgsmUserSheet(opened.ss, targetSales, isTestMode, false);
+
+  if (!sheet) {
+    return createJsonOutput({
+      status: "ok",
+      sales_name: targetSales,
+      is_test_mode: isTestMode,
+      records: [],
+      count: 0
+    });
+  }
+
+  var records = readSingleOgsmSheetRecords_(sheet, targetSales, limit, filterYm);
 
   return createJsonOutput({
     status: "ok",

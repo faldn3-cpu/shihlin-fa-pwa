@@ -14101,6 +14101,80 @@ html[data-theme="dark"] .roster-diff-email-warn {
 }
 
 /* ==========================================================================
+   案件管理：主管檢視對象切換列與全員標籤 (v1.5.2)
+   ========================================================================== */
+.cases-manager-scope-bar {
+  padding: 12px 16px;
+  margin-bottom: 14px;
+}
+
+.cases-scope-bar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.cases-scope-bar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.cases-scope-label {
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.cases-scope-select {
+  min-width: 170px;
+  width: auto;
+  height: 34px;
+  padding: 4px 10px;
+  font-size: 0.88rem;
+}
+
+.cases-scope-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.deal-sales-owner-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: var(--bg-surface-secondary);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-light);
+  vertical-align: middle;
+}
+
+.daily-cal-chip-sales {
+  font-weight: 700;
+  opacity: 0.9;
+  margin-right: 3px;
+}
+
+@media (max-width: 640px) {
+  .cases-scope-bar-left {
+    width: 100%;
+  }
+
+  .cases-scope-select {
+    flex: 1 1 150px;
+    min-width: 0;
+  }
+}
+
+/* ==========================================================================
    客戶拜訪日報：微軟商務行事曆與彈出填寫視窗 (v1.1.17)
    ========================================================================== */
 .daily-report-card-header {

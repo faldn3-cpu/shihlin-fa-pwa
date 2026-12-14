@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.5.1";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 17:45:00";
-  const SYSTEM_APP_RELEASE_NOTES = "修正團隊總覽 5 張 KPI 卡片橫排樣式，新增團隊報價狀態甜甜圈圖、業務成交與未更新率紅綠燈長條圖及 PDF 圖表月報";
+  const SYSTEM_APP_VERSION = "v1.5.2";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 18:10:00";
+  const SYSTEM_APP_RELEASE_NOTES = "案件管理頁面新增主管專屬檢視對象切換（預設自己，支援檢視全員與每位轄區業務之拜訪日報與進行中專案案件），並強化跨業務權限隔離與雲端全員日報同步";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -2410,13 +2410,46 @@ document.addEventListener("DOMContentLoaded", () => {
         return jsonResponse({ status: "success", message: "已永久刪除個人牌價表" });
       }
 
-      // 9. 日報 / 商機 / 案件 / 專案售價申請單（強制依業務姓名隔離，杜絕空身分跨業務外洩）
+      // 9. 日報 / 商機 / 案件 / 專案售價申請單（強制依業務姓名隔離，主管依轄區可讀全員或指定業務）
       if (pathname === "/api/daily-reports" && upperMethod === "GET") {
         const rawSales = (params.get("sales_name") || "").trim();
-        if (!rawSales || rawSales === "ALL") {
+        if (!rawSales) {
           return jsonResponse([]);
         }
+        const isAdmin = canAccessAdminConsole();
+        const realSales = getRealLoggedInSalesName();
+        const isRealMgr = isSalesManager(realSales);
+        const myRegion = getActiveUserRegionScope();
+        if (rawSales === "ALL") {
+          if (!isAdmin && !isRealMgr) {
+            return jsonResponse([]);
+          }
+          const allReports = [];
+          Object.keys(store.daily_reports_by_sales || {}).forEach(owner => {
+            if (owner !== realSales && getSalespersonRegion(owner) !== myRegion) return;
+            const arr = Array.isArray(store.daily_reports_by_sales[owner]) ? store.daily_reports_by_sales[owner] : [];
+            arr.forEach(item => {
+              if (!item) return;
+              allReports.push({
+                ...item,
+                sales_name: item.sales_name || owner
+              });
+            });
+          });
+          allReports.sort((a, b) => {
+            const cmp = String(b.report_date || "").localeCompare(String(a.report_date || ""));
+            if (cmp !== 0) return cmp;
+            return (Number(b.cloud_row_index || b.id) || 0) - (Number(a.cloud_row_index || a.id) || 0);
+          });
+          return jsonResponse(allReports);
+        }
         const sName = normalizeSales(rawSales);
+        const normReal = normalizeSales(realSales);
+        if (sName !== normReal) {
+          if (!isAdmin && (!isRealMgr || getSalespersonRegion(sName) !== myRegion)) {
+            return jsonResponse([]);
+          }
+        }
         const list = Array.isArray(store.daily_reports_by_sales?.[sName]) ? store.daily_reports_by_sales[sName] : [];
         return jsonResponse(list);
       }
@@ -2496,10 +2529,36 @@ document.addEventListener("DOMContentLoaded", () => {
 
       if (pathname === "/api/deals" && upperMethod === "GET") {
         const rawSales = (params.get("sales_name") || "").trim();
+        const isAdmin = canAccessAdminConsole();
+        const realSales = getRealLoggedInSalesName();
+        const isRealMgr = isSalesManager(realSales);
+        const myRegion = getActiveUserRegionScope();
         if (!rawSales || rawSales === "ALL") {
-          return jsonResponse(Object.values(store.deals_by_sales || {}).flat());
+          if (!isAdmin && !isRealMgr) {
+            const selfKey = normalizeSales(realSales);
+            return jsonResponse(selfKey && Array.isArray(store.deals_by_sales?.[selfKey]) ? store.deals_by_sales[selfKey] : []);
+          }
+          const allDeals = [];
+          Object.keys(store.deals_by_sales || {}).forEach(owner => {
+            if (owner !== realSales && getSalespersonRegion(owner) !== myRegion) return;
+            const arr = Array.isArray(store.deals_by_sales[owner]) ? store.deals_by_sales[owner] : [];
+            arr.forEach(item => {
+              if (!item) return;
+              allDeals.push({
+                ...item,
+                sales_name: item.sales_name || owner
+              });
+            });
+          });
+          return jsonResponse(allDeals);
         }
         const sName = normalizeSales(rawSales);
+        const normReal = normalizeSales(realSales);
+        if (sName !== normReal) {
+          if (!isAdmin && (!isRealMgr || getSalespersonRegion(sName) !== myRegion)) {
+            return jsonResponse([]);
+          }
+        }
         return jsonResponse(Array.isArray(store.deals_by_sales?.[sName]) ? store.deals_by_sales[sName] : []);
       }
 
@@ -4681,19 +4740,72 @@ document.addEventListener("DOMContentLoaded", () => {
         return await callCloudGatewayAction("get_crm_cases", opts || {});
       },
       setCloudCrmCases: async (salesName, cloudCases) => {
+        const cleanList = (Array.isArray(cloudCases) ? cloudCases : []).filter(Boolean);
+        if (String(salesName || "").trim() === "ALL") {
+          const store = await ensureSeedLoaded();
+          if (!store.crm_cases_by_sales) store.crm_cases_by_sales = {};
+          const isAdmin = canAccessAdminConsole();
+          const realSales = getRealLoggedInSalesName();
+          const myRegion = getActiveUserRegionScope();
+          Object.keys(store.crm_cases_by_sales).forEach(owner => {
+            if (isAdmin || owner === realSales || getSalespersonRegion(owner) === myRegion) {
+              store.crm_cases_by_sales[owner] = [];
+            }
+          });
+          cleanList.forEach(item => {
+            const owner = normalizeSales(item.sales_name || item.client_owner || "");
+            if (!owner) return;
+            if (!Array.isArray(store.crm_cases_by_sales[owner])) {
+              store.crm_cases_by_sales[owner] = [];
+            }
+            store.crm_cases_by_sales[owner].push(item);
+          });
+          persistLocalDelta(store);
+          return cleanList;
+        }
         const sName = normalizeSales(salesName);
         if (!sName) return [];
         const store = await ensureSeedLoaded();
         if (!store.crm_cases_by_sales) store.crm_cases_by_sales = {};
-        const cleanList = (Array.isArray(cloudCases) ? cloudCases : []).filter(Boolean);
         store.crm_cases_by_sales[sName] = cleanList;
         persistLocalDelta(store);
         return cleanList;
       },
       getLocalCrmCases: async (salesName) => {
-        const sName = normalizeSales(salesName);
+        const rawSales = String(salesName || "").trim();
         const store = await ensureSeedLoaded();
-        if (!sName || !store.crm_cases_by_sales) return [];
+        if (!rawSales || !store.crm_cases_by_sales) return [];
+        const isAdmin = canAccessAdminConsole();
+        const realSales = getRealLoggedInSalesName();
+        const isRealMgr = isSalesManager(realSales);
+        const myRegion = getActiveUserRegionScope();
+        if (rawSales === "ALL") {
+          if (!isAdmin && !isRealMgr) return [];
+          const seen = new Set();
+          const merged = [];
+          Object.keys(store.crm_cases_by_sales).forEach(owner => {
+            if (owner !== realSales && getSalespersonRegion(owner) !== myRegion) return;
+            const arr = Array.isArray(store.crm_cases_by_sales[owner]) ? store.crm_cases_by_sales[owner] : [];
+            arr.forEach(item => {
+              if (!item) return;
+              const sOwner = String(item.sales_name || owner || "").trim();
+              const sig = `${Number(item.row_index) || 0}||${sOwner}||${String(item.customer_name || "").trim()}`;
+              if (seen.has(sig)) return;
+              seen.add(sig);
+              merged.push({ ...item, sales_name: sOwner });
+            });
+          });
+          merged.sort((a, b) => (Number(b.row_index) || 0) - (Number(a.row_index) || 0));
+          return merged;
+        }
+        const sName = normalizeSales(rawSales);
+        if (!sName) return [];
+        const normReal = normalizeSales(realSales);
+        if (sName !== normReal) {
+          if (!isAdmin && (!isRealMgr || getSalespersonRegion(sName) !== myRegion)) {
+            return [];
+          }
+        }
         return Array.isArray(store.crm_cases_by_sales[sName]) ? store.crm_cases_by_sales[sName] : [];
       },
       syncOgsmToCrm: async (payload) => {
@@ -5153,6 +5265,11 @@ document.addEventListener("DOMContentLoaded", () => {
     if (typeof syncDashboardModeControls === "function") {
       syncDashboardModeControls();
     }
+
+    // 6. 同步案件管理頁面主管「檢視對象」切換列（非主管自動隱藏並鎖回本人）
+    if (typeof renderCasesManagerScopeBar === "function") {
+      renderCasesManagerScopeBar();
+    }
   }
 
   function openDrawer() {
@@ -5303,7 +5420,17 @@ document.addEventListener("DOMContentLoaded", () => {
         renderSalespersonOrderTable();
       } else if (activePanel === panelHome) {
         setSidebarMode(false);
-        renderHomeQuickDealsPreview();
+        const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+        if (lastLoadedDealsScope && curSales && lastLoadedDealsScope !== curSales) {
+          loadDeals({ forceSelf: true });
+        } else {
+          renderHomeQuickDealsPreview();
+        }
+      } else if (activePanel === panelCases) {
+        setSidebarMode(false);
+        renderCasesManagerScopeBar();
+        loadDailyReports();
+        loadDeals();
       } else if (activePanel === panelDriverMgmt) {
         setSidebarMode(false);
         const curSales = localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "";
@@ -9181,10 +9308,143 @@ document.addEventListener("DOMContentLoaded", () => {
   let isSubmittingDailyReport = false;
   let isSyncingInventoryNow = false;
   let isSyncingExternalSheets = false;
+  let casesViewScope = "";
+  let lastLoadedDealsScope = "";
+  let casesScopeSwitchSeq = 0;
   const initTodayDateObj = new Date();
   let dailyCalViewYear = initTodayDateObj.getFullYear();
   let dailyCalViewMonth = initTodayDateObj.getMonth() + 1;
   let dailyCalSelectedDate = formatYmdDashLocal(initTodayDateObj);
+
+  const casesManagerScopeBar = document.getElementById("casesManagerScopeBar");
+  const selectCasesViewScope = document.getElementById("selectCasesViewScope");
+  const btnCasesScopeSelf = document.getElementById("btnCasesScopeSelf");
+  const btnCasesScopeAll = document.getElementById("btnCasesScopeAll");
+  const casesScopeStatusBadge = document.getElementById("casesScopeStatusBadge");
+
+  function canUseCasesManagerScope() {
+    return canAccessAdminConsole() || isSalesManager(getRealLoggedInSalesName());
+  }
+
+  function getCasesViewableSalesList() {
+    if (!canUseCasesManagerScope()) return [];
+    const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+    const regionScope = getActiveUserRegionScope();
+    const scoped = getOrderedSalespersonsByRegion(regionScope);
+    const baseList = scoped.length > 0 ? scoped.slice() : getOrderedSalespersons().slice();
+    if (curSales && !baseList.some(s => s && s.name === curSales)) {
+      baseList.unshift({ name: curSales, region: regionScope });
+    }
+    return baseList.filter(s => s && s.name);
+  }
+
+  function getEffectiveCasesViewScope() {
+    const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+    if (!curSales) return "";
+    if (!canUseCasesManagerScope()) {
+      casesViewScope = "";
+      return curSales;
+    }
+    if (!casesViewScope || casesViewScope === curSales) {
+      return curSales;
+    }
+    if (casesViewScope === "ALL") {
+      return "ALL";
+    }
+    const list = getCasesViewableSalesList();
+    if (list.some(s => s.name === casesViewScope)) {
+      return casesViewScope;
+    }
+    casesViewScope = "";
+    return curSales;
+  }
+
+  function renderCasesManagerScopeBar() {
+    if (!casesManagerScopeBar) return;
+    const isAllowed = canUseCasesManagerScope();
+    if (!isAllowed) {
+      casesViewScope = "";
+      casesManagerScopeBar.classList.add("hidden");
+      return;
+    }
+    casesManagerScopeBar.classList.remove("hidden");
+    const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+    const regionScope = getActiveUserRegionScope();
+    const members = getCasesViewableSalesList();
+    if (selectCasesViewScope) {
+      const optRows = ['<option value="ALL">全員</option>'];
+      members.forEach(m => {
+        const cleanName = escapeHtml(m.name);
+        optRows.push(`<option value="${cleanName}">${cleanName}</option>`);
+      });
+      selectCasesViewScope.innerHTML = optRows.join("");
+    }
+    const effScope = getEffectiveCasesViewScope();
+    if (selectCasesViewScope && effScope) {
+      selectCasesViewScope.value = effScope;
+    }
+    if (btnCasesScopeSelf) {
+      btnCasesScopeSelf.classList.toggle("active", effScope === curSales);
+    }
+    if (btnCasesScopeAll) {
+      btnCasesScopeAll.classList.toggle("active", effScope === "ALL");
+    }
+    if (casesScopeStatusBadge) {
+      if (effScope === "ALL") {
+        casesScopeStatusBadge.textContent = `目前檢視：全員（${regionScope}）`;
+      } else {
+        casesScopeStatusBadge.textContent = `目前檢視：${effScope || "自己"}`;
+      }
+    }
+  }
+
+  async function setCasesViewScope(nextScope, options = {}) {
+    const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+    if (!canUseCasesManagerScope() || !curSales) {
+      casesViewScope = "";
+      renderCasesManagerScopeBar();
+      return;
+    }
+    const reqScope = String(nextScope || "").trim();
+    casesViewScope = (!reqScope || reqScope === curSales) ? "" : reqScope;
+    renderCasesManagerScopeBar();
+    const effScope = getEffectiveCasesViewScope();
+    const seq = ++casesScopeSwitchSeq;
+
+    await Promise.all([
+      loadDailyReports(),
+      loadDeals()
+    ]);
+
+    if (options.syncCloud === false || !effScope) return;
+    const cfg = window.__shihlinDataGateway?.getConfig ? window.__shihlinDataGateway.getConfig() : null;
+    const token = getStoredGoogleAccessToken();
+    if (cfg && cfg.mode === "cloud_drive" && cfg.url && token) {
+      Promise.all([
+        syncCloudOgsmDailyReports(effScope, { silent: true }),
+        syncCloudCrmCases(effScope, { silent: true })
+      ]).then(() => {
+        if (seq !== casesScopeSwitchSeq) return;
+      }).catch(() => {});
+    }
+  }
+
+  if (selectCasesViewScope) {
+    selectCasesViewScope.addEventListener("change", (e) => {
+      setCasesViewScope(e.target.value);
+    });
+  }
+  if (btnCasesScopeSelf) {
+    btnCasesScopeSelf.addEventListener("click", () => {
+      const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+      setCasesViewScope(curSales);
+    });
+  }
+  if (btnCasesScopeAll) {
+    btnCasesScopeAll.addEventListener("click", () => {
+      setCasesViewScope("ALL");
+    });
+  }
 
   const checkCreateOpp = document.getElementById("checkCreateOpp");
   const bodyOppToggle = document.getElementById("bodyOppToggle");
@@ -9388,11 +9648,18 @@ document.addEventListener("DOMContentLoaded", () => {
         ? `<span class="daily-cal-day-badge">${dayItems.length}</span>`
         : "";
 
+      const isMultiSalesView = getEffectiveCasesViewScope() === "ALL";
       let chipsHtml = "";
       if (dayItems.length > 0) {
         const previewChips = dayItems.slice(0, 2).map(item => {
           const shortName = escapeHtml(item.customer_name || "未命名");
-          return `<span class="daily-cal-event-chip" title="${shortName}">${shortName}</span>`;
+          const salesPrefix = (isMultiSalesView && item.sales_name)
+            ? `<span class="daily-cal-chip-sales">${escapeHtml(item.sales_name)}</span>`
+            : "";
+          const chipTitle = (isMultiSalesView && item.sales_name)
+            ? `${escapeHtml(item.sales_name)} - ${shortName}`
+            : shortName;
+          return `<span class="daily-cal-event-chip" title="${chipTitle}">${salesPrefix}${shortName}</span>`;
         }).join("");
         const moreHtml = dayItems.length > 2
           ? `<span class="daily-cal-event-more">+${dayItems.length - 2} 筆</span>`
@@ -9469,8 +9736,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // 切換業務或登出時強制清空日報畫面與填寫草稿，嚴防跨業務機密殘留
   function clearDailyReportsUIState() {
+    casesViewScope = "";
+    lastLoadedDealsScope = "";
+    casesScopeSwitchSeq += 1;
     dailyReportsCache = [];
     crmCasesCache = [];
+    renderCasesManagerScopeBar();
     const ogsmBadge = document.getElementById("ogsmSyncStatusBadge");
     if (ogsmBadge) ogsmBadge.textContent = "本機資料";
     const crmBadge = document.getElementById("crmSyncStatusBadge");
@@ -9647,6 +9918,56 @@ document.addEventListener("DOMContentLoaded", () => {
     if (cfg.mode !== "cloud_drive" || !cfg.url || !token) return null;
 
     try {
+      if (sName === "ALL") {
+        const regionScope = getActiveUserRegionScope();
+        const res = await window.__shihlinDataGateway.getOgsmDailyReports({ target_sales: "ALL", region: regionScope });
+        if (!res || res.status !== "ok") {
+          throw new Error((res && res.msg) || "讀取雲端全員日報失敗");
+        }
+        let totalCount = 0;
+        let isTestMode = Boolean(res.is_test_mode);
+        if (res.multi_sales === true && res.records_by_sales && typeof res.records_by_sales === "object") {
+          const owners = Object.keys(res.records_by_sales);
+          for (const owner of owners) {
+            const arr = Array.isArray(res.records_by_sales[owner]) ? res.records_by_sales[owner] : [];
+            await window.__shihlinDataGateway.mergeCloudOgsmReports(owner, arr);
+            totalCount += arr.length;
+          }
+        } else {
+          // 向下相容：若雲端守門員尚未更新至支援 multi_sales，分批逐一同步轄區業務日報
+          const members = getCasesViewableSalesList();
+          for (let i = 0; i < members.length; i += 3) {
+            const batch = members.slice(i, i + 3);
+            const results = await Promise.all(
+              batch.map(m =>
+                window.__shihlinDataGateway
+                  .getOgsmDailyReports({ target_sales: m.name })
+                  .then(r => ({ name: m.name, res: r }))
+                  .catch(() => ({ name: m.name, res: null }))
+              )
+            );
+            for (const item of results) {
+              if (item.res && item.res.status === "ok") {
+                const recs = Array.isArray(item.res.records) ? item.res.records : [];
+                await window.__shihlinDataGateway.mergeCloudOgsmReports(item.name, recs);
+                totalCount += recs.length;
+                if (item.res.is_test_mode) isTestMode = true;
+              }
+            }
+          }
+        }
+        const badge = document.getElementById("ogsmSyncStatusBadge");
+        if (badge) {
+          badge.textContent = isTestMode
+            ? `Google 日報已同步 (全員測試模式 ${totalCount} 筆)`
+            : `Google 日報已同步 (全員 ${totalCount} 筆)`;
+        }
+        if (getEffectiveCasesViewScope() === "ALL") {
+          await loadDailyReports();
+        }
+        return { status: "ok", sales_name: "ALL", count: totalCount, is_test_mode: isTestMode };
+      }
+
       const res = await window.__shihlinDataGateway.getOgsmDailyReports({ target_sales: sName });
       if (!res || res.status !== "ok") {
         throw new Error((res && res.msg) || "讀取雲端日報失敗");
@@ -9656,8 +9977,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (badge) {
         badge.textContent = res.is_test_mode ? `Google 日報已同步 (測試模式 ${res.count || 0} 筆)` : `Google 日報已同步 (${res.count || 0} 筆)`;
       }
-      const curActive = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
-      if (curActive === sName) {
+      if (getEffectiveCasesViewScope() === sName) {
         await loadDailyReports();
       }
       return res;
@@ -9689,8 +10009,7 @@ document.addEventListener("DOMContentLoaded", () => {
         throw new Error((res && res.msg) || "讀取雲端 CRM 失敗");
       }
       await window.__shihlinDataGateway.setCloudCrmCases(sName, res.cases || []);
-      const curActive = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
-      if (curActive === sName) {
+      if (getEffectiveCasesViewScope() === sName) {
         await loadDeals();
       }
       return res;
@@ -9954,19 +10273,24 @@ document.addEventListener("DOMContentLoaded", () => {
 
   async function loadDailyReports() {
     const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
-    if (!curSales) {
+    const targetScope = getEffectiveCasesViewScope() || curSales;
+    if (!curSales || !targetScope) {
       clearDailyReportsUIState();
       return;
     }
+    const isViewingSelf = targetScope === curSales;
     try {
-      const resp = await fetch(`/api/daily-reports?sales_name=${encodeURIComponent(curSales)}`);
+      const resp = await fetch(`/api/daily-reports?sales_name=${encodeURIComponent(targetScope)}`);
       if (!resp.ok) throw new Error("讀取日報失敗");
       const list = await resp.json();
       dailyReportsCache = Array.isArray(list) ? list : [];
 
       if (dailyReportsTableBody) {
         if (dailyReportsCache.length === 0) {
-          dailyReportsTableBody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--text-tertiary); padding:16px;">目前尚無日報紀錄，請點擊「新增拜訪日報」建立。</td></tr>';
+          const emptyMsg = isViewingSelf
+            ? '目前尚無日報紀錄，請點擊「新增拜訪日報」建立。'
+            : '目前尚無符合檢視條件的拜訪日報紀錄。';
+          dailyReportsTableBody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--text-tertiary); padding:16px;">${emptyMsg}</td></tr>`;
         } else {
           dailyReportsTableBody.innerHTML = dailyReportsCache.map(r => {
             const actualNote = (r.actual_result && r.actual_result !== r.content_summary)
@@ -10395,18 +10719,22 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  async function loadDeals() {
+  async function loadDeals(options = {}) {
     const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+    const forceSelf = Boolean(options && options.forceSelf);
+    const targetScope = forceSelf ? curSales : (getEffectiveCasesViewScope() || curSales);
+    const isViewingSelf = !targetScope || targetScope === curSales;
+    lastLoadedDealsScope = targetScope;
     if (window.__shihlinDataGateway && typeof window.__shihlinDataGateway.getLocalCrmCases === "function") {
       try {
-        crmCasesCache = await window.__shihlinDataGateway.getLocalCrmCases(curSales);
+        crmCasesCache = await window.__shihlinDataGateway.getLocalCrmCases(targetScope);
       } catch (e) {
         crmCasesCache = [];
       }
     }
     const crmBadge = document.getElementById("crmSyncStatusBadge");
     if (!dealsTableBody) {
-      renderHomeQuickDealsPreview();
+      if (isViewingSelf) renderHomeQuickDealsPreview();
       if (crmBadge) {
         const totalCnt = getCombinedDealsAndCrmList().length;
         crmBadge.textContent = crmCasesCache.length > 0 ? `進行中 ${totalCnt} 筆 (含 CRM ${crmCasesCache.length})` : "進行中案件";
@@ -10415,8 +10743,8 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     try {
       const [resp, spResp] = await Promise.all([
-        fetch(`/api/deals?sales_name=${encodeURIComponent(curSales)}`),
-        fetch(`/api/special-price-apps?sales_name=${encodeURIComponent(curSales)}`).catch(() => null)
+        fetch(`/api/deals?sales_name=${encodeURIComponent(targetScope)}`),
+        fetch(`/api/special-price-apps?sales_name=${encodeURIComponent(targetScope)}`).catch(() => null)
       ]);
       if (!resp.ok) throw new Error("讀取案件失敗");
       const deals = await resp.json();
@@ -10431,8 +10759,10 @@ document.addEventListener("DOMContentLoaded", () => {
         const pKey = normalizeProjectMatchKey(extractProjectNameFromSpecialRec(sp));
         if (pKey && !spByProjKey.has(pKey)) spByProjKey.set(pKey, sp);
       });
-      renderHomeQuickDealsPreview();
-      refreshProjectNameSuggestionLists();
+      if (isViewingSelf) {
+        renderHomeQuickDealsPreview();
+        refreshProjectNameSuggestionLists();
+      }
 
       const combinedList = getCombinedDealsAndCrmList();
       if (crmBadge) {
@@ -10456,6 +10786,9 @@ document.addEventListener("DOMContentLoaded", () => {
         const sourcePill = d.is_crm_case
           ? `<span class="crm-source-pill">CRM 商機</span>`
           : "";
+        const ownerPill = (!isViewingSelf && d.sales_name)
+          ? `<span class="deal-sales-owner-pill">${escapeHtml(d.sales_name)}</span>`
+          : "";
         const subInfo = d.end_user_name
           ? `<div style="font-size:0.78rem; color:var(--text-secondary);">業主：${escapeHtml(d.end_user_name)}</div>`
           : (d.product_series ? `<div style="font-size:0.78rem; color:var(--text-secondary);">產品：${escapeHtml(d.product_series)}</div>` : "");
@@ -10464,7 +10797,7 @@ document.addEventListener("DOMContentLoaded", () => {
         <tr>
           <td style="font-family:monospace;">${escapeHtml(d.display_id || "")}</td>
           <td>
-            <strong>${escapeHtml(d.customer_name)}</strong>${sourcePill}
+            <strong>${escapeHtml(d.customer_name)}</strong>${sourcePill}${ownerPill}
             ${subInfo}
           </td>
           <td>
@@ -10698,11 +11031,11 @@ document.addEventListener("DOMContentLoaded", () => {
     btnRefreshReports.addEventListener("click", async () => {
       await loadDailyReports();
       await loadDeals();
-      const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
-      if (curSales) {
+      const targetScope = getEffectiveCasesViewScope();
+      if (targetScope) {
         await Promise.all([
-          syncCloudOgsmDailyReports(curSales, { silent: false }),
-          syncCloudCrmCases(curSales, { silent: false })
+          syncCloudOgsmDailyReports(targetScope, { silent: false }),
+          syncCloudCrmCases(targetScope, { silent: false })
         ]);
       }
     });
@@ -28735,7 +29068,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜修正團隊總覽 5 張 KPI 卡片橫排跑版，新增團隊狀態分佈、業務成交排行與追蹤未更新率視覺圖表</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜主管案件管理頁面新增「自己／全員／個別業務」檢視切換與跨業務權限隔離</span>
+        <span class="help-changelog-tag">最新版本・主管巡視全員案件、日報月曆與 CRM 商機連動</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>主管巡視全隊日報與進行中案件痛點</strong>：過去「案件管理」分頁僅固定顯示登入者本人資料，主管無法直接在同一頁面檢視全員或指定同仁的拜訪日報與進行中專案案件。<br>
+          2. <strong>補齊本機案件與日報代理之跨業務隔離</strong>：確保僅限主管與管理員可切換「全員」或轄區個別業務，一般業務強制鎖定本人視角，並同步升級雲端守門員支援單次彙整全員 OGSM 日報。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：於 <code>#panelCases</code> 頂端新增主管專屬檢視列 <code>#casesManagerScopeBar</code>（含「自己／全員」快速切換鈕與業務名單下拉選單 <code>#selectCasesViewScope</code>）；更新資源參數至 <code>?v=20261214_v1_5_2</code>。<br>
+          2. <code>web/css/style.css</code>：新增 <code>.cases-manager-scope-bar</code>、<code>.cases-scope-select</code>、<code>.deal-sales-owner-pill</code> 與 <code>.daily-cal-chip-sales</code> 深淺雙模與手機響應式樣式。<br>
+          3. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.5.2</code>；新增權限與名單輔助函式（<code>canUseCasesManagerScope</code>、<code>getCasesViewableSalesList</code>、<code>getEffectiveCasesViewScope</code>、<code>renderCasesManagerScopeBar</code>、<code>setCasesViewScope</code>）；強化 <code>/api/daily-reports</code>、<code>/api/deals</code>、<code>getLocalCrmCases</code>、<code>setCloudCrmCases</code>；調整 <code>loadDailyReports</code>、<code>renderDailyReportCalendar</code>、<code>loadDeals</code>、<code>syncCloudOgsmDailyReports</code>（含向下相容分批備援）、<code>syncCloudCrmCases</code>、<code>switchPage</code> 與 <code>clearDailyReportsUIState</code>。<br>
+          4. <code>cloud_backend/cloud_gateway.gs</code>：擴充 <code>handleGetOgsmDailyReports</code>，主管傳入 <code>target_sales: "ALL"</code> 時依授權範圍與營運區彙整全員日報並回傳 <code>records_by_sales</code>。<br>
+          5. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.5.2</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>預設自己與雙重身分驗權</strong>：登入後預設檢視「自己」；一般業務隱藏切換列，且本地代理與雲端守門員皆以 <code>getRealLoggedInSalesName()</code>／Google 通行證驗證身分與轄區，非主管或跨區查詢一律阻斷。<br>
+          2. <strong>防跨頁污染與誤寫防呆</strong>：切換至「全員」或他人時不覆寫首頁個人案件速覽；「新增拜訪日報」與「LINE 日報」始終鎖定登入者本人姓名；登出或切換帳號立即透過 <code>clearDailyReportsUIState()</code> 重置回預設「自己」並清空暫存。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 若日後雲端 <code>cloud_gateway.gs</code> 尚未重新部署，<code>syncCloudOgsmDailyReports("ALL")</code> 會自動改採每批 3 人分批讀取並合併至各業務本地桶；將最新 <code>cloud_gateway.gs</code> 部署至 Google Apps Script 後即可啟用單次 <code>multi_sales</code> 加速模式。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.5.1（2026-12-14）｜修正團隊總覽 5 張 KPI 卡片橫排跑版，新增團隊狀態分佈、業務成交排行與追蹤未更新率視覺圖表</span>
         <span class="help-changelog-tag">最新版本・團隊圖表可視化、Fluent 2 高對比配色與 PDF 內嵌圖表</span>
       </div>
       <div class="help-changelog-grid">

@@ -3407,6 +3407,8 @@ function handleGetCrmCases(auth, req) {
   var allowAll = allowedMap["*"] === true;
   var filterClient = String((req && req.client_name) || "").trim().toLowerCase();
   var filterKw = String((req && req.keyword) || "").trim().toLowerCase();
+  var filterStart = formatTwYmdDashGas((req && req.start_date) || "");
+  var filterEnd = formatTwYmdDashGas((req && req.end_date) || "");
   var limit = Math.min(Math.max(parseInt((req && req.limit) || "200", 10) || 200, 10), 500);
 
   var cases = [];
@@ -3419,6 +3421,14 @@ function handleGetCrmCases(auth, req) {
 
     if (!allowAll && !allowedMap[cUser] && !allowedMap[cOwner]) {
       continue;
+    }
+
+    var cCreatedAt = formatTwDateTimeGas(row[0]);
+    var cVisitDate = formatTwYmdDashGas(row[9]) || String(row[9] || "").trim();
+    var refYmd = formatTwYmdDashGas(cVisitDate) || (cCreatedAt ? cCreatedAt.slice(0, 10) : "");
+    if ((filterStart || filterEnd) && refYmd) {
+      if (filterStart && refYmd < filterStart) continue;
+      if (filterEnd && refYmd > filterEnd) continue;
     }
 
     if (filterClient) {
@@ -3442,7 +3452,7 @@ function handleGetCrmCases(auth, req) {
     cases.push({
       source: "google_crm_sheet",
       row_index: r + 1,
-      created_at: formatTwDateTimeGas(row[0]),
+      created_at: cCreatedAt,
       sales_name: cUser,
       customer_name: cClient,
       channel: String(row[3] || "").trim(),
@@ -3451,7 +3461,7 @@ function handleGetCrmCases(auth, req) {
       client_nature: String(row[6] || "").trim(),
       is_lost_retrieved: String(row[7] || "").trim(),
       industry_type: String(row[8] || "").trim(),
-      visit_date: formatTwYmdDashGas(row[9]) || String(row[9] || "").trim(),
+      visit_date: cVisitDate,
       product_series: cProducts,
       project_name: cPurpose,
       expected_month: String(row[12] || "").trim(),
@@ -3474,6 +3484,8 @@ function handleGetCrmCases(auth, req) {
     status: "ok",
     sheet_name: sheet.getName(),
     is_test_mode: isTestMode,
+    start_date: filterStart,
+    end_date: filterEnd,
     count: cases.length,
     cases: cases
   });

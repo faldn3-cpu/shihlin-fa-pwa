@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261214_v1_5_2" />
+  <link rel="stylesheet" href="css/style.css?v=20261215_v1_5_3" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -377,23 +377,6 @@
          ==================================================================== -->
       <section id="panelCases" class="hidden">
 
-        <!-- 主管專屬：案件管理檢視對象切換列（預設自己，一般業務自動隱藏） -->
-        <div id="casesManagerScopeBar" class="fluent-card cases-manager-scope-bar hidden">
-          <div class="cases-scope-bar-inner">
-            <div class="cases-scope-bar-left">
-              <span class="cases-scope-label">檢視對象</span>
-              <div class="segmented-control cases-scope-quick-toggle" role="group" aria-label="案件管理檢視切換">
-                <button id="btnCasesScopeSelf" type="button" class="segmented-btn active">自己</button>
-                <button id="btnCasesScopeAll" type="button" class="segmented-btn">全員</button>
-              </div>
-              <select id="selectCasesViewScope" class="form-control cases-scope-select" aria-label="選擇檢視業務名單"></select>
-            </div>
-            <div class="cases-scope-bar-right">
-              <span id="casesScopeStatusBadge" class="status-pill">目前檢視：自己</span>
-            </div>
-          </div>
-        </div>
-
         <!-- 區塊 1：客戶拜訪日報行事曆與紀錄清單 (第一層 OGSM 行動層) -->
         <div class="fluent-card">
           <div class="card-header daily-report-card-header">
@@ -420,6 +403,21 @@
               </button>
               <button id="btnOpenDailyLineReport" type="button" class="fluent-btn btn-line" title="產生今日與下一工作日行程的 LINE 業務匯報文字">LINE 日報</button>
               <button id="btnRefreshReports" class="fluent-btn" type="button">重新整理</button>
+            </div>
+          </div>
+
+          <!-- 主管專屬：內嵌式檢視對象單列工具條（預設自己，一般業務自動隱藏） -->
+          <div id="casesManagerScopeBar" class="cases-inline-scope-bar hidden">
+            <div class="cases-scope-bar-left">
+              <span class="cases-scope-label">檢視對象</span>
+              <div class="segmented-control cases-scope-quick-toggle" role="group" aria-label="案件管理檢視切換">
+                <button id="btnCasesScopeSelf" type="button" class="seg-btn active">自己</button>
+                <button id="btnCasesScopeAll" type="button" class="seg-btn">全員</button>
+              </div>
+              <select id="selectCasesViewScope" class="form-control cases-scope-select" aria-label="選擇檢視業務名單"></select>
+            </div>
+            <div class="cases-scope-bar-right">
+              <span id="casesScopeStatusBadge" class="status-pill">目前檢視：自己</span>
             </div>
           </div>
 
@@ -498,23 +496,37 @@
             </div>
             <span id="crmSyncStatusBadge" class="status-pill success">進行中案件</span>
           </div>
+          <div id="dealsDateFilterBar" class="deals-date-filter-bar">
+            <div class="deals-date-filter-left">
+              <span class="deals-date-filter-label">日期區間</span>
+              <input id="inputDealsStartDate" type="date" class="form-control deals-date-input" aria-label="案件起始日期" />
+              <span class="deals-date-sep">至</span>
+              <input id="inputDealsEndDate" type="date" class="form-control deals-date-input" aria-label="案件結束日期" />
+            </div>
+            <div class="deals-date-filter-right">
+              <div class="segmented-control deals-date-quick-toggle" role="group" aria-label="案件日期快速篩選">
+                <button id="btnDealsRangeMonth" type="button" class="seg-btn active" data-range="month">當月</button>
+                <button id="btnDealsRange3Months" type="button" class="seg-btn" data-range="3months">近三個月</button>
+                <button id="btnDealsRangeAll" type="button" class="seg-btn" data-range="all">全部</button>
+              </div>
+            </div>
+          </div>
           <div class="fluent-table-wrapper">
             <table class="fluent-table">
               <thead>
                 <tr>
-                  <th style="width:60px;">編號</th>
+                  <th style="width:96px;">日期</th>
                   <th style="width:180px;">客戶名稱</th>
                   <th>專案名稱</th>
-                  <th style="width:100px;">競爭品牌</th>
-                  <th style="width:120px;">預估金額 (萬元)</th>
-                  <th style="width:100px;">預估成案日</th>
-                  <th style="width:90px;">當前階段</th>
-                  <th style="width:120px; text-align:center;">操作連動</th>
+                  <th style="width:96px;">競爭品牌</th>
+                  <th style="width:115px;">預估金額 (萬元)</th>
+                  <th style="width:96px;">預估成案日</th>
+                  <th style="width:140px; text-align:center;">操作連動</th>
                 </tr>
               </thead>
               <tbody id="dealsTableBody">
                 <tr>
-                  <td colspan="8" style="text-align:center; color:var(--text-tertiary); padding:20px;">資料載入中...</td>
+                  <td colspan="7" style="text-align:center; color:var(--text-tertiary); padding:20px;">資料載入中...</td>
                 </tr>
               </tbody>
             </table>
@@ -5475,13 +5487,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261214_v1_5_2"></script>
+  <script src="js/app.js?v=20261215_v1_5_3"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261214_v1_5_2')
+        navigator.serviceWorker.register('./sw.js?v=20261215_v1_5_3')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

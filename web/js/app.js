@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.5.2";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-14 18:10:00";
-  const SYSTEM_APP_RELEASE_NOTES = "案件管理頁面新增主管專屬檢視對象切換（預設自己，支援檢視全員與每位轄區業務之拜訪日報與進行中專案案件），並強化跨業務權限隔離與雲端全員日報同步";
+  const SYSTEM_APP_VERSION = "v1.5.3";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-15 09:50:00";
+  const SYSTEM_APP_RELEASE_NOTES = "重整案件管理主管檢視列版面、升級全員當日明細為業務快篩與分組折疊捲動檢視、精簡進行中專案案件欄位並鎖定非本人操作連動，同時新增預設當月之日期區間篩選";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -9311,6 +9311,10 @@ document.addEventListener("DOMContentLoaded", () => {
   let casesViewScope = "";
   let lastLoadedDealsScope = "";
   let casesScopeSwitchSeq = 0;
+  let dailyDetailSalesFilter = "";
+  let dealsDateRangePreset = "month";
+  let dealsStartDateVal = "";
+  let dealsEndDateVal = "";
   const initTodayDateObj = new Date();
   let dailyCalViewYear = initTodayDateObj.getFullYear();
   let dailyCalViewMonth = initTodayDateObj.getMonth() + 1;
@@ -9321,6 +9325,139 @@ document.addEventListener("DOMContentLoaded", () => {
   const btnCasesScopeSelf = document.getElementById("btnCasesScopeSelf");
   const btnCasesScopeAll = document.getElementById("btnCasesScopeAll");
   const casesScopeStatusBadge = document.getElementById("casesScopeStatusBadge");
+  const inputDealsStartDate = document.getElementById("inputDealsStartDate");
+  const inputDealsEndDate = document.getElementById("inputDealsEndDate");
+  const btnDealsRangeMonth = document.getElementById("btnDealsRangeMonth");
+  const btnDealsRange3Months = document.getElementById("btnDealsRange3Months");
+  const btnDealsRangeAll = document.getElementById("btnDealsRangeAll");
+
+  function computeDealsPresetDateRange(preset) {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = now.getMonth() + 1;
+    if (preset === "month") {
+      const startDt = new Date(y, m - 1, 1);
+      const endDt = new Date(y, m, 0);
+      return {
+        startDate: formatYmdDashLocal(startDt),
+        endDate: formatYmdDashLocal(endDt)
+      };
+    }
+    if (preset === "3months") {
+      const startDt = new Date(y, m - 3, 1);
+      const endDt = new Date(y, m, 0);
+      return {
+        startDate: formatYmdDashLocal(startDt),
+        endDate: formatYmdDashLocal(endDt)
+      };
+    }
+    return { startDate: "", endDate: "" };
+  }
+
+  function syncDealsDateFilterUI() {
+    if (inputDealsStartDate) inputDealsStartDate.value = dealsStartDateVal || "";
+    if (inputDealsEndDate) inputDealsEndDate.value = dealsEndDateVal || "";
+    if (btnDealsRangeMonth) btnDealsRangeMonth.classList.toggle("active", dealsDateRangePreset === "month");
+    if (btnDealsRange3Months) btnDealsRange3Months.classList.toggle("active", dealsDateRangePreset === "3months");
+    if (btnDealsRangeAll) btnDealsRangeAll.classList.toggle("active", dealsDateRangePreset === "all");
+  }
+
+  function getDealsDateRange() {
+    if (dealsDateRangePreset === "month" && !dealsStartDateVal && !dealsEndDateVal) {
+      const defRange = computeDealsPresetDateRange("month");
+      dealsStartDateVal = defRange.startDate;
+      dealsEndDateVal = defRange.endDate;
+    }
+    return {
+      startDate: dealsStartDateVal,
+      endDate: dealsEndDateVal,
+      preset: dealsDateRangePreset
+    };
+  }
+
+  function getDealRecordYmd(d) {
+    if (!d) return "";
+    if (d.is_crm_case) {
+      return normalizeDailyReportYmd(d.visit_date) || normalizeDailyReportYmd(String(d.created_at || "").slice(0, 10));
+    }
+    return normalizeDailyReportYmd(String(d.created_at || "").slice(0, 10)) || normalizeDailyReportYmd(d.est_deal_date);
+  }
+
+  function filterCombinedDealsByDate(list) {
+    const arr = Array.isArray(list) ? list : [];
+    const range = getDealsDateRange();
+    if (!range.startDate && !range.endDate) return arr;
+    return arr.filter(d => {
+      const ymd = getDealRecordYmd(d);
+      if (!ymd) return !d.is_crm_case;
+      if (range.startDate && ymd < range.startDate) return false;
+      if (range.endDate && ymd > range.endDate) return false;
+      return true;
+    });
+  }
+
+  function isDealOwnedByCurrentUser(targetDeal) {
+    if (!targetDeal) return false;
+    const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+    if (!curSales) return false;
+    const dealOwner = String(targetDeal.sales_name || "").trim();
+    if (!dealOwner) {
+      return getEffectiveCasesViewScope() === curSales;
+    }
+    return dealOwner === curSales;
+  }
+
+  async function applyDealsDateRange(preset, customStart = "", customEnd = "", options = {}) {
+    if (preset === "month" || preset === "3months" || preset === "all") {
+      dealsDateRangePreset = preset;
+      const calc = computeDealsPresetDateRange(preset);
+      dealsStartDateVal = calc.startDate;
+      dealsEndDateVal = calc.endDate;
+    } else {
+      dealsDateRangePreset = "custom";
+      let s = normalizeDailyReportYmd(customStart);
+      let e = normalizeDailyReportYmd(customEnd);
+      if (s && e && s > e) {
+        const tmp = s;
+        s = e;
+        e = tmp;
+      }
+      dealsStartDateVal = s;
+      dealsEndDateVal = e;
+    }
+    syncDealsDateFilterUI();
+    if (options.reload === false) return;
+    await loadDeals();
+    if (options.syncCloud === false) return;
+    const effScope = getEffectiveCasesViewScope();
+    if (!effScope) return;
+    const cfg = window.__shihlinDataGateway?.getConfig ? window.__shihlinDataGateway.getConfig() : null;
+    const token = getStoredGoogleAccessToken();
+    if (cfg && cfg.mode === "cloud_drive" && cfg.url && token) {
+      syncCloudCrmCases(effScope, { silent: true });
+    }
+  }
+
+  if (btnDealsRangeMonth) {
+    btnDealsRangeMonth.addEventListener("click", () => applyDealsDateRange("month"));
+  }
+  if (btnDealsRange3Months) {
+    btnDealsRange3Months.addEventListener("click", () => applyDealsDateRange("3months"));
+  }
+  if (btnDealsRangeAll) {
+    btnDealsRangeAll.addEventListener("click", () => applyDealsDateRange("all"));
+  }
+  if (inputDealsStartDate) {
+    inputDealsStartDate.addEventListener("change", () => {
+      applyDealsDateRange("custom", inputDealsStartDate.value, inputDealsEndDate ? inputDealsEndDate.value : "");
+    });
+  }
+  if (inputDealsEndDate) {
+    inputDealsEndDate.addEventListener("change", () => {
+      applyDealsDateRange("custom", inputDealsStartDate ? inputDealsStartDate.value : "", inputDealsEndDate.value);
+    });
+  }
+  applyDealsDateRange("month", "", "", { reload: false, syncCloud: false });
 
   function canUseCasesManagerScope() {
     return canAccessAdminConsole() || isSalesManager(getRealLoggedInSalesName());
@@ -9407,6 +9544,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     const reqScope = String(nextScope || "").trim();
     casesViewScope = (!reqScope || reqScope === curSales) ? "" : reqScope;
+    dailyDetailSalesFilter = "";
     renderCasesManagerScopeBar();
     const effScope = getEffectiveCasesViewScope();
     const seq = ++casesScopeSwitchSeq;
@@ -9523,7 +9661,58 @@ document.addEventListener("DOMContentLoaded", () => {
     if (dailyReportListView) dailyReportListView.classList.toggle("hidden", safeMode !== "list");
   }
 
-  // 渲染右側「當日拜訪明細」
+  function buildSingleDailyDetailCardHtml(r) {
+    const cust = escapeHtml(r.customer_name || "未命名客戶");
+    const vType = escapeHtml(r.visit_type || r.action_plan || "實地拜訪");
+    const contact = escapeHtml(r.contact_name || "未填寫聯絡人");
+    const sales = escapeHtml(r.sales_name || "");
+    const summary = escapeHtml(r.content_summary || "");
+    const actualRes = escapeHtml(r.actual_result || "");
+    const clientType = escapeHtml(r.client_type || "");
+    const prodSeries = escapeHtml(r.product_series || "");
+    const estMonth = escapeHtml(r.expected_month || "");
+    const amtWan = Number(r.estimated_amount_wan || 0);
+    const dependencies = escapeHtml(r.dependencies || "");
+    const suggestion = escapeHtml(r.action_suggestion || "");
+    const isCloudOgsm = r.source === "google_ogsm_sheet";
+
+    const tagItems = [];
+    if (isCloudOgsm) tagItems.push(`<span class="ogsm-detail-tag is-cloud">OGSM 試算表</span>`);
+    if (clientType) tagItems.push(`<span class="ogsm-detail-tag">${clientType}</span>`);
+    if (prodSeries) tagItems.push(`<span class="ogsm-detail-tag">產品：${prodSeries}</span>`);
+    if (estMonth) tagItems.push(`<span class="ogsm-detail-tag">預計：${estMonth}</span>`);
+    if (amtWan > 0) tagItems.push(`<span class="ogsm-detail-tag">金額：${amtWan.toLocaleString()} 萬元</span>`);
+
+    const actualHtml = (actualRes && actualRes !== summary)
+      ? `<div class="ogsm-detail-block"><strong>實際行程／案件狀況：</strong>${actualRes}</div>`
+      : "";
+    const depHtml = dependencies
+      ? `<div class="ogsm-detail-block"><strong>依賴事項：</strong>${dependencies}</div>`
+      : "";
+    const sugHtml = suggestion
+      ? `<div class="ogsm-detail-block is-suggestion"><strong>建議行動方案：</strong>${suggestion}</div>`
+      : "";
+
+    return `
+      <div class="daily-cal-detail-card">
+        <div class="daily-cal-detail-card-top">
+          <div class="daily-cal-detail-customer">${cust}</div>
+          <span class="status-pill">${vType}</span>
+        </div>
+        <div class="daily-cal-detail-meta">
+          <span>聯絡人：${contact}</span>
+          ${sales ? `<span>業務：${sales}</span>` : ""}
+        </div>
+        ${tagItems.length > 0 ? `<div class="ogsm-detail-tags">${tagItems.join("")}</div>` : ""}
+        <div class="daily-cal-detail-summary">${summary || "(無工作內容摘要)"}</div>
+        ${actualHtml}
+        ${depHtml}
+        ${sugHtml}
+      </div>
+    `;
+  }
+
+  // 渲染右側「當日拜訪明細」（全員模式改採業務快篩膠囊＋依業務分組折疊清單，避免頁面拉長）
   function renderSelectedDateReportDetails() {
     if (!dailyCalSelectedDayList) return;
     const targetYmd = normalizeDailyReportYmd(dailyCalSelectedDate) || formatYmdDashLocal(new Date());
@@ -9540,60 +9729,78 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     if (dayReports.length === 0) {
+      dailyDetailSalesFilter = "";
       dailyCalSelectedDayList.innerHTML = `<div class="daily-cal-detail-empty">這一天尚無拜訪紀錄，可點擊上方「新增這天的日報」建立。</div>`;
       return;
     }
 
-    dailyCalSelectedDayList.innerHTML = dayReports.map(r => {
-      const cust = escapeHtml(r.customer_name || "未命名客戶");
-      const vType = escapeHtml(r.visit_type || r.action_plan || "實地拜訪");
-      const contact = escapeHtml(r.contact_name || "未填寫聯絡人");
-      const sales = escapeHtml(r.sales_name || "");
-      const summary = escapeHtml(r.content_summary || "");
-      const actualRes = escapeHtml(r.actual_result || "");
-      const clientType = escapeHtml(r.client_type || "");
-      const prodSeries = escapeHtml(r.product_series || "");
-      const estMonth = escapeHtml(r.expected_month || "");
-      const amtWan = Number(r.estimated_amount_wan || 0);
-      const dependencies = escapeHtml(r.dependencies || "");
-      const suggestion = escapeHtml(r.action_suggestion || "");
-      const isCloudOgsm = r.source === "google_ogsm_sheet";
+    const isAllView = getEffectiveCasesViewScope() === "ALL";
+    if (!isAllView) {
+      dailyDetailSalesFilter = "";
+      dailyCalSelectedDayList.innerHTML = dayReports.map(r => buildSingleDailyDetailCardHtml(r)).join("");
+      return;
+    }
 
-      const tagItems = [];
-      if (isCloudOgsm) tagItems.push(`<span class="ogsm-detail-tag is-cloud">OGSM 試算表</span>`);
-      if (clientType) tagItems.push(`<span class="ogsm-detail-tag">${clientType}</span>`);
-      if (prodSeries) tagItems.push(`<span class="ogsm-detail-tag">產品：${prodSeries}</span>`);
-      if (estMonth) tagItems.push(`<span class="ogsm-detail-tag">預計：${estMonth}</span>`);
-      if (amtWan > 0) tagItems.push(`<span class="ogsm-detail-tag">金額：${amtWan.toLocaleString()} 萬元</span>`);
+    // 依業務姓名分組彙整當日明細
+    const groupedMap = new Map();
+    dayReports.forEach(r => {
+      const sName = String(r.sales_name || "").trim() || "未填業務";
+      if (!groupedMap.has(sName)) groupedMap.set(sName, []);
+      groupedMap.get(sName).push(r);
+    });
+    const salesNames = Array.from(groupedMap.keys());
+    if (dailyDetailSalesFilter && !groupedMap.has(dailyDetailSalesFilter)) {
+      dailyDetailSalesFilter = "";
+    }
 
-      const actualHtml = (actualRes && actualRes !== summary)
-        ? `<div class="ogsm-detail-block"><strong>實際行程／案件狀況：</strong>${actualRes}</div>`
-        : "";
-      const depHtml = dependencies
-        ? `<div class="ogsm-detail-block"><strong>依賴事項：</strong>${dependencies}</div>`
-        : "";
-      const sugHtml = suggestion
-        ? `<div class="ogsm-detail-block is-suggestion"><strong>建議行動方案：</strong>${suggestion}</div>`
-        : "";
+    const filterPillsHtml = [
+      `<button type="button" class="daily-cal-sales-pill ${!dailyDetailSalesFilter ? "active" : ""}" data-sales-filter="">全部 (${dayReports.length})</button>`,
+      ...salesNames.map(s => {
+        const cnt = groupedMap.get(s).length;
+        const activeCls = dailyDetailSalesFilter === s ? "active" : "";
+        return `<button type="button" class="daily-cal-sales-pill ${activeCls}" data-sales-filter="${escapeHtml(s)}">${escapeHtml(s)} (${cnt})</button>`;
+      })
+    ].join("");
 
+    const visibleGroups = dailyDetailSalesFilter
+      ? [[dailyDetailSalesFilter, groupedMap.get(dailyDetailSalesFilter) || []]]
+      : Array.from(groupedMap.entries());
+    const shouldOpenByDefault = visibleGroups.length === 1 || Boolean(dailyDetailSalesFilter);
+
+    const groupsHtml = visibleGroups.map(([sName, items]) => {
+      const custNames = items.map(it => String(it.customer_name || "未命名客戶").trim()).filter(Boolean);
+      const previewText = custNames.slice(0, 2).join("、") + (custNames.length > 2 ? ` 等 ${custNames.length} 家` : "");
+      const cardsHtml = items.map(r => buildSingleDailyDetailCardHtml(r)).join("");
       return `
-        <div class="daily-cal-detail-card">
-          <div class="daily-cal-detail-card-top">
-            <div class="daily-cal-detail-customer">${cust}</div>
-            <span class="status-pill">${vType}</span>
+        <details class="daily-cal-sales-group" ${shouldOpenByDefault ? "open" : ""}>
+          <summary class="daily-cal-sales-group-summary">
+            <div class="daily-cal-sales-group-main">
+              <span class="daily-cal-sales-group-name">${escapeHtml(sName)}</span>
+              <span class="daily-cal-sales-group-preview">${escapeHtml(previewText)}</span>
+            </div>
+            <div class="daily-cal-sales-group-right">
+              <span class="daily-cal-count-pill">${items.length} 筆</span>
+              <span class="daily-cal-sales-group-chevron" aria-hidden="true"></span>
+            </div>
+          </summary>
+          <div class="daily-cal-sales-group-body">
+            ${cardsHtml}
           </div>
-          <div class="daily-cal-detail-meta">
-            <span>聯絡人：${contact}</span>
-            ${sales ? `<span>業務：${sales}</span>` : ""}
-          </div>
-          ${tagItems.length > 0 ? `<div class="ogsm-detail-tags">${tagItems.join("")}</div>` : ""}
-          <div class="daily-cal-detail-summary">${summary || "(無工作內容摘要)"}</div>
-          ${actualHtml}
-          ${depHtml}
-          ${sugHtml}
-        </div>
+        </details>
       `;
     }).join("");
+
+    dailyCalSelectedDayList.innerHTML = `
+      <div class="daily-cal-sales-filter-bar">${filterPillsHtml}</div>
+      ${groupsHtml}
+    `;
+
+    dailyCalSelectedDayList.querySelectorAll(".daily-cal-sales-pill").forEach(btn => {
+      btn.addEventListener("click", () => {
+        dailyDetailSalesFilter = btn.getAttribute("data-sales-filter") || "";
+        renderSelectedDateReportDetails();
+      });
+    });
   }
 
   // 渲染左側 7 欄整月拜訪行事曆（固定最多 42 格）
@@ -9739,9 +9946,11 @@ document.addEventListener("DOMContentLoaded", () => {
     casesViewScope = "";
     lastLoadedDealsScope = "";
     casesScopeSwitchSeq += 1;
+    dailyDetailSalesFilter = "";
     dailyReportsCache = [];
     crmCasesCache = [];
     renderCasesManagerScopeBar();
+    applyDealsDateRange("month", "", "", { reload: false, syncCloud: false });
     const ogsmBadge = document.getElementById("ogsmSyncStatusBadge");
     if (ogsmBadge) ogsmBadge.textContent = "本機資料";
     const crmBadge = document.getElementById("crmSyncStatusBadge");
@@ -10004,7 +10213,12 @@ document.addEventListener("DOMContentLoaded", () => {
     if (cfg.mode !== "cloud_drive" || !cfg.url || !token) return null;
 
     try {
-      const res = await window.__shihlinDataGateway.getCrmCases({ target_sales: sName });
+      const range = getDealsDateRange();
+      const res = await window.__shihlinDataGateway.getCrmCases({
+        target_sales: sName,
+        start_date: range.startDate || "",
+        end_date: range.endDate || ""
+      });
       if (!res || res.status !== "ok") {
         throw new Error((res && res.msg) || "讀取雲端 CRM 失敗");
       }
@@ -10102,6 +10316,7 @@ document.addEventListener("DOMContentLoaded", () => {
       dailyCalViewYear = nowDt.getFullYear();
       dailyCalViewMonth = nowDt.getMonth() + 1;
       dailyCalSelectedDate = formatYmdDashLocal(nowDt);
+      dailyDetailSalesFilter = "";
       renderDailyReportCalendar();
       renderSelectedDateReportDetails();
     });
@@ -10113,6 +10328,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const pickedYmd = normalizeDailyReportYmd(cellBtn.getAttribute("data-ymd"));
       if (!pickedYmd) return;
       dailyCalSelectedDate = pickedYmd;
+      dailyDetailSalesFilter = "";
       const parts = pickedYmd.split("-");
       const pickedY = parseInt(parts[0], 10);
       const pickedM = parseInt(parts[1], 10);
@@ -10597,6 +10813,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function launchQuoteFromDeal(targetDeal) {
     if (!targetDeal) return;
+    if (!isDealOwnedByCurrentUser(targetDeal)) {
+      showAuthToast("僅限案件歸屬業務本人發起報價");
+      return;
+    }
     switchPage(navItemQuotes, panelQuotes);
     if (typeof switchQuoteSubTab === "function") {
       switchQuoteSubTab("create");
@@ -10625,6 +10845,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function launchSpecialFromDeal(targetDeal) {
     if (!targetDeal) return;
+    if (!isDealOwnedByCurrentUser(targetDeal)) {
+      showAuthToast("僅限案件歸屬業務本人申請專案單");
+      return;
+    }
     switchPage(navItemSpecials, panelSpecials);
     if (typeof window.__shihlinLoadDealIntoSpecialForm === "function") {
       window.__shihlinLoadDealIntoSpecialForm(targetDeal);
@@ -10765,18 +10989,27 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       const combinedList = getCombinedDealsAndCrmList();
+      const filteredList = filterCombinedDealsByDate(combinedList);
+      const rangeInfo = getDealsDateRange();
+      const rangePrefix = rangeInfo.preset === "month"
+        ? "當月"
+        : (rangeInfo.preset === "3months" ? "近三月" : (rangeInfo.preset === "all" ? "全部" : "區間"));
       if (crmBadge) {
-        crmBadge.textContent = crmCasesCache.length > 0
-          ? `共 ${combinedList.length} 筆 (CRM ${crmCasesCache.length} 筆)`
-          : "進行中案件";
+        const crmInFiltered = filteredList.filter(item => item.is_crm_case).length;
+        crmBadge.textContent = crmInFiltered > 0
+          ? `${rangePrefix} ${filteredList.length} 筆 (CRM ${crmInFiltered} 筆)`
+          : `${rangePrefix} ${filteredList.length} 筆`;
       }
 
-      if (combinedList.length === 0) {
-        dealsTableBody.innerHTML = '<tr><td colspan="8" style="text-align:center; color:var(--text-tertiary); padding:16px;">目前尚無進行中案件或 CRM 商機，可於上方日報建立或點擊「重新整理」同步。</td></tr>';
+      if (filteredList.length === 0) {
+        const emptyHint = rangeInfo.preset === "all"
+          ? '目前尚無進行中案件或 CRM 商機，可於上方日報建立或點擊「重新整理」同步。'
+          : '目前選定日期區間內尚無案件，可切換上方「近三個月」或「全部」檢視。';
+        dealsTableBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:var(--text-tertiary); padding:16px;">${emptyHint}</td></tr>`;
         return;
       }
 
-      dealsTableBody.innerHTML = combinedList.map(d => {
+      dealsTableBody.innerHTML = filteredList.map(d => {
         const linkedSp = (!d.is_crm_case && spByDealId.get(Number(d.id)))
           || spByProjKey.get(normalizeProjectMatchKey(d.project_name))
           || null;
@@ -10793,9 +11026,21 @@ document.addEventListener("DOMContentLoaded", () => {
           ? `<div style="font-size:0.78rem; color:var(--text-secondary);">業主：${escapeHtml(d.end_user_name)}</div>`
           : (d.product_series ? `<div style="font-size:0.78rem; color:var(--text-secondary);">產品：${escapeHtml(d.product_series)}</div>` : "");
         const dealKey = escapeHtml(d.deal_key || "");
+        const displayDate = getDealRecordYmd(d) || "-";
+        const canOperate = isDealOwnedByCurrentUser(d);
+        const actionCellHtml = canOperate
+          ? `
+            <button type="button" class="fluent-btn btn-deal-launch-quote" data-deal-key="${dealKey}" style="height:28px; min-height:28px; padding:0 8px; font-size:11px; margin-right:4px;">
+              發起報價
+            </button>
+            <button type="button" class="fluent-btn primary btn-deal-launch-special" data-deal-key="${dealKey}" style="height:28px; min-height:28px; padding:0 8px; font-size:11px;">
+              申請專案單
+            </button>
+          `
+          : `<span class="deal-action-readonly">僅本人操作</span>`;
         return `
         <tr>
-          <td style="font-family:monospace;">${escapeHtml(d.display_id || "")}</td>
+          <td style="font-family:monospace; white-space:nowrap;" title="${escapeHtml(d.display_id || "")}">${escapeHtml(displayDate)}</td>
           <td>
             <strong>${escapeHtml(d.customer_name)}</strong>${sourcePill}${ownerPill}
             ${subInfo}
@@ -10803,18 +11048,13 @@ document.addEventListener("DOMContentLoaded", () => {
           <td>
             <div>${escapeHtml(d.project_name || "(未填案件名稱)")}</div>
             ${d.status_description ? `<div style="font-size:0.76rem; color:var(--text-secondary); margin-top:2px;">${escapeHtml(d.status_description)}</div>` : ""}
+            ${spBadge}
           </td>
           <td><span class="status-pill warning">${escapeHtml(d.comp_brand || "無")}</span></td>
           <td style="font-family:monospace; font-weight:bold; color:var(--color-accent);">${escapeHtml(formatYuanAsWanText(d.est_amount || 0))}</td>
           <td style="font-family:monospace;">${escapeHtml(d.est_deal_date || "-")}</td>
-          <td><span class="status-pill success">${escapeHtml(d.stage || "報價推進中")}</span>${spBadge}</td>
           <td style="text-align:center; white-space:nowrap;">
-            <button type="button" class="fluent-btn btn-deal-launch-quote" data-deal-key="${dealKey}" style="height:28px; min-height:28px; padding:0 8px; font-size:11px; margin-right:4px;">
-              發起報價
-            </button>
-            <button type="button" class="fluent-btn primary btn-deal-launch-special" data-deal-key="${dealKey}" style="height:28px; min-height:28px; padding:0 8px; font-size:11px;">
-              申請專案單
-            </button>
+            ${actionCellHtml}
           </td>
         </tr>
       `;
@@ -10834,7 +11074,7 @@ document.addEventListener("DOMContentLoaded", () => {
         });
       });
     } catch (err) {
-      dealsTableBody.innerHTML = `<tr><td colspan="8" style="text-align:center; color:var(--color-danger); padding:16px;">載入案件失敗：${escapeHtml(err.message)}</td></tr>`;
+      dealsTableBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:var(--color-danger); padding:16px;">載入案件失敗：${escapeHtml(err.message)}</td></tr>`;
     }
   }
 
@@ -29068,7 +29308,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-14）｜主管案件管理頁面新增「自己／全員／個別業務」檢視切換與跨業務權限隔離</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-15）｜案件管理版面精簡、全員分組折疊明細、專案日期篩選（預設當月）與非本人操作鎖定</span>
+        <span class="help-changelog-tag">最新版本・版面工整、防拉長捲動、防卡頓與跨業務防呆鎖定</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>主管檢視列版面過於佔空間</strong>：將原先獨立置頂的大卡片改為內嵌於「客戶拜訪日報」卡片內、「月曆檢視／條列清單」下方之單列緊湊工具條，省下上方空間且排列工整。<br>
+          2. <strong>全員當日明細與專案列表過長</strong>：右側「當日拜訪明細」固定高度內部捲動，全員模式下新增業務快篩膠囊與依業務分組折疊檢視；「進行中專案案件」移除冗餘之 CRM 列號與當前階段欄位，新增預設「當月」之日期區間篩選以降低大量歷史資料負荷，並嚴格鎖定非本人案件不可點擊「發起報價／申請專案單」。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：移除上方獨立 <code>#casesManagerScopeBar</code> 卡片並內嵌至日報卡片標題下方；於「進行中專案案件」新增 <code>#dealsDateFilterBar</code>（起始／結束日與「當月／近三個月／全部」切換鈕）；精簡表格為 7 欄（首欄改為「日期」、移除「當前階段」）；更新快取參數至 <code>?v=20261215_v1_5_3</code>。<br>
+          2. <code>web/css/style.css</code>：新增 <code>.cases-inline-scope-bar</code>、<code>.daily-cal-sales-filter-bar</code>、<code>.daily-cal-sales-group</code>、<code>.deals-date-filter-bar</code>、<code>.deal-action-readonly</code>，並固定 <code>.daily-cal-detail-pane</code> 最大高度與 <code>.daily-cal-detail-list</code> 內部捲動。<br>
+          3. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.5.3</code>；新增日期區間與權限輔助函式（<code>computeDealsPresetDateRange</code>、<code>getDealsDateRange</code>、<code>getDealRecordYmd</code>、<code>filterCombinedDealsByDate</code>、<code>applyDealsDateRange</code>、<code>isDealOwnedByCurrentUser</code>）；升級 <code>renderSelectedDateReportDetails</code>（抽出 <code>buildSingleDailyDetailCardHtml</code> 與全員分組折疊）、<code>loadDeals</code>、<code>syncCloudCrmCases</code>、<code>launchQuoteFromDeal</code>、<code>launchSpecialFromDeal</code> 與 <code>clearDailyReportsUIState</code>。<br>
+          4. <code>cloud_backend/cloud_gateway.gs</code>：擴充 <code>handleGetCrmCases</code> 支援 <code>start_date</code> / <code>end_date</code> 試算表端日期區間過濾。<br>
+          5. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.5.3</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>非本人案件操作鎖定</strong>：透過 <code>isDealOwnedByCurrentUser(targetDeal)</code> 雙重把關（前端隱藏按鈕顯示「僅本人操作」，並於 <code>launchQuoteFromDeal</code>／<code>launchSpecialFromDeal</code> 入口攔截），徹底防止主管巡視他人案件時誤觸發起報價造成資料歸屬污染。<br>
+          2. <strong>預設當月與雙端過濾</strong>：進入案件管理預設篩選當月案件並將日期範圍傳遞至雲端守門員，避免累積上千筆舊案拖垮前端效能。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. <code>cloud_gateway.gs</code> 的 <code>handleGetCrmCases</code> 採向下相容設計，未帶 <code>start_date</code>/<code>end_date</code> 參數時仍維持原行為；將最新版本部署至 Google Apps Script 後即可於雲端同步階段先行過濾日期區間。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.5.2（2026-12-14）｜主管案件管理頁面新增「自己／全員／個別業務」檢視切換與跨業務權限隔離</span>
         <span class="help-changelog-tag">最新版本・主管巡視全員案件、日報月曆與 CRM 商機連動</span>
       </div>
       <div class="help-changelog-grid">

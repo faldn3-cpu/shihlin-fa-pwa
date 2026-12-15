@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.5.4";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-15 10:00:00";
-  const SYSTEM_APP_RELEASE_NOTES = "將案件管理之主管檢視對象切換列與月曆月份／統計列整合為單一橫排工具列，節省版面高度並同步支援月曆與條列模式";
+  const SYSTEM_APP_VERSION = "v1.5.5";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-15 12:15:00";
+  const SYSTEM_APP_RELEASE_NOTES = "修正報價單列印 PDF 與匯出 Excel 自動略過 0 元單價品項之問題，只要有填寫產品型號一律保留輸出";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -19086,7 +19086,8 @@ document.addEventListener("DOMContentLoaded", () => {
           const qtyRaw = document.getElementById(`d-${id}-qty`)?.value || document.getElementById(`${id}-qty`)?.value || "1";
           const qty = parseInt(qtyRaw, 10) || 1;
           const delivery = (document.getElementById(`d-${id}-delivery`)?.value || document.getElementById(`${id}-delivery`)?.value || "").trim();
-          if (!model || price === 0) return;
+          // 只要有填寫型號，即使單價為 0 元仍保留匯出，僅略過未填型號的空白列
+          if (!model) return;
           excelRows.push({ type: "item", model, spec, qty, unit_price: price, delivery });
         }
       });
@@ -19103,7 +19104,8 @@ document.addEventListener("DOMContentLoaded", () => {
         const qtyRaw = document.getElementById(`d-${id}-qty`)?.value || document.getElementById(`${id}-qty`)?.value || "1";
         const qty = parseInt(qtyRaw, 10) || 1;
         const delivery = (document.getElementById(`d-${id}-delivery`)?.value || document.getElementById(`${id}-delivery`)?.value || "").trim();
-        if (!model || price === 0) return;
+        // 只要有填寫型號，即使單價為 0 元仍保留匯出，僅略過未填型號的空白列
+        if (!model) return;
         excelRows.push({ type: "item", model, spec, qty, unit_price: price, delivery });
       });
     }
@@ -19537,9 +19539,10 @@ document.addEventListener("DOMContentLoaded", () => {
           const qtyRaw = document.getElementById(`d-${id}-qty`)?.value || document.getElementById(`${id}-qty`)?.value || "1";
           const qty = parseInt(qtyRaw, 10) || 1;
           const delivery = (document.getElementById(`d-${id}-delivery`)?.value || document.getElementById(`${id}-delivery`)?.value || "").trim();
+          // 只要有填寫型號，即使單價為 0 元仍保留列印，僅略過未填型號的空白列
+          if (!model) return;
           const rowSub = Math.round(price * qty);
           subtotalSum += rowSub;
-          if (!model || price === 0) return;
           printRows.push({ type: "item", model, spec, qty, unit_price: price, subtotal: rowSub, delivery });
         }
       });
@@ -19556,9 +19559,10 @@ document.addEventListener("DOMContentLoaded", () => {
         const qtyRaw = document.getElementById(`d-${id}-qty`)?.value || document.getElementById(`${id}-qty`)?.value || "1";
         const qty = parseInt(qtyRaw, 10) || 1;
         const delivery = (document.getElementById(`d-${id}-delivery`)?.value || document.getElementById(`${id}-delivery`)?.value || "").trim();
+        // 只要有填寫型號，即使單價為 0 元仍保留列印，僅略過未填型號的空白列
+        if (!model) return;
         const rowSub = Math.round(price * qty);
         subtotalSum += rowSub;
-        if (!model || price === 0) return;
         printRows.push({ type: "item", model, spec, qty, unit_price: price, subtotal: rowSub, delivery });
       });
     }
@@ -21823,7 +21827,8 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         const unitPrice = parseFloat(it?.final_unit_price) || 0;
         const qty = parseInt(it?.quantity, 10) || 1;
-        if (!model || unitPrice === 0) return;
+        // 只要有填寫型號，即使單價為 0 元仍保留匯出，僅略過未填型號的空白列
+        if (!model) return;
         excelRows.push({
           type: "item",
           model,
@@ -21902,11 +21907,12 @@ document.addEventListener("DOMContentLoaded", () => {
           });
           return;
         }
+        // 只要有填寫型號，即使單價為 0 元仍保留列印，僅略過未填型號的空白列
+        if (!model) return;
         const unitPrice = parseFloat(it?.final_unit_price) || 0;
         const qty = parseInt(it?.quantity, 10) || 1;
         const rowSub = Math.round(Number(it?.row_subtotal) || (unitPrice * qty));
         subtotalSum += rowSub;
-        if (!model || unitPrice === 0) return;
         printRows.push({
           type: "item",
           model,
@@ -29330,8 +29336,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-15）｜將檢視對象與月曆工具列合併為單行排版，消除多餘高度佔位</span>
-        <span class="help-changelog-tag">最新版本・單列整合工具列、無縫對齊月曆導覽與本月統計</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-15）｜報價單列印 PDF 與匯出 Excel 完整保留 0 元單價品項</span>
+        <span class="help-changelog-tag">最新版本・所見即所得列印、贈品與 0 元品項不漏印</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>修正報價單 0 元品項於列印或匯出時消失</strong>：先前列印 PDF 與匯出 Excel 沿用舊規則過濾「單價為 0 元」之明細列，導致贈品、隨附配件或單價暫定為 0 元且已顯示於報價單畫面上的產品，在轉出 PDF 或 Excel 時遭到略過而漏列。<br>
+          2. <strong>統一編輯區與報價清單雙入口行為</strong>：無論是從「新建報價」編輯畫面或「報價清單」直接列印 PDF／匯出 Excel，只要該明細列已填寫產品型號，一律完整保留輸出。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.5.5</code>；調整 <code>exportQuoteToExcel</code>、<code>printQuoteAsDesktopPdf</code>（含桌面表格與手機清單路徑）、<code>exportP3QuoteToExcel</code>、<code>printP3QuoteToPdf</code>，移除單價為 0 元之過濾條件，改為僅略過型號空白之占位列，並於計算未稅合計前先執行空白型號攔截；同步更新 <code>HELP_CHANGELOG_HTML</code>。<br>
+          2. <code>web/index.html</code>：同步更新樣式表、主腳本與 Service Worker 載入參數至 <code>?v=20261215_v1_5_5</code>。<br>
+          3. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.5.5</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>空白占位列與 0 元明細計算規則</strong>：僅略過「型號空白」之占位列；單價為 0 元之品項正常編列序號並於單價與小計欄顯示 <code>0</code>，未稅合計、營業稅與含稅總計維持精準加總。<br>
+          2. <strong>敏感欄位遮蔽與注入防護</strong>：列印 PDF 與匯出 Excel 維持僅輸出客戶可見欄位（品名、規格、數量、單價、小計、備註／交期），絕不輸出經銷牌價、底價或折數成數；PDF 維持 <code>escapeHtml</code> 跳脫，Excel 維持純文字格寫入防止公式注入。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 若業務不希望某項產品印給客戶看，應直接刪除該明細列，而非僅將單價歸零。<br>
+          2. 存檔收集函式 <code>collectCurrentQuoteFormData</code> 中之折數欄位目前若遇 <code>0</code> 折會因 fallback 寫法轉為 <code>100</code>（單價仍正確維持 <code>0</code>），日後若需保留 <code>0</code> 折存檔紀錄需另案調整。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.5.4（2026-12-15）｜將檢視對象與月曆工具列合併為單行排版，消除多餘高度佔位</span>
+        <span class="help-changelog-tag">歷史版本・單列整合工具列、無縫對齊月曆導覽與本月統計</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

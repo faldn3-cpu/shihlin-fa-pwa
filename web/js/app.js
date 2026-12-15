@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.5.9";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-15 16:00:00";
-  const SYSTEM_APP_RELEASE_NOTES = "新增雲端守門員 8 小時防偽系統工作證，並升級登入牌價大檔版本比對免重抓與主管團隊資料背景補齊";
+  const SYSTEM_APP_VERSION = "v1.5.10";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-15 17:10:00";
+  const SYSTEM_APP_RELEASE_NOTES = "建立全系統雲端背景自動重試（3次）、失敗常駐警示與隨時手動上傳總控中心，徹底修復報價單捨入位數與未上傳資料重整洗白問題";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -913,6 +913,7 @@ document.addEventListener("DOMContentLoaded", () => {
         round_digit_label: labelMap[roundFactor] || "百位數",
         round_mode: roundMode,
         customer_sort_mode: normalizeQuoteCustomerSortMode(kv.customer_sort_mode),
+        default_rows: Math.max(1, Math.min(50, parseInt(kv.default_rows || localStorage.getItem("shihlin_quote_default_rows") || "5", 10) || 5)),
         round_summary_text: `捨入：${labelMap[roundFactor] || "百位數"} / ${roundMode}`,
         stock_updated_at: kv.stock_updated_at || "尚未同步",
         quote_terms: terms
@@ -1485,11 +1486,15 @@ document.addEventListener("DOMContentLoaded", () => {
           const msg = mode === "deactivate"
             ? `已將「${targetCustName}」聯絡人「${deletedContactName || "未命名"}」移至停用區`
             : `已刪除「${targetCustName}」的聯絡人「${deletedContactName || "未命名"}」（公司與其餘聯絡人已保留）`;
-          return jsonResponse({ status: "success", deleted_type: "contact", message: msg });
+          return jsonResponse({ status: "success", deleted_type: "contact", owner_sales: ownerSalesOfCust, message: msg });
+        }
+        if (typeof window.__shihlinRecordExplicitDeletedCustomer === "function") {
+          window.__shihlinRecordExplicitDeletedCustomer(ownerSalesOfCust, targetCustName);
         }
         return jsonResponse({
           status: "success",
           deleted_type: "company",
+          owner_sales: ownerSalesOfCust,
           message: mode === "deactivate" ? `已將客戶「${targetCustName}」移至停用區` : "客戶資料已成功刪除"
         });
       }
@@ -1584,16 +1589,22 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       if (pathname === "/api/quotation-settings" && upperMethod === "POST") {
+        const settingOwnerSales = normalizeSales(getRealLoggedInSalesName() || bodyObj?.sales_name || bodyObj?.sales || getActiveSalesName());
         if (bodyObj && typeof bodyObj === "object") {
-          ["tax_rate", "round_digits", "round_mode", "customer_sort_mode", "quote_terms"].forEach(k => {
-            if (bodyObj[k] !== undefined && bodyObj[k] !== null) {
+          ["tax_rate", "round_digits", "round_mode", "customer_sort_mode", "quote_terms", "default_rows"].forEach(k => {
+            if (bodyObj[k] !== undefined && bodyObj[k] !== null && String(bodyObj[k]).trim() !== "") {
               store.settings[k] = String(bodyObj[k]);
             }
           });
+          if (bodyObj.default_rows !== undefined && bodyObj.default_rows !== null) {
+            const safeRows = String(Math.max(1, Math.min(50, parseInt(bodyObj.default_rows, 10) || 5)));
+            store.settings.default_rows = safeRows;
+            try { localStorage.setItem("shihlin_quote_default_rows", safeRows); } catch (e) {}
+          }
           persistLocalDelta(store);
-          scheduleCloudSalesSync(bodyObj?.sales_name || bodyObj?.sales || getActiveSalesName());
+          scheduleCloudSalesSync(settingOwnerSales);
         }
-        return jsonResponse({ status: "success", settings: getFinanceSettingsPayload(store), message: "已儲存系統設定" });
+        return jsonResponse({ status: "success", owner_sales: settingOwnerSales, settings: getFinanceSettingsPayload(store), message: "已儲存系統設定" });
       }
 
       if (pathname === "/api/quotation-terms" && upperMethod === "GET") {
@@ -1601,10 +1612,11 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       if (pathname === "/api/quotation-terms" && upperMethod === "POST") {
+        const termsOwnerSales = normalizeSales(getRealLoggedInSalesName() || bodyObj?.sales_name || bodyObj?.sales || getActiveSalesName());
         store.settings.quote_terms = String(bodyObj?.quote_terms || "");
         persistLocalDelta(store);
-        scheduleCloudSalesSync(bodyObj?.sales_name || bodyObj?.sales || getActiveSalesName());
-        return jsonResponse({ status: "success", quote_terms: store.settings.quote_terms, message: "已儲存交貨與驗收條款" });
+        scheduleCloudSalesSync(termsOwnerSales);
+        return jsonResponse({ status: "success", owner_sales: termsOwnerSales, quote_terms: store.settings.quote_terms, message: "已儲存交貨與驗收條款" });
       }
 
       // 4. 報價單查詢 / 新建 / 狀態 / 軟刪除 / 復原
@@ -1861,14 +1873,14 @@ document.addEventListener("DOMContentLoaded", () => {
           target.deleted_at = new Date().toISOString().slice(0, 19).replace("T", " ");
           target._modified = true;
           persistLocalDelta(store);
-          return jsonResponse({ status: "success", message: `報價單【${quoteNo}】已成功移至垃圾桶` });
+          return jsonResponse({ status: "success", owner_sales: target.sales_name, message: `報價單【${quoteNo}】已成功移至垃圾桶` });
         }
         if (action === "restore" && upperMethod === "POST") {
           target.is_deleted = 0;
           target.deleted_at = null;
           target._modified = true;
           persistLocalDelta(store);
-          return jsonResponse({ status: "success", message: `報價單【${quoteNo}】已成功自垃圾桶復原` });
+          return jsonResponse({ status: "success", owner_sales: target.sales_name, message: `報價單【${quoteNo}】已成功自垃圾桶復原` });
         }
         if (action === "attachments" && upperMethod === "POST") {
           const rawAtts = Array.isArray(bodyObj?.attachments) ? bodyObj.attachments : [];
@@ -1975,7 +1987,7 @@ document.addEventListener("DOMContentLoaded", () => {
           target.updated_at = new Date().toISOString().slice(0, 19).replace("T", " ");
           target._modified = true;
           persistLocalDelta(store);
-          return jsonResponse({ status: "success", message: `報價單【${quoteNo}】狀態已更新為「${st}」` });
+          return jsonResponse({ status: "success", owner_sales: target.sales_name, message: `報價單【${quoteNo}】狀態已更新為「${st}」` });
         }
       }
 
@@ -3868,7 +3880,481 @@ document.addEventListener("DOMContentLoaded", () => {
     const DEFAULT_CLOUD_GATEWAY_URL = "https://script.google.com/macros/s/AKfycby7Q0r4s1FIX-6sqRnevzXrjUD3LCtZ3kmuGTV_EGfm0omxu7PXp3WDG1hwkAu5yu_z/exec";
     const LEGACY_OLD_WHITELIST_FNV1A = "78349d03";
     const VALID_BACKEND_MODES = ["local_builtin", "cloud_drive", "company_server"];
-    let cloudPushTimer = null;
+    const CLOUD_AUTO_RETRY_DELAYS_MS = [2000, 4000, 8000];
+    const DIRTY_CLOUD_SALES_STORAGE_KEY = "shihlin_dirty_cloud_sales_v1";
+    const EXPLICIT_DELETED_CUSTS_KEY = "shihlin_explicit_deleted_custs_v1";
+    const MAX_GLOBAL_FAILED_TASKS = 50;
+    const cloudPushTimersBySales = new Map();
+    const cloudPushActiveSales = new Set();
+    const cloudPushRequeueSales = new Set();
+    const globalCloudSyncInFlightTasks = new Map();
+    const globalCloudSyncFailedTasks = new Map();
+    let globalCloudSyncHideTimer = null;
+    let globalCloudBannerCollapsed = false;
+    let manualCloudSyncRunning = false;
+
+    function sleepMs(ms) {
+      return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    function isNonRetryableAuthError(errMsg) {
+      const msg = String(errMsg || "");
+      return /登入逾時|過期|停用|無效|工作證|權限不足|跨區禁止|尚未取得 Google 登入通行證/.test(msg);
+    }
+
+    function loadDirtyCloudSalesSet() {
+      try {
+        const raw = localStorage.getItem(DIRTY_CLOUD_SALES_STORAGE_KEY);
+        const arr = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(arr)) {
+          return new Set(arr.map(x => String(x || "").trim()).filter(Boolean));
+        }
+      } catch (e) {}
+      return new Set();
+    }
+
+    function saveDirtyCloudSalesSet(setObj) {
+      try {
+        const arr = Array.from(setObj || []).map(x => String(x || "").trim()).filter(Boolean);
+        if (arr.length === 0) {
+          localStorage.removeItem(DIRTY_CLOUD_SALES_STORAGE_KEY);
+        } else {
+          localStorage.setItem(DIRTY_CLOUD_SALES_STORAGE_KEY, JSON.stringify(arr));
+        }
+      } catch (e) {}
+    }
+
+    function markSalesBucketDirtyLocal(salesName) {
+      const s = normalizeSales(salesName || "");
+      if (!s) return;
+      const setObj = loadDirtyCloudSalesSet();
+      setObj.add(s);
+      saveDirtyCloudSalesSet(setObj);
+    }
+
+    function clearSalesBucketDirtyLocal(salesName) {
+      const s = normalizeSales(salesName || "");
+      if (!s) return;
+      const setObj = loadDirtyCloudSalesSet();
+      if (setObj.delete(s)) {
+        saveDirtyCloudSalesSet(setObj);
+      }
+    }
+
+    function isSalesBucketDirtyLocal(salesName) {
+      const s = normalizeSales(salesName || "");
+      if (!s) return false;
+      return loadDirtyCloudSalesSet().has(s);
+    }
+
+    function loadExplicitDeletedCustomersMap() {
+      try {
+        const raw = localStorage.getItem(EXPLICIT_DELETED_CUSTS_KEY);
+        const obj = raw ? JSON.parse(raw) : {};
+        return (obj && typeof obj === "object" && !Array.isArray(obj)) ? obj : {};
+      } catch (e) {
+        return {};
+      }
+    }
+
+    function saveExplicitDeletedCustomersMap(mapObj) {
+      try {
+        const cleanObj = {};
+        Object.keys(mapObj || {}).forEach(k => {
+          if (Array.isArray(mapObj[k]) && mapObj[k].length > 0) {
+            cleanObj[k] = mapObj[k];
+          }
+        });
+        if (Object.keys(cleanObj).length === 0) {
+          localStorage.removeItem(EXPLICIT_DELETED_CUSTS_KEY);
+        } else {
+          localStorage.setItem(EXPLICIT_DELETED_CUSTS_KEY, JSON.stringify(cleanObj));
+        }
+      } catch (e) {}
+    }
+
+    function recordExplicitDeletedCustomer(salesName, custName) {
+      const s = normalizeSales(salesName || "");
+      const c = String(custName || "").trim();
+      if (!s || !c) return;
+      const mapObj = loadExplicitDeletedCustomersMap();
+      const arr = Array.isArray(mapObj[s]) ? mapObj[s] : [];
+      if (!arr.some(x => String(x || "").trim().toLowerCase() === c.toLowerCase())) {
+        arr.push(c);
+        mapObj[s] = arr.slice(-200);
+        saveExplicitDeletedCustomersMap(mapObj);
+      }
+    }
+
+    function getExplicitDeletedCustomers(salesName) {
+      const s = normalizeSales(salesName || "");
+      if (!s) return [];
+      const mapObj = loadExplicitDeletedCustomersMap();
+      return Array.isArray(mapObj[s]) ? mapObj[s] : [];
+    }
+
+    function clearExplicitDeletedCustomers(salesName) {
+      const s = normalizeSales(salesName || "");
+      if (!s) return;
+      const mapObj = loadExplicitDeletedCustomersMap();
+      if (Object.prototype.hasOwnProperty.call(mapObj, s)) {
+        delete mapObj[s];
+        saveExplicitDeletedCustomersMap(mapObj);
+      }
+    }
+
+    function hasPendingOrFailedGlobalCloudSyncs() {
+      const casesSum = typeof window.__shihlinGetCasesSyncSummary === "function"
+        ? window.__shihlinGetCasesSyncSummary()
+        : { pendingCount: 0, failedCount: 0 };
+      return (
+        cloudPushTimersBySales.size > 0 ||
+        cloudPushActiveSales.size > 0 ||
+        globalCloudSyncInFlightTasks.size > 0 ||
+        globalCloudSyncFailedTasks.size > 0 ||
+        loadDirtyCloudSalesSet().size > 0 ||
+        (casesSum.pendingCount || 0) > 0 ||
+        (casesSum.failedCount || 0) > 0
+      );
+    }
+
+    function renderGlobalCloudSyncUI({ showSuccess = false, customSuccessMsg = "" } = {}) {
+      const btnTop = document.getElementById("btnGlobalCloudSyncStatus");
+      const banner = document.getElementById("globalCloudSyncBanner");
+      const titleEl = document.getElementById("globalCloudSyncTitle");
+      const detailEl = document.getElementById("globalCloudSyncDetail");
+      const actionsEl = document.getElementById("globalCloudSyncActions");
+
+      const cfg = getGatewayConfig();
+      const isLoggedIn = localStorage.getItem("has_logged_in") === "true" && Boolean(getStoredGoogleAccessToken());
+      const isCloudActive = isLoggedIn && cfg.mode === "cloud_drive" && Boolean(cfg.url);
+
+      const casesSum = typeof window.__shihlinGetCasesSyncSummary === "function"
+        ? window.__shihlinGetCasesSyncSummary()
+        : { pendingCount: 0, failedCount: 0 };
+      const failedList = Array.from(globalCloudSyncFailedTasks.values());
+      const inFlightList = Array.from(globalCloudSyncInFlightTasks.values());
+      const dirtyCount = loadDirtyCloudSalesSet().size;
+      const totalFailed = failedList.length + (casesSum.failedCount || 0);
+      const totalPending = inFlightList.length + cloudPushTimersBySales.size + (casesSum.pendingCount || 0) + (dirtyCount > inFlightList.length && totalFailed === 0 ? (dirtyCount - inFlightList.length) : 0);
+
+      if (btnTop) {
+        if (!isCloudActive) {
+          btnTop.classList.add("hidden");
+        } else {
+          btnTop.classList.remove("hidden", "is-synced", "is-syncing", "is-error");
+          if (totalFailed > 0) {
+            btnTop.classList.add("is-error");
+            btnTop.textContent = `未上傳 (${totalFailed})｜手動上傳`;
+            btnTop.title = "有資料尚未成功上傳至雲端，點擊立即手動重試上傳";
+          } else if (totalPending > 0 || manualCloudSyncRunning) {
+            btnTop.classList.add("is-syncing");
+            btnTop.textContent = `上傳中 (${Math.max(1, totalPending)})`;
+            btnTop.title = "正在背景自動上傳雲端資料";
+          } else {
+            btnTop.classList.add("is-synced");
+            btnTop.textContent = "雲端已同步";
+            btnTop.title = "所有本機異動已同步，點此可手動立即上傳目前工作區";
+          }
+        }
+      }
+
+      if (!banner || !titleEl || !detailEl || !actionsEl) return;
+      if (globalCloudSyncHideTimer) {
+        clearTimeout(globalCloudSyncHideTimer);
+        globalCloudSyncHideTimer = null;
+      }
+
+      if (!isCloudActive) {
+        banner.classList.add("hidden");
+        return;
+      }
+
+      banner.classList.remove("is-uploading", "is-success", "is-error");
+
+      if (inFlightList.length > 0) {
+        const topTask = inFlightList[0];
+        const retryTag = topTask.attempt > 0
+          ? `（自動重試 ${topTask.attempt}/${topTask.maxRetries}）`
+          : "";
+        banner.classList.add("is-uploading");
+        titleEl.textContent = `正在背景上傳雲端資料（剩餘 ${Math.max(1, inFlightList.length + cloudPushTimersBySales.size)} 項）`;
+        detailEl.textContent = `${topTask.label}${retryTag}，請暫勿關閉或重新整理網頁`;
+        actionsEl.innerHTML = "";
+        actionsEl.classList.add("hidden");
+        banner.classList.remove("hidden");
+        return;
+      }
+
+      if (failedList.length > 0) {
+        if (globalCloudBannerCollapsed) {
+          banner.classList.add("hidden");
+          return;
+        }
+        const lastFail = failedList[failedList.length - 1];
+        banner.classList.add("is-error");
+        titleEl.textContent = `雲端背景上傳失敗（${failedList.length} 項待補傳）`;
+        detailEl.textContent = `${lastFail.label}：${lastFail.errorMsg || "連線異常"}（已自動重試 3 次仍失敗，資料暫存於本機）`;
+        actionsEl.innerHTML = "";
+
+        const btnManual = document.createElement("button");
+        btnManual.type = "button";
+        btnManual.className = "btn-case-mini";
+        btnManual.textContent = "手動立即上傳";
+        btnManual.addEventListener("click", () => {
+          triggerManualCloudSyncNow();
+        });
+        actionsEl.appendChild(btnManual);
+
+        const btnFold = document.createElement("button");
+        btnFold.type = "button";
+        btnFold.className = "btn-case-mini";
+        btnFold.textContent = "稍後處理";
+        btnFold.addEventListener("click", () => {
+          globalCloudBannerCollapsed = true;
+          renderGlobalCloudSyncUI();
+        });
+        actionsEl.appendChild(btnFold);
+
+        actionsEl.classList.remove("hidden");
+        banner.classList.remove("hidden");
+        return;
+      }
+
+      if (showSuccess) {
+        banner.classList.add("is-success");
+        titleEl.textContent = "雲端同步完成";
+        detailEl.textContent = customSuccessMsg || "本機最新資料已安全寫回 Google 雲端硬碟";
+        actionsEl.innerHTML = "";
+        actionsEl.classList.add("hidden");
+        banner.classList.remove("hidden");
+        globalCloudSyncHideTimer = setTimeout(() => {
+          if (banner && globalCloudSyncInFlightTasks.size === 0 && globalCloudSyncFailedTasks.size === 0) {
+            banner.classList.add("hidden");
+          }
+        }, 3000);
+        return;
+      }
+
+      actionsEl.innerHTML = "";
+      actionsEl.classList.add("hidden");
+      banner.classList.add("hidden");
+    }
+
+    async function runCloudWriteWithAutoRetry({
+      key,
+      label,
+      salesName = "",
+      runFn,
+      onSuccess = null,
+      suppressFailureThrow = false
+    }) {
+      const cfg = getGatewayConfig();
+      if (cfg.mode !== "cloud_drive" || !cfg.url) {
+        return typeof runFn === "function" ? await runFn() : null;
+      }
+      const taskKey = String(key || ("cloud_task_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7)));
+      const safeLabel = String(label || "雲端資料同步").trim();
+      const safeSales = normalizeSales(salesName || "");
+
+      globalCloudBannerCollapsed = false;
+      globalCloudSyncFailedTasks.delete(taskKey);
+
+      let lastErr = null;
+      for (let attempt = 0; attempt <= CLOUD_AUTO_RETRY_DELAYS_MS.length; attempt += 1) {
+        globalCloudSyncInFlightTasks.set(taskKey, {
+          key: taskKey,
+          label: safeLabel,
+          salesName: safeSales,
+          attempt,
+          maxRetries: CLOUD_AUTO_RETRY_DELAYS_MS.length
+        });
+        renderGlobalCloudSyncUI();
+
+        try {
+          const res = await runFn();
+          if (res && typeof res === "object" && Object.prototype.hasOwnProperty.call(res, "status") && res.status !== "ok") {
+            throw new Error(res.msg || "雲端寫入未回傳成功狀態");
+          }
+          globalCloudSyncInFlightTasks.delete(taskKey);
+          globalCloudSyncFailedTasks.delete(taskKey);
+          if (typeof onSuccess === "function") {
+            try {
+              await onSuccess(res);
+            } catch (cbErr) {
+              console.warn("[雲端同步後更新異常]", cbErr?.message || cbErr);
+            }
+          }
+          renderGlobalCloudSyncUI({ showSuccess: true });
+          return res;
+        } catch (err) {
+          lastErr = err;
+          const errMsg = String(err?.message || err || "雲端連線失敗");
+          const shouldStop = isNonRetryableAuthError(errMsg) || attempt >= CLOUD_AUTO_RETRY_DELAYS_MS.length;
+          if (!shouldStop) {
+            const waitMs = CLOUD_AUTO_RETRY_DELAYS_MS[attempt] || 2000;
+            globalCloudSyncInFlightTasks.set(taskKey, {
+              key: taskKey,
+              label: safeLabel,
+              salesName: safeSales,
+              attempt: attempt + 1,
+              maxRetries: CLOUD_AUTO_RETRY_DELAYS_MS.length
+            });
+            renderGlobalCloudSyncUI();
+            await sleepMs(waitMs);
+            continue;
+          }
+
+          globalCloudSyncInFlightTasks.delete(taskKey);
+          if (globalCloudSyncFailedTasks.size >= MAX_GLOBAL_FAILED_TASKS && !globalCloudSyncFailedTasks.has(taskKey)) {
+            const oldestKey = globalCloudSyncFailedTasks.keys().next().value;
+            if (oldestKey) globalCloudSyncFailedTasks.delete(oldestKey);
+          }
+          globalCloudSyncFailedTasks.set(taskKey, {
+            key: taskKey,
+            label: safeLabel,
+            salesName: safeSales,
+            errorMsg: errMsg,
+            failedAt: new Date().toISOString(),
+            retryFn: () => runCloudWriteWithAutoRetry({
+              key: taskKey,
+              label: safeLabel,
+              salesName: safeSales,
+              runFn,
+              onSuccess,
+              suppressFailureThrow: true
+            })
+          });
+          renderGlobalCloudSyncUI();
+          if (suppressFailureThrow) {
+            return null;
+          }
+          throw err;
+        }
+      }
+      if (suppressFailureThrow) return null;
+      throw lastErr || new Error("雲端同步失敗");
+    }
+
+    async function executeReliableSalesBucketPush(salesName, { throwOnError = false } = {}) {
+      const cfg = getGatewayConfig();
+      if (cfg.mode !== "cloud_drive" || !cfg.url) return null;
+      const s = normalizeSales(salesName || localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "");
+      if (!s) return null;
+
+      if (cloudPushTimersBySales.has(s)) {
+        clearTimeout(cloudPushTimersBySales.get(s));
+        cloudPushTimersBySales.delete(s);
+      }
+
+      if (cloudPushActiveSales.has(s)) {
+        cloudPushRequeueSales.add(s);
+        markSalesBucketDirtyLocal(s);
+        renderGlobalCloudSyncUI();
+        return null;
+      }
+
+      cloudPushActiveSales.add(s);
+      try {
+        const res = await runCloudWriteWithAutoRetry({
+          key: `sales_bucket::${s}`,
+          label: `工作區資料（${s}）`,
+          salesName: s,
+          suppressFailureThrow: !throwOnError,
+          runFn: () => pushSalesBucketToCloudNow(s),
+          onSuccess: () => {
+            if (!cloudPushRequeueSales.has(s)) {
+              clearSalesBucketDirtyLocal(s);
+            }
+          }
+        });
+        return res;
+      } finally {
+        cloudPushActiveSales.delete(s);
+        if (cloudPushRequeueSales.has(s)) {
+          cloudPushRequeueSales.delete(s);
+          markSalesBucketDirtyLocal(s);
+          executeReliableSalesBucketPush(s, { throwOnError: false }).catch(() => {});
+        } else {
+          renderGlobalCloudSyncUI();
+        }
+      }
+    }
+
+    async function triggerManualCloudSyncNow() {
+      if (manualCloudSyncRunning) {
+        showAuthToast("目前正在進行手動雲端上傳，請稍候...", 2500);
+        return;
+      }
+      const cfg = getGatewayConfig();
+      if (cfg.mode !== "cloud_drive" || !cfg.url) {
+        showAuthToast("目前為離線／本機模式，未啟用 Google 雲端硬碟同步", 3000);
+        return;
+      }
+      const token = getStoredGoogleAccessToken();
+      const expAt = getStoredGoogleTokenExpiresAt();
+      if (!token || (expAt > 0 && Date.now() >= expAt)) {
+        handleCloudSessionExpiredNotice("登入工作證已到期，請重新登入 Google 帳號後再點擊手動上傳（本機資料已安全保留）。");
+        return;
+      }
+
+      manualCloudSyncRunning = true;
+      globalCloudBannerCollapsed = false;
+      renderGlobalCloudSyncUI();
+      try {
+        const retriedSales = new Set();
+        const failedEntries = Array.from(globalCloudSyncFailedTasks.values());
+        for (const item of failedEntries) {
+          if (item && typeof item.retryFn === "function") {
+            if (item.salesName) retriedSales.add(item.salesName);
+            await item.retryFn().catch(() => {});
+          }
+        }
+
+        const dirtySales = Array.from(loadDirtyCloudSalesSet());
+        for (const sName of dirtySales) {
+          if (!retriedSales.has(sName)) {
+            retriedSales.add(sName);
+            await executeReliableSalesBucketPush(sName, { throwOnError: false });
+          }
+        }
+
+        if (typeof window.__shihlinRetryFailedCasesUploads === "function") {
+          await window.__shihlinRetryFailedCasesUploads();
+        }
+
+        const activeSales = normalizeSales(localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "");
+        if (failedEntries.length === 0 && dirtySales.length === 0 && activeSales) {
+          await executeReliableSalesBucketPush(activeSales, { throwOnError: false });
+        }
+
+        if (!hasPendingOrFailedGlobalCloudSyncs()) {
+          renderGlobalCloudSyncUI({ showSuccess: true, customSuccessMsg: "已手動完成所有資料上傳至 Google 雲端硬碟" });
+          showAuthToast("已手動完成雲端上傳，所有資料已安全保存", 3000);
+        } else {
+          renderGlobalCloudSyncUI();
+          showAuthToast("部分項目仍無法上傳，請查看右下角警示訊息並確認網路與帳號授權", 4500);
+        }
+      } finally {
+        manualCloudSyncRunning = false;
+        renderGlobalCloudSyncUI();
+      }
+    }
+
+    window.__shihlinRenderGlobalCloudSyncUI = renderGlobalCloudSyncUI;
+    window.__shihlinHasPendingOrFailedGlobalCloudSyncs = hasPendingOrFailedGlobalCloudSyncs;
+    window.__shihlinTriggerManualCloudSync = triggerManualCloudSyncNow;
+    window.__shihlinRunCloudWriteWithAutoRetry = runCloudWriteWithAutoRetry;
+    window.__shihlinScheduleCloudSalesSync = (sName, opts) => scheduleCloudSalesSync(sName, opts);
+    window.__shihlinRecordExplicitDeletedCustomer = recordExplicitDeletedCustomer;
+
+    const btnGlobalSyncTop = document.getElementById("btnGlobalCloudSyncStatus");
+    if (btnGlobalSyncTop && !btnGlobalSyncTop.dataset.boundSyncBtn) {
+      btnGlobalSyncTop.dataset.boundSyncBtn = "1";
+      btnGlobalSyncTop.addEventListener("click", () => {
+        triggerManualCloudSyncNow();
+      });
+    }
 
     // 不可逆雜湊比對舊版網址，避免公開程式碼殘留舊後端真實路徑
     function hashUrlFnv1a(str) {
@@ -4027,17 +4513,24 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
 
-    // 將單一業務的本機工作區資料打包並排隊同步寫回 Google 雲端硬碟個人隔離檔
+    // 將單一業務的本機工作區資料打包並即時寫回 Google 雲端硬碟個人隔離檔
     async function pushSalesBucketToCloudNow(salesName) {
       const cfg = getGatewayConfig();
       if (cfg.mode !== "cloud_drive" || !cfg.url) return null;
-      if (cloudPushTimer) {
-        clearTimeout(cloudPushTimer);
-        cloudPushTimer = null;
-      }
       const store = await ensureSeedLoaded();
       const s = normalizeSales(salesName || localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "");
       if (!s) return null;
+
+      if (cloudPushTimersBySales.has(s)) {
+        clearTimeout(cloudPushTimersBySales.get(s));
+        cloudPushTimersBySales.delete(s);
+      }
+
+      const realLoggedInSales = typeof getRealLoggedInSalesName === "function"
+        ? normalizeSales(getRealLoggedInSalesName() || "")
+        : "";
+      const isSyncingOwnBucket = !realLoggedInSales || s === realLoggedInSales;
+
       const payload = {
         customers: ensureCustomerBucket(store, s),
         deactivated_customers: ensureDeactivatedCustBucket(store, s),
@@ -4050,26 +4543,41 @@ document.addEventListener("DOMContentLoaded", () => {
         special_price_apps: Array.isArray(store.special_price_apps_by_sales?.[s]) ? store.special_price_apps_by_sales[s] : [],
         sales_forecasts: Array.isArray(store.sales_forecasts_by_sales?.[s]) ? store.sales_forecasts_by_sales[s] : [],
         driver_metrics: Array.isArray(store.driver_metrics_by_sales?.[s]) ? store.driver_metrics_by_sales[s] : [],
-        driver_requests: Array.isArray(store.driver_requests_by_sales?.[s]) ? store.driver_requests_by_sales[s] : [],
-        quotation_prefs: {
-          supplier_info: store.settings?.[`supplier_info_${s}`] || "",
-          tax_rate: store.settings?.tax_rate ?? "",
-          round_digits: store.settings?.round_digits ?? "",
-          round_mode: store.settings?.round_mode ?? "",
-          customer_sort_mode: store.settings?.customer_sort_mode ?? "",
-          quote_terms: store.settings?.quote_terms ?? ""
-        }
+        driver_requests: Array.isArray(store.driver_requests_by_sales?.[s]) ? store.driver_requests_by_sales[s] : []
       };
+
+      if (isSyncingOwnBucket) {
+        const ownPrefs = {};
+        const putPrefIfNonEmpty = (k, v) => {
+          if (v !== undefined && v !== null && String(v).trim() !== "") {
+            ownPrefs[k] = v;
+          }
+        };
+        putPrefIfNonEmpty("supplier_info", store.settings?.[`supplier_info_${s}`]);
+        putPrefIfNonEmpty("tax_rate", store.settings?.tax_rate);
+        putPrefIfNonEmpty("round_digits", store.settings?.round_digits);
+        putPrefIfNonEmpty("round_mode", store.settings?.round_mode);
+        putPrefIfNonEmpty("customer_sort_mode", store.settings?.customer_sort_mode);
+        putPrefIfNonEmpty("quote_terms", store.settings?.quote_terms);
+        putPrefIfNonEmpty("default_rows", store.settings?.default_rows || localStorage.getItem("shihlin_quote_default_rows"));
+        if (Object.keys(ownPrefs).length > 0) {
+          payload.quotation_prefs = ownPrefs;
+        }
+      }
+
       const pendingSet = pendingAllowEmptyKeysBySales[s];
       const allowEmptyKeys = pendingSet
         ? Array.from(pendingSet).filter(k => ALLOWED_EXPLICIT_EMPTY_SYNC_KEYS.has(k))
         : [];
+      const explicitDeletedCustomers = getExplicitDeletedCustomers(s);
       const syncResp = await callCloudGatewayAction("sync_sales_data", {
         target_sales: s,
         payload,
-        allow_empty_keys: allowEmptyKeys
+        allow_empty_keys: allowEmptyKeys,
+        explicit_deleted_customers: explicitDeletedCustomers
       });
       allowEmptyKeys.forEach(k => clearExplicitAllowEmptyKey(s, k));
+      clearExplicitDeletedCustomers(s);
       // 若雲端中央發號帳本偵測到跨業務同前綴撞號並順延了新單號，自動同步更新本機快取
       if (syncResp && Array.isArray(syncResp.reassigned_quotes) && syncResp.reassigned_quotes.length > 0) {
         const qBucket = ensureQuoteBucket(store, s);
@@ -4089,17 +4597,23 @@ document.addEventListener("DOMContentLoaded", () => {
       return syncResp;
     }
 
-    function scheduleCloudSalesSync(salesName) {
+    function scheduleCloudSalesSync(salesName, opts = {}) {
       const cfg = getGatewayConfig();
       if (cfg.mode !== "cloud_drive" || !cfg.url) return;
       const targetSales = normalizeSales(salesName || localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "");
       if (!targetSales) return;
-      if (cloudPushTimer) clearTimeout(cloudPushTimer);
-      cloudPushTimer = setTimeout(() => {
-        pushSalesBucketToCloudNow(targetSales).catch(err => {
-          console.warn("[雲端同步提醒] 背景寫回雲端暫緩，資料已安全保留於本機緩衝：", err?.message || err);
-        });
-      }, 800);
+      markSalesBucketDirtyLocal(targetSales);
+      renderGlobalCloudSyncUI();
+      if (cloudPushTimersBySales.has(targetSales)) {
+        clearTimeout(cloudPushTimersBySales.get(targetSales));
+        cloudPushTimersBySales.delete(targetSales);
+      }
+      const delayMs = (opts && opts.immediate) ? 0 : 600;
+      const timerId = setTimeout(() => {
+        cloudPushTimersBySales.delete(targetSales);
+        executeReliableSalesBucketPush(targetSales, { throwOnError: false });
+      }, delayMs);
+      cloudPushTimersBySales.set(targetSales, timerId);
     }
 
     function syncCloudSharedSettingsToLocalStorage(sharedSettings) {
@@ -4181,7 +4695,12 @@ document.addEventListener("DOMContentLoaded", () => {
         setStoredProductsMasterVersion(cloudData.products_version);
       }
       if (!isTeamOnly && cloudData.shared_settings && typeof cloudData.shared_settings === "object") {
-        store.settings = { ...(store.settings || {}), ...cloudData.shared_settings };
+        const sanitizedShared = { ...cloudData.shared_settings };
+        // 共用設定不可覆蓋個人報價財務與操作參數
+        ["tax_rate", "round_digits", "round_mode", "customer_sort_mode", "quote_terms", "default_rows"].forEach(pk => {
+          delete sanitizedShared[pk];
+        });
+        store.settings = { ...(store.settings || {}), ...sanitizedShared };
         syncCloudSharedSettingsToLocalStorage(cloudData.shared_settings);
         if (Array.isArray(cloudData.shared_settings.salespersons_order) && cloudData.shared_settings.salespersons_order.length > 0) {
           store.salespersons = cloudData.shared_settings.salespersons_order
@@ -4216,9 +4735,81 @@ document.addEventListener("DOMContentLoaded", () => {
         };
       }
       const byPerson = cloudData.sales_data_by_person || {};
+      const needsDirtyReuploadSales = [];
+      const loggedInNameForPrefs = normalizeSales(cloudData.user?.sales_name || "");
+      const activeCheckForPrefs = normalizeSales(localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "");
+
       Object.keys(byPerson).forEach(personName => {
         const bucket = byPerson[personName];
         if (!bucket || typeof bucket !== "object") return;
+        const isDirtyPerson = isSalesBucketDirtyLocal(personName);
+
+        if (isDirtyPerson) {
+          // 防洗白保護：若本機仍有尚未上傳成功之異動，改以安全合併保留本機新單與已修改紀錄並於拉取後自動補傳
+          if (Array.isArray(bucket.customers)) {
+            const localCusts = Array.isArray(store.customers_by_sales[personName]) ? store.customers_by_sales[personName] : [];
+            const delSet = new Set(getExplicitDeletedCustomers(personName).map(x => String(x || "").trim().toLowerCase()).filter(Boolean));
+            const cMergeMap = new Map();
+            bucket.customers.forEach(cc => {
+              const ck = String(cc?.name || "").trim().toLowerCase();
+              if (ck && !delSet.has(ck)) cMergeMap.set(ck, cc);
+            });
+            localCusts.forEach(lc => {
+              const lk = String(lc?.name || "").trim().toLowerCase();
+              if (lk && !delSet.has(lk)) cMergeMap.set(lk, lc);
+            });
+            store.customers_by_sales[personName] = Array.from(cMergeMap.values());
+          }
+          if (Array.isArray(bucket.deactivated_customers)) {
+            const localDeact = Array.isArray(store.deactivated_customers_by_sales?.[personName]) ? store.deactivated_customers_by_sales[personName] : [];
+            if (localDeact.length === 0) {
+              if (!store.deactivated_customers_by_sales) store.deactivated_customers_by_sales = {};
+              store.deactivated_customers_by_sales[personName] = bucket.deactivated_customers;
+            }
+          }
+          if (Array.isArray(bucket.quotations)) {
+            const localQuotes = Array.isArray(store.quotations_by_sales[personName]) ? store.quotations_by_sales[personName] : [];
+            const qMergeMap = new Map();
+            bucket.quotations.forEach(cq => {
+              if (cq && cq.quote_no) qMergeMap.set(String(cq.quote_no), cq);
+            });
+            localQuotes.forEach(lq => {
+              if (lq && lq.quote_no) {
+                const qKey = String(lq.quote_no);
+                const existingCq = qMergeMap.get(qKey);
+                if (!existingCq || lq._modified === true || String(lq.updated_at || "") >= String(existingCq.updated_at || "")) {
+                  qMergeMap.set(qKey, lq);
+                }
+              }
+            });
+            store.quotations_by_sales[personName] = Array.from(qMergeMap.values()).sort((a, b) => {
+              const idA = Number(a.id) || 0;
+              const idB = Number(b.id) || 0;
+              if (idA !== idB) return idB - idA;
+              return String(b.quote_date || b.created_at || "").localeCompare(String(a.quote_date || a.created_at || ""));
+            });
+          }
+          const keepLocalOrTakeCloud = (bucketMapName, cloudArr) => {
+            if (!Array.isArray(cloudArr)) return;
+            if (!store[bucketMapName]) store[bucketMapName] = {};
+            const curArr = Array.isArray(store[bucketMapName][personName]) ? store[bucketMapName][personName] : [];
+            if (curArr.length === 0) {
+              store[bucketMapName][personName] = cloudArr;
+            }
+          };
+          keepLocalOrTakeCloud("drafts_by_sales", bucket.drafts);
+          keepLocalOrTakeCloud("special_products_by_sales", bucket.special_products);
+          keepLocalOrTakeCloud("daily_reports_by_sales", bucket.daily_reports);
+          keepLocalOrTakeCloud("opportunities_by_sales", bucket.opportunities);
+          keepLocalOrTakeCloud("deals_by_sales", bucket.deals);
+          keepLocalOrTakeCloud("special_price_apps_by_sales", bucket.special_price_apps);
+          keepLocalOrTakeCloud("sales_forecasts_by_sales", bucket.sales_forecasts);
+          keepLocalOrTakeCloud("driver_metrics_by_sales", bucket.driver_metrics);
+          keepLocalOrTakeCloud("driver_requests_by_sales", bucket.driver_requests);
+          needsDirtyReuploadSales.push(personName);
+          return;
+        }
+
         if (Array.isArray(bucket.customers)) store.customers_by_sales[personName] = bucket.customers;
         if (Array.isArray(bucket.deactivated_customers)) {
           if (!store.deactivated_customers_by_sales) store.deactivated_customers_by_sales = {};
@@ -4255,13 +4846,21 @@ document.addEventListener("DOMContentLoaded", () => {
           if (prefs.supplier_info) {
             store.settings[`supplier_info_${personName}`] = String(prefs.supplier_info);
           }
-          const activeCheck = localStorage.getItem("shihlin_pwa_active_sales") || "";
-          if (personName === activeCheck) {
-            if (prefs.tax_rate !== "" && prefs.tax_rate !== undefined) store.settings.tax_rate = String(prefs.tax_rate);
-            if (prefs.round_digits !== "" && prefs.round_digits !== undefined) store.settings.round_digits = String(prefs.round_digits);
+          const shouldApplyPersonalPrefs =
+            (activeCheckForPrefs && personName === activeCheckForPrefs) ||
+            (loggedInNameForPrefs && personName === loggedInNameForPrefs) ||
+            (!activeCheckForPrefs && !loggedInNameForPrefs && personName === normalizeSales(s));
+          if (shouldApplyPersonalPrefs) {
+            if (prefs.tax_rate !== "" && prefs.tax_rate !== undefined && prefs.tax_rate !== null) store.settings.tax_rate = String(prefs.tax_rate);
+            if (prefs.round_digits !== "" && prefs.round_digits !== undefined && prefs.round_digits !== null) store.settings.round_digits = String(prefs.round_digits);
             if (prefs.round_mode) store.settings.round_mode = String(prefs.round_mode);
             if (prefs.customer_sort_mode) store.settings.customer_sort_mode = String(prefs.customer_sort_mode);
             if (prefs.quote_terms) store.settings.quote_terms = String(prefs.quote_terms);
+            if (prefs.default_rows !== "" && prefs.default_rows !== undefined && prefs.default_rows !== null) {
+              const safeDefRows = String(Math.max(1, Math.min(50, parseInt(prefs.default_rows, 10) || 5)));
+              store.settings.default_rows = safeDefRows;
+              try { localStorage.setItem("shihlin_quote_default_rows", safeDefRows); } catch (e) {}
+            }
           }
         }
       });
@@ -4269,6 +4868,12 @@ document.addEventListener("DOMContentLoaded", () => {
       if (typeof window.__shihlinAfterCloudPull === "function") {
         window.__shihlinAfterCloudPull({ backgroundTeamOnly: isTeamOnly });
       }
+      if (needsDirtyReuploadSales.length > 0) {
+        needsDirtyReuploadSales.forEach(sn => {
+          scheduleCloudSalesSync(sn, { immediate: true });
+        });
+      }
+      renderGlobalCloudSyncUI();
       return cloudData;
     }
 
@@ -4306,14 +4911,18 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     }
 
-    // 資安防護：當切換不同 Google 帳號或登出時，強制清空本機前一位使用者的業務暫存與草稿
+    // 資安防護：當切換不同 Google 帳號或登出時，強制清空本機前一位使用者的業務暫存、待補傳佇列與草稿
     async function clearCrossUserSensitiveLocalCache() {
-      if (cloudPushTimer) {
-        clearTimeout(cloudPushTimer);
-        cloudPushTimer = null;
-      }
+      cloudPushTimersBySales.forEach(tid => clearTimeout(tid));
+      cloudPushTimersBySales.clear();
+      cloudPushActiveSales.clear();
+      cloudPushRequeueSales.clear();
+      globalCloudSyncInFlightTasks.clear();
+      globalCloudSyncFailedTasks.clear();
       try {
         localStorage.removeItem(CENTRALIZED_LOCAL_STORAGE_KEY);
+        localStorage.removeItem(DIRTY_CLOUD_SALES_STORAGE_KEY);
+        localStorage.removeItem(EXPLICIT_DELETED_CUSTS_KEY);
         localStorage.removeItem("shihlin_salespersons_order");
         localStorage.removeItem("shihlin_salespersons_default_order");
         localStorage.removeItem("shihlin_pwa_deactivated_salespersons");
@@ -4332,6 +4941,7 @@ document.addEventListener("DOMContentLoaded", () => {
       } catch (e) {}
       storeMem = null;
       storeLoadPromise = null;
+      renderGlobalCloudSyncUI();
     }
 
     const INVENTORY_SNAPSHOT_KEY = "shihlin_inventory_snapshot_v1";
@@ -4740,16 +5350,28 @@ document.addEventListener("DOMContentLoaded", () => {
       saveConfig: saveGatewayConfig,
       pingStatus: (customUrl) => callCloudGatewayAction("ping_status", {}, customUrl),
       pullWorkspace: pullCloudWorkspaceAndMerge,
-      pushSalesBucket: pushSalesBucketToCloudNow,
+      pushSalesBucket: (salesName) => executeReliableSalesBucketPush(salesName, { throwOnError: true }),
       seedCloudTestStore: seedCloudTestStoreFromCurrent,
-      uploadStandardProductsMaster: (productsArr) => callCloudGatewayAction("admin_upload_products_master", { products: productsArr }),
+      uploadStandardProductsMaster: (productsArr) => runCloudWriteWithAutoRetry({
+        key: "admin_upload_products_master",
+        label: "公司發行牌價表",
+        runFn: () => callCloudGatewayAction("admin_upload_products_master", { products: productsArr })
+      }),
       getStandardProductsCount: async () => {
         const s = await ensureSeedLoaded();
         return Array.isArray(s.products) ? s.products.length : 0;
       },
-      uploadForecastBase: (forecastBaseObj) => callCloudGatewayAction("admin_upload_forecast_base", { forecast_base: forecastBaseObj }),
+      uploadForecastBase: (forecastBaseObj) => runCloudWriteWithAutoRetry({
+        key: "admin_upload_forecast_base",
+        label: "業績預測歸戶底數",
+        runFn: () => callCloudGatewayAction("admin_upload_forecast_base", { forecast_base: forecastBaseObj })
+      }),
       saveSalespersonsRoster: async (rosterPayload) => {
-        const res = await callCloudGatewayAction("save_salespersons_roster", rosterPayload || {});
+        const res = await runCloudWriteWithAutoRetry({
+          key: "save_salespersons_roster",
+          label: "業務人員名冊與權限設定",
+          runFn: () => callCloudGatewayAction("save_salespersons_roster", rosterPayload || {})
+        });
         if (res && res.shared_settings) {
           syncCloudSharedSettingsToLocalStorage(res.shared_settings);
           const store = await ensureSeedLoaded();
@@ -4764,16 +5386,34 @@ document.addEventListener("DOMContentLoaded", () => {
         return res;
       },
       handoverSalesData: async (handoverPayload) => {
-        return await callCloudGatewayAction("handover_sales_data", handoverPayload || {});
+        return await runCloudWriteWithAutoRetry({
+          key: "handover_sales_data",
+          label: "客戶與報價資料交接",
+          runFn: () => callCloudGatewayAction("handover_sales_data", handoverPayload || {})
+        });
       },
       saveScoreboardGrids: async (gridsPayload) => {
-        return await callCloudGatewayAction("save_scoreboard_grids", gridsPayload || {});
+        return await runCloudWriteWithAutoRetry({
+          key: "save_scoreboard_grids",
+          label: "戰情看板目標與出貨總表",
+          runFn: () => callCloudGatewayAction("save_scoreboard_grids", gridsPayload || {})
+        });
       },
       reviewDriverRequest: async (reviewPayload) => {
-        return await callCloudGatewayAction("review_driver_request", reviewPayload || {});
+        return await runCloudWriteWithAutoRetry({
+          key: `review_driver_request::${reviewPayload?.request_id || "req"}`,
+          label: "領先指標變更審核",
+          salesName: reviewPayload?.target_sales || "",
+          runFn: () => callCloudGatewayAction("review_driver_request", reviewPayload || {})
+        });
       },
       reviewSpecialPriceApp: async (reviewPayload) => {
-        return await callCloudGatewayAction("review_special_price_app", reviewPayload || {});
+        return await runCloudWriteWithAutoRetry({
+          key: `review_special_price_app::${reviewPayload?.app_id || "app"}`,
+          label: "專案售價申請單審核",
+          salesName: reviewPayload?.applicant_sales || "",
+          runFn: () => callCloudGatewayAction("review_special_price_app", reviewPayload || {})
+        });
       },
       getInventory: async (opts = {}) => {
         return await callCloudGatewayAction("get_inventory", {
@@ -4900,7 +5540,12 @@ document.addEventListener("DOMContentLoaded", () => {
       getStockInfoForSku: (modelNo, specText = "", partNumber = "") =>
         getStockInfoFromSnapshot(loadInventorySnapshot(), modelNo, specText, partNumber),
       formatStockModDateTaiwan,
-      uploadQuoteAttachment: async (payload) => callCloudGatewayAction("upload_quote_attachment", payload || {}),
+      uploadQuoteAttachment: async (payload) => runCloudWriteWithAutoRetry({
+        key: `upload_quote_attachment::${payload?.quote_no || "q"}::${payload?.index || "1"}`,
+        label: `報價單附圖（${payload?.quote_no || ""}）`,
+        salesName: payload?.target_sales || "",
+        runFn: () => callCloudGatewayAction("upload_quote_attachment", payload || {})
+      }),
       getQuoteAttachment: async (payload) => callCloudGatewayAction("get_quote_attachment", payload || {}),
       getOgsmDailyReports: async (opts = {}) => {
         return await callCloudGatewayAction("get_ogsm_daily_reports", opts || {});
@@ -5310,7 +5955,15 @@ document.addEventListener("DOMContentLoaded", () => {
         const resp = await handleBuiltinApiRequest(parsedUrl, method, bodyObj);
         const skipCloudSync = parsedUrl.pathname.endsWith("/review");
         if (!skipCloudSync && gwCfg.mode === "cloud_drive" && gwCfg.url && method !== "GET" && resp && resp.ok) {
+          let respOwnerSales = "";
+          try {
+            const respData = await resp.clone().json();
+            if (respData && respData.owner_sales) {
+              respOwnerSales = String(respData.owner_sales).trim();
+            }
+          } catch (e) {}
           const affectedSales =
+            respOwnerSales ||
             bodyObj?.sales_name ||
             bodyObj?.applicant_sales ||
             bodyObj?.owner_sales ||
@@ -6087,6 +6740,9 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       if (typeof window.__shihlinRefreshProductsUI === "function") {
         window.__shihlinRefreshProductsUI();
+      }
+      if (typeof loadQuotationFinanceSettings === "function") {
+        loadQuotationFinanceSettings();
       }
     }
     refreshAllSalespersonDependentUIs();
@@ -9935,8 +10591,27 @@ document.addEventListener("DOMContentLoaded", () => {
     return Boolean(casesCloudUploadActiveTask) || casesCloudUploadQueue.length > 0 || casesCloudUploadFailed.length > 0;
   }
 
+  window.__shihlinGetCasesSyncSummary = () => ({
+    pendingCount: (casesCloudUploadActiveTask ? 1 : 0) + casesCloudUploadQueue.length,
+    failedCount: casesCloudUploadFailed.length
+  });
+
+  window.__shihlinRetryFailedCasesUploads = async () => {
+    if (casesCloudUploadFailed.length === 0) return;
+    const toRetry = casesCloudUploadFailed.splice(0, casesCloudUploadFailed.length);
+    toRetry.forEach(item => {
+      const { errorMsg, retryAttempt, ...rest } = item;
+      casesCloudUploadQueue.push(rest);
+    });
+    renderCasesCloudUploadBanner();
+    await processCasesCloudUploadQueue();
+  };
+
   window.addEventListener("beforeunload", (e) => {
-    if (hasPendingOrFailedCasesUploads()) {
+    const hasPendingAll = typeof window.__shihlinHasPendingOrFailedGlobalCloudSyncs === "function"
+      ? window.__shihlinHasPendingOrFailedGlobalCloudSyncs()
+      : hasPendingOrFailedCasesUploads();
+    if (hasPendingAll) {
       e.preventDefault();
       e.returnValue = "";
     }
@@ -9955,14 +10630,20 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (pendingCount > 0) {
       const isOwnedByCurrent = curOwner && casesCloudUploadActiveTask && casesCloudUploadActiveTask.ownerSales === curOwner;
+      const retryBadge = casesCloudUploadActiveTask && casesCloudUploadActiveTask.retryAttempt > 0
+        ? `（自動重試 ${casesCloudUploadActiveTask.retryAttempt}/3）`
+        : "";
       casesCloudUploadBanner.classList.add("is-uploading");
       casesCloudUploadTitle.textContent = `正在背景上傳雲端資料（剩餘 ${pendingCount} 項）`;
       casesCloudUploadDetail.textContent = isOwnedByCurrent
-        ? `${casesCloudUploadActiveTask.label}，您可繼續操作其他項目`
-        : "背景上傳佇列處理中，請勿立即關閉瀏覽器";
+        ? `${casesCloudUploadActiveTask.label}${retryBadge}，您可繼續操作其他項目`
+        : `背景上傳佇列處理中${retryBadge}，請勿立即關閉瀏覽器`;
       casesCloudUploadActions.innerHTML = "";
       casesCloudUploadActions.classList.add("hidden");
       casesCloudUploadBanner.classList.remove("hidden");
+      if (typeof window.__shihlinRenderGlobalCloudSyncUI === "function") {
+        window.__shihlinRenderGlobalCloudSyncUI();
+      }
       return;
     }
 
@@ -10038,6 +10719,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
       casesCloudUploadActions.classList.remove("hidden");
       casesCloudUploadBanner.classList.remove("hidden");
+      if (typeof window.__shihlinRenderGlobalCloudSyncUI === "function") {
+        window.__shihlinRenderGlobalCloudSyncUI();
+      }
       return;
     }
 
@@ -10053,27 +10737,53 @@ document.addEventListener("DOMContentLoaded", () => {
           casesCloudUploadBanner.classList.add("hidden");
         }
       }, 3500);
+      if (typeof window.__shihlinRenderGlobalCloudSyncUI === "function") {
+        window.__shihlinRenderGlobalCloudSyncUI();
+      }
       return;
     }
 
     casesCloudUploadActions.innerHTML = "";
     casesCloudUploadActions.classList.add("hidden");
     casesCloudUploadBanner.classList.add("hidden");
+    if (typeof window.__shihlinRenderGlobalCloudSyncUI === "function") {
+      window.__shihlinRenderGlobalCloudSyncUI();
+    }
   }
 
   async function processCasesCloudUploadQueue() {
     if (casesCloudUploadActiveTask) return;
+    const casesRetryDelays = [2000, 4000, 8000];
     let processedAnySuccess = false;
     while (casesCloudUploadQueue.length > 0) {
       const task = casesCloudUploadQueue.shift();
       if (!task || typeof task.run !== "function") continue;
-      casesCloudUploadActiveTask = task;
+      casesCloudUploadActiveTask = { ...task, retryAttempt: 0 };
       renderCasesCloudUploadBanner();
       try {
-        const res = await task.run();
-        if (!res || res.status !== "ok") {
-          throw new Error((res && res.msg) || "雲端寫入未回傳成功狀態");
+        let res = null;
+        let lastErr = null;
+        for (let attempt = 0; attempt <= casesRetryDelays.length; attempt += 1) {
+          casesCloudUploadActiveTask.retryAttempt = attempt;
+          renderCasesCloudUploadBanner();
+          try {
+            res = await task.run();
+            if (!res || res.status !== "ok") {
+              throw new Error((res && res.msg) || "雲端寫入未回傳成功狀態");
+            }
+            lastErr = null;
+            break;
+          } catch (attemptErr) {
+            lastErr = attemptErr;
+            const errStr = String(attemptErr?.message || attemptErr || "");
+            const noRetry = /登入逾時|過期|停用|無效|工作證|權限不足|跨區禁止|尚未取得 Google 登入通行證|不支援的雲端操作指令/.test(errStr);
+            if (noRetry || attempt >= casesRetryDelays.length) {
+              throw attemptErr;
+            }
+            await new Promise(r => setTimeout(r, casesRetryDelays[attempt]));
+          }
         }
+        if (lastErr) throw lastErr;
         processedAnySuccess = true;
         if (typeof task.onSuccess === "function") {
           try {
@@ -10095,6 +10805,9 @@ document.addEventListener("DOMContentLoaded", () => {
       } finally {
         casesCloudUploadActiveTask = null;
         renderCasesCloudUploadBanner();
+        if (typeof window.__shihlinRenderGlobalCloudSyncUI === "function") {
+          window.__shihlinRenderGlobalCloudSyncUI();
+        }
       }
     }
     const curOwner = getCurrentActiveSalesOwner();
@@ -10103,6 +10816,9 @@ document.addEventListener("DOMContentLoaded", () => {
       renderCasesCloudUploadBanner({ showSuccess: true });
     } else {
       renderCasesCloudUploadBanner();
+    }
+    if (typeof window.__shihlinRenderGlobalCloudSyncUI === "function") {
+      window.__shihlinRenderGlobalCloudSyncUI();
     }
   }
 
@@ -14359,6 +15075,11 @@ document.addEventListener("DOMContentLoaded", () => {
           ...quoteFinanceSettings,
           ...data
         };
+        if (data.default_rows) {
+          try {
+            localStorage.setItem("shihlin_quote_default_rows", String(data.default_rows));
+          } catch (e) {}
+        }
         document.querySelectorAll(".stock-update-time-text").forEach(el => {
           el.textContent = quoteFinanceSettings.stock_updated_at || "尚未同步";
         });
@@ -14369,6 +15090,16 @@ document.addEventListener("DOMContentLoaded", () => {
         if (metaInfo) metaInfo.textContent = quoteFinanceSettings.round_summary_text || "捨入：百位數 / 無條件捨去";
         const stockTime = document.getElementById("quoteSidebarStockTime");
         if (stockTime) stockTime.textContent = `L廠庫存更新：${quoteFinanceSettings.stock_updated_at || "尚未同步"}`;
+        const taxInput = document.getElementById("qSetTaxRate");
+        const digitsSel = document.getElementById("qSetRoundDigits");
+        const modeSel = document.getElementById("qSetRoundMode");
+        const sortSel = document.getElementById("qSetCustSortMode");
+        const defRowsIn = document.getElementById("qSetDefaultRows");
+        if (taxInput && document.activeElement !== taxInput) taxInput.value = String(quoteFinanceSettings.tax_rate ?? 5);
+        if (digitsSel && document.activeElement !== digitsSel) digitsSel.value = String(quoteFinanceSettings.round_digits ?? 1);
+        if (modeSel && document.activeElement !== modeSel) modeSel.value = quoteFinanceSettings.round_mode || "四捨五入";
+        if (sortSel && document.activeElement !== sortSel) sortSel.value = normalizeQuoteCustomerSortMode(quoteFinanceSettings.customer_sort_mode);
+        if (defRowsIn && document.activeElement !== defRowsIn && data.default_rows) defRowsIn.value = String(data.default_rows);
       }
     } catch (err) {
       console.warn("讀取報價單財務與庫存設定失敗，使用預設值:", err);
@@ -16272,8 +17003,8 @@ document.addEventListener("DOMContentLoaded", () => {
           localStorage.removeItem("shihlin_mobile_quote_drafts");
           loadQuotationDraftsInbox();
           updateQuoteDraftsBadge();
-          if (window.__shihlinDataGateway && typeof window.__shihlinDataGateway.pushSalesBucket === "function") {
-            window.__shihlinDataGateway.pushSalesBucket(activeSales).catch(() => {});
+          if (typeof window.__shihlinScheduleCloudSalesSync === "function") {
+            window.__shihlinScheduleCloudSalesSync(activeSales, { immediate: true });
           }
           showAuthToast("已清空手機草稿");
         } catch (err) {
@@ -22358,8 +23089,8 @@ document.addEventListener("DOMContentLoaded", () => {
             method: "DELETE"
           });
           updateQuoteDraftsBadge();
-          if (window.__shihlinDataGateway && typeof window.__shihlinDataGateway.pushSalesBucket === "function") {
-            await window.__shihlinDataGateway.pushSalesBucket(payload.sales_name).catch(() => {});
+          if (typeof window.__shihlinScheduleCloudSalesSync === "function") {
+            window.__shihlinScheduleCloudSalesSync(payload.sales_name, { immediate: true });
           }
         } catch (e) {}
         currentLoadedDraftId = null;
@@ -24148,8 +24879,8 @@ document.addEventListener("DOMContentLoaded", () => {
             });
             if (resp.ok) {
               loadQuotationDraftsInbox();
-              if (window.__shihlinDataGateway && typeof window.__shihlinDataGateway.pushSalesBucket === "function") {
-                window.__shihlinDataGateway.pushSalesBucket(activeSales).catch(() => {});
+              if (typeof window.__shihlinScheduleCloudSalesSync === "function") {
+                window.__shihlinScheduleCloudSalesSync(activeSales, { immediate: true });
               }
               showAuthToast("已刪除手機草稿");
             }
@@ -25119,8 +25850,8 @@ document.addEventListener("DOMContentLoaded", () => {
         });
         if (!resp.ok) throw new Error("儲存草稿失敗");
         updateQuoteDraftsBadge();
-        if (window.__shihlinDataGateway && typeof window.__shihlinDataGateway.pushSalesBucket === "function") {
-          window.__shihlinDataGateway.pushSalesBucket(activeSales).catch(() => {});
+        if (typeof window.__shihlinScheduleCloudSalesSync === "function") {
+          window.__shihlinScheduleCloudSalesSync(activeSales, { immediate: true });
         }
         showAuthToast(`已存成待處理草稿（「${typedCust}」，共 ${items.length} 項，照片僅留本機不上傳）`);
       } catch (err) {
@@ -30138,14 +30869,17 @@ document.addEventListener("DOMContentLoaded", () => {
     const btnSaveSet = document.getElementById("btnSaveQuoteSettings");
     if (btnSaveSet) btnSaveSet.addEventListener("click", saveQuotationFinanceSettingsFromUI);
 
-    // 財務計算設定（稅率、捨入位數、捨入方式）變更時即時套用重算全表並自動背景存檔
+    // 財務計算設定（稅率、捨入位數、捨入方式、預設行數）變更時即時套用重算全表並自動背景存檔
     const onInstantFinanceSettingChanged = async () => {
       const nextTax = parseFloat(document.getElementById("qSetTaxRate")?.value || "5.0");
       const nextDigits = parseInt(document.getElementById("qSetRoundDigits")?.value ?? "1", 10);
       const nextMode = document.getElementById("qSetRoundMode")?.value || "四捨五入";
+      const nextDefRows = Math.max(1, Math.min(50, parseInt(document.getElementById("qSetDefaultRows")?.value || localStorage.getItem("shihlin_quote_default_rows") || "5", 10) || 5));
       if (!isNaN(nextTax) && nextTax >= 0) quoteFinanceSettings.tax_rate = nextTax;
       if (!isNaN(nextDigits)) quoteFinanceSettings.round_digits = nextDigits;
       quoteFinanceSettings.round_mode = nextMode;
+      quoteFinanceSettings.default_rows = nextDefRows;
+      localStorage.setItem("shihlin_quote_default_rows", String(nextDefRows));
       recalculateAllQuoteRowsWithCurrentSettings({ flash: true });
 
       try {
@@ -30156,6 +30890,7 @@ document.addEventListener("DOMContentLoaded", () => {
             tax_rate: quoteFinanceSettings.tax_rate,
             round_digits: quoteFinanceSettings.round_digits,
             round_mode: quoteFinanceSettings.round_mode,
+            default_rows: nextDefRows,
             customer_sort_mode: normalizeQuoteCustomerSortMode(document.getElementById("qSetCustSortMode")?.value || quoteFinanceSettings.customer_sort_mode)
           })
         });
@@ -30164,9 +30899,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const qSetTaxInput = document.getElementById("qSetTaxRate");
     const qSetDigitsSel = document.getElementById("qSetRoundDigits");
     const qSetModeSel = document.getElementById("qSetRoundMode");
+    const qSetDefRowsIn = document.getElementById("qSetDefaultRows");
     if (qSetTaxInput) qSetTaxInput.addEventListener("change", onInstantFinanceSettingChanged);
     if (qSetDigitsSel) qSetDigitsSel.addEventListener("change", onInstantFinanceSettingChanged);
     if (qSetModeSel) qSetModeSel.addEventListener("change", onInstantFinanceSettingChanged);
+    if (qSetDefRowsIn) qSetDefRowsIn.addEventListener("change", onInstantFinanceSettingChanged);
 
     const btnSaveTerms = document.getElementById("btnSaveQuoteTerms");
     if (btnSaveTerms) btnSaveTerms.addEventListener("click", saveQuotationTermsFromUI);
@@ -30734,6 +31471,7 @@ document.addEventListener("DOMContentLoaded", () => {
       tax_rate: parseFloat(document.getElementById("qSetTaxRate")?.value || "5.0"),
       round_digits: parseInt(document.getElementById("qSetRoundDigits")?.value || "1", 10),
       round_mode: document.getElementById("qSetRoundMode")?.value || "四捨五入",
+      default_rows: defRows,
       customer_sort_mode: normalizeQuoteCustomerSortMode(document.getElementById("qSetCustSortMode")?.value)
     };
     try {
@@ -31037,8 +31775,40 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-15）｜新增雲端守門員 8 小時防偽系統工作證與登入牌價比對及團隊背景補齊加速</span>
-        <span class="help-changelog-tag">最新版本・當日免每小時重登、登入極速進入</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-15）｜建立全系統雲端背景自動重試與手動上傳總控中心，徹底修復報價單捨入位數與未上傳資料洗白問題</span>
+        <span class="help-changelog-tag">最新版本・全系統背景可靠上傳、防洗白與參數保存</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>徹底根治報價單捨入位數於更新重整後跑回預設值問題</strong>：原先登入時先向雲端拉取資料、後寫入本機業務姓名，導致 <code>quotation_prefs</code> 判定跳過讀取；隨後只要任一操作觸發背景上傳，又把空白欄位送回雲端洗白原本的「十位數」設定；且「新建預設行數」未納入雲端同步。<br>
+          2. <strong>消除報價單與全模組背景靜默失敗被洗白風險</strong>：過去背景同步採單一計時器且失敗時靜默吞錯不提示、無離開警告；一旦上傳失敗或還未送達即按 <code>Ctrl + F5</code>，雲端舊檔會整桶覆蓋本機資料。本次全面建立「自動重試 3 次 ＋ 失敗常駐警示 ＋ 隨時手動上傳 ＋ 重整防洗白合併」機制。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>GEMINI.md</code>：新增永久鐵則「全系統雲端背景上傳可靠度鐵則」。<br>
+          2. <code>cloud_backend/cloud_gateway.gs</code>：強化 <code>handleSyncSalesData</code>，新增客戶名單雙分頁合併保護（搭配 <code>explicit_deleted_customers</code> 僅在刻意刪除或停用時移除），以及 <code>quotation_prefs</code> 逐欄位非空安全合併與禁止主管代操作覆蓋同仁個人設定。<br>
+          3. <code>web/index.html</code> &amp; <code>web/css/style.css</code>：於頂部標題列新增常駐同步／手動上傳按鈕 <code>#btnGlobalCloudSyncStatus</code> 與右下角警示卡 <code>#globalCloudSyncBanner</code>，同步資源版號至 <code>?v=20261215_v1_5_10</code>。<br>
+          4. <code>web/js/app.js</code> &amp; <code>web/sw.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 與 <code>CACHE_NAME</code> 至 <code>v1.5.10</code>；實作統一自動重試引擎（<code>runCloudWriteWithAutoRetry</code>、<code>executeReliableSalesBucketPush</code>、<code>triggerManualCloudSyncNow</code>、<code>renderGlobalCloudSyncUI</code>）；改寫 <code>scheduleCloudSalesSync</code> 依業務獨立排程、升級 <code>processCasesCloudUploadQueue</code> 具備 3 次自動重試、修正 <code>pullCloudWorkspaceAndMerge</code> 個人參數判斷與 dirty 防洗白合併、串接全站管理寫入與報價設定 <code>default_rows</code> 雲端同步。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>Auto Retry 與授權錯誤不空轉</strong>：所有背景雲端寫入遇暫時性連線錯誤自動依 2 秒、4 秒、8 秒重試 3 次；遇 401／403 登入逾期或停權則立即停止空轉，保留本機待上傳資料並引導重新登入後手動補傳。<br>
+          2. <strong>0 值安全保留與跨帳號隔離</strong>：<code>round_digits = "0"</code>（個位數不捨入）於前後端皆列為有效非空設定確實保存；登出或切換帳號時於 <code>clearCrossUserSensitiveLocalCache</code> 強制清空未上傳標記、失敗佇列與明確刪除客戶紀錄。<br>
+          3. <strong>離開攔截防呆</strong>：任一模組尚有未完成或失敗待補傳項目時，<code>beforeunload</code> 強制提醒使用者勿關閉或重新整理網頁，避免尚未送達雲端之資料遺失。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 日後於本專案新增任何會寫入 Google 雲端硬碟或試算表之功能，一律必須透過 <code>window.__shihlinRunCloudWriteWithAutoRetry</code> 或 <code>window.__shihlinScheduleCloudSalesSync</code> 執行，不可再寫出無錯誤提示與無重試之靜默 <code>.catch(() =&gt; {})</code>。<br>
+          2. 同步更新 <code>cloud_gateway.gs</code> 並於 Google Apps Script 發佈新版本後，後端客戶雙分頁防互蓋合併與 <code>quotation_prefs</code> 防空值洗白鎖即完全生效。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.5.9（2026-12-15）｜新增雲端守門員 8 小時防偽系統工作證與登入牌價比對及團隊背景補齊加速</span>
+        <span class="help-changelog-tag">當日免每小時重登、登入極速進入</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">
@@ -34402,6 +35172,9 @@ document.addEventListener("DOMContentLoaded", () => {
       setLoginStatusMessage("");
       const loginOverlay = document.getElementById("loginOverlaySection");
       if (loginOverlay) loginOverlay.classList.add("hidden");
+      if (typeof window.__shihlinRenderGlobalCloudSyncUI === "function") {
+        window.__shihlinRenderGlobalCloudSyncUI();
+      }
 
       setupAdminImpersonator();
       switchSimulatedSalesperson(resolvedSales, false);
@@ -34462,6 +35235,9 @@ document.addEventListener("DOMContentLoaded", () => {
       setLoginStatusMessage(customMsg, isError, false);
       loginOverlay.classList.remove("hidden");
     }
+    if (typeof window.__shihlinRenderGlobalCloudSyncUI === "function") {
+      window.__shihlinRenderGlobalCloudSyncUI();
+    }
   }
 
   // 關閉登入驗證遮罩（僅於確認已完成登入且雲端授權有效後呼叫，防止重整瞬間外洩畫面）
@@ -34469,6 +35245,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const loginOverlay = document.getElementById("loginOverlaySection");
     if (loginOverlay) {
       loginOverlay.classList.add("hidden");
+    }
+    if (typeof window.__shihlinRenderGlobalCloudSyncUI === "function") {
+      window.__shihlinRenderGlobalCloudSyncUI();
     }
   }
 

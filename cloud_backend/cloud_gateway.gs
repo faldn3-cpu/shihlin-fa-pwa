@@ -1730,11 +1730,56 @@ function handleSyncSalesData(auth, req) {
       currentCloud.quotations = mergedQuotes;
     }
 
-    // 2. 更新該業務名下其餘標準資料表陣列（內建防空白陣列洗白既有雲端資料保護鎖）
+    // 2. 客戶名單防雙分頁互蓋安全合併（僅在前端明確刪除或移入停用區時才自雲端移除）
+    var explicitDeletedCustomers = Array.isArray(req.explicit_deleted_customers) ? req.explicit_deleted_customers : [];
+    var deletedCustNameSet = {};
+    for (var dc = 0; dc < explicitDeletedCustomers.length; dc++) {
+      var delCustName = String(explicitDeletedCustomers[dc] || "").trim().toLowerCase();
+      if (delCustName) deletedCustNameSet[delCustName] = true;
+    }
+    var deactivatedCustNameSet = {};
+    if (Array.isArray(incoming.deactivated_customers)) {
+      for (var dci = 0; dci < incoming.deactivated_customers.length; dci++) {
+        var deactItem = incoming.deactivated_customers[dci];
+        var deactName = String((deactItem && (deactItem.cust_name || deactItem.name)) || "").trim().toLowerCase();
+        if (deactName) deactivatedCustNameSet[deactName] = true;
+      }
+    }
+
     var allowEmptyKeys = Array.isArray(req.allow_empty_keys) ? req.allow_empty_keys : [];
     var protectedEmptyKeys = [];
+    if (Array.isArray(incoming.customers)) {
+      var existingCustomers = Array.isArray(currentCloud.customers) ? currentCloud.customers : [];
+      if (incoming.customers.length === 0 && existingCustomers.length > 0 && allowEmptyKeys.indexOf("customers") === -1) {
+        protectedEmptyKeys.push("customers");
+      } else {
+        var mergedCustMap = {};
+        var mergedCustomers = [];
+        for (var ic = 0; ic < incoming.customers.length; ic++) {
+          var incCust = incoming.customers[ic];
+          if (!incCust || typeof incCust !== "object") continue;
+          var incCustKey = String(incCust.name || "").trim().toLowerCase();
+          if (!incCustKey) continue;
+          if (!mergedCustMap[incCustKey]) {
+            mergedCustMap[incCustKey] = true;
+            mergedCustomers.push(incCust);
+          }
+        }
+        for (var ec = 0; ec < existingCustomers.length; ec++) {
+          var exCust = existingCustomers[ec];
+          if (!exCust || typeof exCust !== "object") continue;
+          var exCustKey = String(exCust.name || "").trim().toLowerCase();
+          if (!exCustKey || mergedCustMap[exCustKey]) continue;
+          if (deletedCustNameSet[exCustKey] || deactivatedCustNameSet[exCustKey]) continue;
+          mergedCustMap[exCustKey] = true;
+          mergedCustomers.push(exCust);
+        }
+        currentCloud.customers = mergedCustomers;
+      }
+    }
+
+    // 3. 更新該業務名下其餘標準資料表陣列（內建防空白陣列洗白既有雲端資料保護鎖）
     var listKeys = [
-      "customers",
       "deactivated_customers",
       "drafts",
       "special_products",
@@ -1897,8 +1942,29 @@ function handleSyncSalesData(auth, req) {
       }
     }
 
-    if (incoming.quotation_prefs && typeof incoming.quotation_prefs === "object") {
-      currentCloud.quotation_prefs = incoming.quotation_prefs;
+    if (targetSales === auth.salesName && incoming.quotation_prefs && typeof incoming.quotation_prefs === "object") {
+      var prefKeys = [
+        "supplier_info",
+        "tax_rate",
+        "round_digits",
+        "round_mode",
+        "customer_sort_mode",
+        "quote_terms",
+        "default_rows"
+      ];
+      var prevPrefs = (currentCloud.quotation_prefs && typeof currentCloud.quotation_prefs === "object")
+        ? Object.assign({}, currentCloud.quotation_prefs)
+        : {};
+      for (var pk = 0; pk < prefKeys.length; pk++) {
+        var prefKey = prefKeys[pk];
+        if (!Object.prototype.hasOwnProperty.call(incoming.quotation_prefs, prefKey)) continue;
+        var rawPrefVal = incoming.quotation_prefs[prefKey];
+        if (rawPrefVal === undefined || rawPrefVal === null) continue;
+        var strPrefVal = String(rawPrefVal).trim();
+        if (strPrefVal === "") continue;
+        prevPrefs[prefKey] = rawPrefVal;
+      }
+      currentCloud.quotation_prefs = prevPrefs;
     }
 
     currentCloud.owner_sales = targetSales;

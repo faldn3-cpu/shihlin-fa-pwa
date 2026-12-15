@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261215_v1_5_9" />
+  <link rel="stylesheet" href="css/style.css?v=20261215_v1_5_10" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -47,6 +47,7 @@
         <div class="user-avatar" id="headerUserAvatar" title="目前檢視業務">-</div>
         <span id="currentSalesDisplay" class="sales-display">未登入</span>
       </div>
+      <button type="button" id="btnGlobalCloudSyncStatus" class="top-sync-btn is-synced hidden" title="檢視雲端同步狀態或點此手動立即上傳">雲端已同步</button>
       <button type="button" id="btnLogoutGoogleAccount" class="top-admin-btn" title="安全登出並清除本機暫存">登出</button>
     </div>
   </header>
@@ -5625,14 +5626,21 @@
     <div id="casesCloudUploadActions" class="cases-cloud-upload-actions hidden"></div>
   </div>
 
+  <!-- 全系統雲端背景同步狀態與失敗警示卡 (v1.5.10) -->
+  <div id="globalCloudSyncBanner" class="global-cloud-sync-banner hidden" role="status" aria-live="polite">
+    <div id="globalCloudSyncTitle" class="cases-cloud-upload-title"></div>
+    <div id="globalCloudSyncDetail" class="cases-cloud-upload-detail"></div>
+    <div id="globalCloudSyncActions" class="cases-cloud-upload-actions hidden"></div>
+  </div>
+
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261215_v1_5_9"></script>
+  <script src="js/app.js?v=20261215_v1_5_10"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261215_v1_5_9')
+        navigator.serviceWorker.register('./sw.js?v=20261215_v1_5_10')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

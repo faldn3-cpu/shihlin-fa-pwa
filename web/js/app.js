@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.5.8";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-15 14:45:00";
-  const SYSTEM_APP_RELEASE_NOTES = "日報客戶改為單一可打字過濾下拉選單並加入新客戶送出確認防呆，日報與 CRM 儲存／修改升級為本機秒存加背景安全排隊上傳";
+  const SYSTEM_APP_VERSION = "v1.5.9";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-15 16:00:00";
+  const SYSTEM_APP_RELEASE_NOTES = "新增雲端守門員 8 小時防偽系統工作證，並升級登入牌價大檔版本比對免重抓與主管團隊資料背景補齊";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -90,6 +90,75 @@ document.addEventListener("DOMContentLoaded", () => {
     } catch (e) {}
     localStorage.removeItem("google_access_token");
     localStorage.removeItem("google_token_expires_at");
+  }
+
+  const PRODUCTS_MASTER_VERSION_KEY = "shihlin_products_master_version_v1";
+  const SESSION_TOKEN_MAX_TTL_SEC = 28800;
+
+  function getStoredProductsMasterVersion() {
+    try {
+      return String(localStorage.getItem(PRODUCTS_MASTER_VERSION_KEY) || "").trim();
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function setStoredProductsMasterVersion(ver) {
+    const clean = String(ver || "").trim();
+    if (!clean) return;
+    try {
+      localStorage.setItem(PRODUCTS_MASTER_VERSION_KEY, clean);
+    } catch (e) {}
+  }
+
+  function clearStoredProductsMasterVersion() {
+    try {
+      localStorage.removeItem(PRODUCTS_MASTER_VERSION_KEY);
+    } catch (e) {}
+  }
+
+  let lastSessionExpiredPromptAt = 0;
+  function handleCloudSessionExpiredNotice(serverMsg = "") {
+    const now = Date.now();
+    clearStoredGoogleAccessToken();
+    googleAccessToken = null;
+    if (now - lastSessionExpiredPromptAt < 8000) return;
+    lastSessionExpiredPromptAt = now;
+    const msg = String(serverMsg || "").trim() || "系統登入工作證已到期或權限已變更，請重新使用 Google 帳號登入。";
+    if (typeof openLoginOverlay === "function") {
+      openLoginOverlay(msg, false);
+    } else if (typeof showAuthToast === "function") {
+      showAuthToast(msg, 4500);
+    }
+  }
+
+  let bgTeamPullPromise = null;
+  function scheduleBackgroundTeamWorkspacePull(ownSalesName = "") {
+    if (bgTeamPullPromise) return bgTeamPullPromise;
+    if (!window.__shihlinDataGateway || typeof window.__shihlinDataGateway.pullWorkspace !== "function") {
+      return Promise.resolve(null);
+    }
+    const gwCfg = window.__shihlinDataGateway.getConfig();
+    if (!gwCfg || gwCfg.mode !== "cloud_drive" || !gwCfg.url) {
+      return Promise.resolve(null);
+    }
+    const expectedEmail = String(localStorage.getItem("last_active_user_email") || "").trim().toLowerCase();
+    bgTeamPullPromise = (async () => {
+      try {
+        const res = await window.__shihlinDataGateway.pullWorkspace("ALL", false, {
+          teamOnly: true,
+          excludeSales: ownSalesName || "",
+          expectedEmail
+        });
+        return res;
+      } catch (err) {
+        console.warn("[雲端同步提醒] 背景補齊團隊資料未完成：", err?.message || err);
+        return null;
+      } finally {
+        bgTeamPullPromise = null;
+      }
+    })();
+    return bgTeamPullPromise;
   }
 
   function syncSystemVersionUI() {
@@ -3918,6 +3987,12 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!token) {
         throw new Error("尚未取得 Google 登入通行證，請先完成 Google 帳號登入");
       }
+      const tokenExpiresAt = getStoredGoogleTokenExpiresAt();
+      if (tokenExpiresAt > 0 && Date.now() >= tokenExpiresAt) {
+        const expiredMsg = "當日系統工作證已到期，請重新使用 Google 帳號登入。";
+        handleCloudSessionExpiredNotice(expiredMsg);
+        throw new Error(expiredMsg);
+      }
       const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
       const timeoutMs = action === "admin_upload_forecast_base" ? 45000 : ((action === "upload_quote_attachment" || action === "get_quote_attachment") ? 35000 : 20000);
       const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
@@ -3939,7 +4014,12 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         const data = await resp.json();
         if (!data || data.status !== "ok") {
-          throw new Error((data && data.msg) ? data.msg : "雲端守門員拒絕存取或執行失敗");
+          const errCode = Number(data && data.code);
+          const errMsg = (data && data.msg) ? String(data.msg) : "雲端守門員拒絕存取或執行失敗";
+          if (errCode === 401 || (errCode === 403 && /逾時|過期|停用|無效|工作證/.test(errMsg))) {
+            handleCloudSessionExpiredNotice(errMsg);
+          }
+          throw new Error(errMsg);
         }
         return data;
       } finally {
@@ -4067,19 +4147,40 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
 
-    // 從 Google 雲端硬碟拉取授權範圍內之最新業務個人資料檔與共用設定，並注入工作區
-    async function pullCloudWorkspaceAndMerge(targetSales = "", includeProducts = false) {
+    // 從 Google 雲端硬碟拉取授權範圍內之最新業務個人資料檔與共用設定，並注入工作區（支援牌價版本比對免重抓與團隊背景補齊）
+    async function pullCloudWorkspaceAndMerge(targetSales = "", includeProducts = false, options = {}) {
       const s = targetSales || localStorage.getItem("shihlin_pwa_active_sales") || "";
+      const isTeamOnly = Boolean(options && options.teamOnly);
+      const excludeSales = String((options && options.excludeSales) || "").trim();
+      const expectedEmail = String((options && options.expectedEmail) || "").trim().toLowerCase();
+      const store = await ensureSeedLoaded();
+      const hasLocalProducts = Array.isArray(store.products) && store.products.length > 0;
+      const knownProductsVersion = (includeProducts && !isTeamOnly && hasLocalProducts)
+        ? getStoredProductsMasterVersion()
+        : "";
       const cloudData = await callCloudGatewayAction("pull_user_workspace", {
         target_sales: s,
-        include_products: !!includeProducts
+        include_products: Boolean(includeProducts && !isTeamOnly),
+        known_products_version: knownProductsVersion,
+        team_only: isTeamOnly,
+        exclude_sales: excludeSales
       });
-      const store = await ensureSeedLoaded();
-      if (Array.isArray(cloudData.shared_products) && cloudData.shared_products.length > 0) {
+      if (expectedEmail) {
+        const currentEmail = String(localStorage.getItem("last_active_user_email") || "").trim().toLowerCase();
+        if (!currentEmail || currentEmail !== expectedEmail) {
+          return cloudData;
+        }
+      }
+      if (!isTeamOnly && Array.isArray(cloudData.shared_products) && cloudData.shared_products.length > 0) {
         store.products = cloudData.shared_products;
         store._extra_products = [...cloudData.shared_products];
+        if (cloudData.products_version) {
+          setStoredProductsMasterVersion(cloudData.products_version);
+        }
+      } else if (!isTeamOnly && cloudData.products_unchanged === true && hasLocalProducts && cloudData.products_version) {
+        setStoredProductsMasterVersion(cloudData.products_version);
       }
-      if (cloudData.shared_settings && typeof cloudData.shared_settings === "object") {
+      if (!isTeamOnly && cloudData.shared_settings && typeof cloudData.shared_settings === "object") {
         store.settings = { ...(store.settings || {}), ...cloudData.shared_settings };
         syncCloudSharedSettingsToLocalStorage(cloudData.shared_settings);
         if (Array.isArray(cloudData.shared_settings.salespersons_order) && cloudData.shared_settings.salespersons_order.length > 0) {
@@ -4088,14 +4189,14 @@ document.addEventListener("DOMContentLoaded", () => {
             .filter(Boolean);
         }
       }
-      if (cloudData.user && cloudData.user.region && cloudData.user.role !== "admin") {
+      if (!isTeamOnly && cloudData.user && cloudData.user.region && cloudData.user.role !== "admin") {
         const syncedReg = normalizeSalesRegion(cloudData.user.region);
         localStorage.setItem("shihlin_pwa_current_region", syncedReg);
         localStorage.setItem("shihlin_pwa_default_region", syncedReg);
         const selReg = document.getElementById("selectActiveRegion");
         if (selReg && selReg.value !== syncedReg) selReg.value = syncedReg;
       }
-      if (cloudData.scoreboard_grids && typeof cloudData.scoreboard_grids === "object") {
+      if (!isTeamOnly && cloudData.scoreboard_grids && typeof cloudData.scoreboard_grids === "object") {
         store.scoreboard_grids = cloudData.scoreboard_grids;
         const activeReg = (cloudData.user && cloudData.user.region) ? normalizeSalesRegion(cloudData.user.region) : getCurrentRegion();
         const resolvedGrids = resolveRegionalScoreboardGrid(cloudData.scoreboard_grids, activeReg);
@@ -4166,7 +4267,7 @@ document.addEventListener("DOMContentLoaded", () => {
       });
       persistLocalDelta(store);
       if (typeof window.__shihlinAfterCloudPull === "function") {
-        window.__shihlinAfterCloudPull();
+        window.__shihlinAfterCloudPull({ backgroundTeamOnly: isTeamOnly });
       }
       return cloudData;
     }
@@ -4224,6 +4325,7 @@ document.addEventListener("DOMContentLoaded", () => {
         localStorage.removeItem("shihlin_target_database_v2");
         localStorage.removeItem("shihlin_pwa_driver_metrics");
         localStorage.removeItem("shihlin_pwa_driver_requests");
+        clearStoredProductsMasterVersion();
       } catch (e) {}
       try {
         await saveToShihlinIdb(IDB_KEY, null);
@@ -5977,21 +6079,24 @@ document.addEventListener("DOMContentLoaded", () => {
     renderHomeDashboard(activeSales);
   }
   window.__shihlinRefreshRosterDependentUIs = refreshAllSalespersonDependentUIs;
-  window.__shihlinAfterCloudPull = () => {
-    if (typeof invalidateDesktopProductsCache === "function") {
-      invalidateDesktopProductsCache();
-    }
-    if (typeof window.__shihlinRefreshProductsUI === "function") {
-      window.__shihlinRefreshProductsUI();
+  window.__shihlinAfterCloudPull = (opts = {}) => {
+    const isBgTeamOnly = Boolean(opts && opts.backgroundTeamOnly);
+    if (!isBgTeamOnly) {
+      if (typeof invalidateDesktopProductsCache === "function") {
+        invalidateDesktopProductsCache();
+      }
+      if (typeof window.__shihlinRefreshProductsUI === "function") {
+        window.__shihlinRefreshProductsUI();
+      }
     }
     refreshAllSalespersonDependentUIs();
-    if (typeof refreshAdminStandardProductsBadge === "function") {
+    if (!isBgTeamOnly && typeof refreshAdminStandardProductsBadge === "function") {
       refreshAdminStandardProductsBadge();
     }
     if (typeof window.__shihlinRefreshSpecialPriceModule === "function") {
       window.__shihlinRefreshSpecialPriceModule({ keepFormValues: true });
     }
-    if (typeof window.__shihlinSyncExternalSheetsBackground === "function") {
+    if (!isBgTeamOnly && typeof window.__shihlinSyncExternalSheetsBackground === "function") {
       window.__shihlinSyncExternalSheetsBackground();
     }
   };
@@ -30932,8 +31037,39 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-15）｜日報客戶改為單一可打字搜尋選單與新客戶確認防呆，並升級為本機秒存加背景安全排隊上傳</span>
-        <span class="help-changelog-tag">最新版本・單一搜尋防呆、秒存畫面與 CRM 背景序列同步</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-15）｜新增雲端守門員 8 小時防偽系統工作證與登入牌價比對及團隊背景補齊加速</span>
+        <span class="help-changelog-tag">最新版本・當日免每小時重登、登入極速進入</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>消除每小時強制重登中斷作業痛點</strong>：Google 官方臨時通行證天生固定 1 小時到期，原本每次到期皆須重新彈窗登入並重跑步驟 3/3；本次改為早上通過 Google 帳號驗證後，由雲端守門員簽發一張最長 8 小時有效之防偽系統工作證，關閉分頁立即銷毀。<br>
+          2. <strong>解決登入步驟 3/3 久候問題</strong>：原本登入當下須強制重抓全公司牌價大檔，且主管／管理員須同步讀完全體業務檔案後才能進入系統；本次升級為「牌價版本比對未變動直接免重抓」與「先載入本人資料秒進系統、團隊資料於背景靜默補齊」。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>cloud_backend/cloud_gateway.gs</code>：新增防偽簽章密鑰管理與工作證簽驗函式（<code>getOrCreateSessionHmacSecret_</code>、<code>issueSignedSessionToken_</code>、<code>verifySignedSessionToken_</code>、<code>timingSafeEqualStr_</code>）及牌價版本檢查函式（<code>getProductsMasterVersion_</code>）；更新 <code>verifyUserIdentity</code>、<code>doPost</code>（<code>ping_status</code>）、<code>ensureCloudFolderStructure</code> 與 <code>handlePullWorkspace</code>（支援 <code>known_products_version</code>、<code>team_only</code>、<code>exclude_sales</code>）。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.5.9</code>；新增牌價版本記憶與工作證過期／團隊背景補齊控制器（<code>getStoredProductsMasterVersion</code>、<code>handleCloudSessionExpiredNotice</code>、<code>scheduleBackgroundTeamWorkspacePull</code>）；調整 <code>queryCloudGatewayAuthViaPost</code>、<code>handleGoogleTokenResponse</code>、<code>setupAuthAndImpersonationEvents</code>、<code>pullCloudWorkspaceAndMerge</code> 與 <code>callCloudGatewayAction</code>。<br>
+          3. <code>web/index.html</code> &amp; <code>web/sw.js</code>：同步更新資源版本參數與 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.5.9</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>密鑰隔離與防無限續期</strong>：防偽密鑰僅保存於雲端守門員私有指令碼屬性，不寫死於任何程式碼；只有當下以 Google 官方通行證完成驗證時才准換發 1 次 8 小時工作證，持舊工作證重整或連線嚴禁延長效期。<br>
+          2. <strong>即時停權作廢與分頁銷毀</strong>：工作證不鎖死角色權限，每次雲端請求仍即時核對白名單狀態並於停用時立即作廢；前端工作證僅暫存於分頁記憶區（<code>sessionStorage</code>），關閉分頁即自動清除。<br>
+          3. <strong>本機空庫防呆與跨帳號隔離</strong>：僅在本機已有牌價資料且雲端版號完全一致時才略過牌價傳輸；登出或切換帳號時同步清空牌價版本紀錄，團隊背景補齊完成前亦會核對登入信箱防止跨帳號污染。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 若更新 <code>cloud_backend/cloud_gateway.gs</code>，必須於 Google Apps Script 管理介面重新「部署 -> 管理部署作業 -> 新增版本」使後端簽發工作證與加速介面生效；尚未更新部署前，前端會自動安全相容原本 1 小時 Google 通行證模式不中斷。<br>
+          2. 團隊背景補齊採 <code>exclude_sales</code> 排除本人並於區域主管端先依安全檔名過濾轄區檔案再讀檔，日後新增權限角色時須維持 <code>handlePullWorkspace</code> 之區域白名單雙重驗證。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.5.8（2026-12-15）｜日報客戶改為單一可打字搜尋選單與新客戶確認防呆，並升級為本機秒存加背景安全排隊上傳</span>
+        <span class="help-changelog-tag">單一搜尋防呆、秒存畫面與 CRM 背景序列同步</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">
@@ -34043,6 +34179,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const slowHintTimer = setTimeout(() => {
       setLoginStatusMessage("步驟 2/3：雲端服務冷啟動喚醒中，請稍候...", false, true);
     }, 6000);
+    const isRealGoogleToken = Boolean(accessToken && !String(accessToken).startsWith("sfsess1."));
     try {
       const fetchOpts = {
         method: "POST",
@@ -34052,6 +34189,7 @@ document.addEventListener("DOMContentLoaded", () => {
         body: JSON.stringify({
           action: "ping_status",
           fast_auth: true,
+          issue_session: isRealGoogleToken,
           access_token: accessToken
         }),
         signal: controller ? controller.signal : undefined
@@ -34084,7 +34222,9 @@ document.addEventListener("DOMContentLoaded", () => {
           is_admin: !!(data.user.is_admin || userRole === "admin"),
           is_manager: !!(data.user.is_manager || userRole === "manager" || data.user.is_admin || userRole === "admin"),
           region: data.user.region || "北區",
-          has_cloud_gateway: !!(data.has_cloud_gateway || (data.cloud && data.cloud.root_folder_name))
+          has_cloud_gateway: !!(data.has_cloud_gateway || (data.cloud && data.cloud.root_folder_name)),
+          session_token: String(data.session_token || "").trim(),
+          session_expires_in: parseInt(data.session_expires_in, 10) || 0
         };
       }
       if (data && (data.status === "rejected" || Number(data.code) === 403)) {
@@ -34222,19 +34362,30 @@ document.addEventListener("DOMContentLoaded", () => {
         localStorage.removeItem("is_admin_user");
       }
 
+      // 若雲端守門員核發 8 小時防偽系統工作證，即升級換存為當日工作證（存在分頁 sessionStorage，關閉分頁立即銷毀）
+      if (checkResult.session_token && String(checkResult.session_token).startsWith("sfsess1.")) {
+        const rawSessionSec = parseInt(checkResult.session_expires_in, 10) || SESSION_TOKEN_MAX_TTL_SEC;
+        const safeSessionSec = Math.max(300, Math.min(SESSION_TOKEN_MAX_TTL_SEC, rawSessionSec));
+        const sessionExpiresAt = Date.now() + (safeSessionSec - 60) * 1000;
+        googleAccessToken = checkResult.session_token;
+        setStoredGoogleAccessToken(googleAccessToken, sessionExpiresAt);
+      }
+
       localStorage.setItem("has_logged_in", "true");
       localStorage.setItem("saved_user_profile", JSON.stringify(profile));
       localStorage.setItem("last_active_user_email", userEmail);
 
-      // 若已啟用 Google 雲端硬碟模式，先強制從 Google 試算表拉取真實三區名單與公司發行牌價表，再解析並切換業務身分
+      // 若已啟用 Google 雲端硬碟模式，優先拉取本人資料與未異動免重抓之共用設定以秒速進入系統；主管／管理員團隊資料於進入後背景補齊
       const rawServerSales = String(checkResult.name || profile.name || profile.email || "").trim();
+      const isPrivileged = isAdmin || checkResult.is_manager === true || checkResult.role === "manager" || isSalesManager(rawServerSales);
+      let isCloudDriveActive = false;
       if (window.__shihlinDataGateway) {
         const gwCfg = window.__shihlinDataGateway.getConfig();
         if (gwCfg.mode === "cloud_drive" && gwCfg.url) {
-          setLoginLoadingState(true, 3, "步驟 3/3：正在從 Google 試算表同步真實名單與最新資料...");
+          isCloudDriveActive = true;
+          setLoginLoadingState(true, 3, "步驟 3/3：正在同步您的專屬工作區與最新設定...");
           try {
-            const isPrivileged = isAdmin || checkResult.is_manager === true || checkResult.role === "manager" || isSalesManager(rawServerSales);
-            await window.__shihlinDataGateway.pullWorkspace(isPrivileged ? "ALL" : rawServerSales, true);
+            await window.__shihlinDataGateway.pullWorkspace(rawServerSales, true);
           } catch (syncErr) {
             console.warn("[雲端同步提醒] 登入拉取雲端資料未完成：", syncErr?.message || syncErr);
           }
@@ -34254,6 +34405,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
       setupAdminImpersonator();
       switchSimulatedSalesperson(resolvedSales, false);
+      if (isCloudDriveActive && isPrivileged) {
+        scheduleBackgroundTeamWorkspacePull(resolvedSales || rawServerSales);
+      }
       if (checkResult.fallbackWarning) {
         showAuthToast(`歡迎 ${resolvedSales}（提醒：您設定的雲端資料庫網址暫時無法連線，請至「管理員專區」測試或更新網址）`, 5500);
       } else {
@@ -34561,7 +34715,8 @@ document.addEventListener("DOMContentLoaded", () => {
           const isAdmin = localStorage.getItem("is_admin_user") === "true";
           const rawCurSales = verifiedSalesName || localStorage.getItem("shihlin_pwa_active_sales") || "";
           const canPullRegion = isAdmin || verifiedRoleIsMgr || isSalesManager(rawCurSales);
-          await window.__shihlinDataGateway.pullWorkspace(canPullRegion ? "ALL" : rawCurSales, true);
+          if (!getStoredGoogleAccessToken()) return;
+          await window.__shihlinDataGateway.pullWorkspace(rawCurSales, true);
           const resolvedCurSales = rawCurSales ? resolveSalespersonName(rawCurSales) : "";
           if (resolvedCurSales) {
             localStorage.setItem("shihlin_pwa_active_sales", resolvedCurSales);
@@ -34569,8 +34724,14 @@ document.addEventListener("DOMContentLoaded", () => {
             setupAdminImpersonator();
             switchSimulatedSalesperson(resolvedCurSales, false);
           }
+          if (canPullRegion) {
+            scheduleBackgroundTeamWorkspacePull(resolvedCurSales || rawCurSales);
+          }
         } catch (syncErr) {
           console.warn("[雲端同步提醒] 開啟網頁自動拉取雲端資料未完成：", syncErr?.message || syncErr);
+        }
+        if (!getStoredGoogleAccessToken()) {
+          return;
         }
       }
     }

@@ -59,6 +59,10 @@ function normalizeCloudDuty(rawDuty, salesName) {
 }
 var EXPECTED_OAUTH_CLIENT_ID = "668571991428-ffjs6ud0apusi7akb0lmptae24qqtbto.apps.googleusercontent.com";
 var DESKTOP_OAUTH_CLIENT_ID = "668571991428-to1c1mqe0j6lis2nti75j9liff41unh2.apps.googleusercontent.com";
+var SESSION_TOKEN_PREFIX = "sfsess1.";
+var SESSION_TOKEN_TTL_SECONDS = 28800; // 當日系統工作證最長效期（8 小時）
+var SESSION_SECRET_PROP_KEY = "SESSION_HMAC_SECRET";
+var PRODUCTS_VERSION_PROP_KEY = "PRODUCTS_MASTER_VERSION";
 
 /**
  * 供管理員首次部署前手動執行一次，觸發 Google 官方權限授權視窗
@@ -142,12 +146,16 @@ function doPost(e) {
     if (!auth.allowed) {
       return createJsonOutput({
         status: "error",
-        code: 403,
+        code: auth.code === 401 ? 401 : 403,
         msg: auth.msg || "[存取受限] 您的 Google 帳號未獲授權或登入已逾時，請重新登入。"
       });
     }
 
     if (action === "ping_status") {
+      // 僅在當下使用真實 Google 官方通行證驗證通過時，才允許核發 8 小時系統工作證（禁止拿舊工作證無限延長續發）
+      var wantIssueSession = (req.issue_session === true || req.issue_session === "true") && auth.authSource === "google";
+      var issuedSession = wantIssueSession ? issueSignedSessionToken_(auth) : null;
+
       if (req.fast_auth === true || req.fast_auth === "true") {
         var propsFast = PropertiesService.getScriptProperties();
         var fastRole = String(auth.role || "sales").trim().toLowerCase();
@@ -158,6 +166,8 @@ function doPost(e) {
           status: "ok",
           fast_auth: true,
           has_cloud_gateway: true,
+          session_token: issuedSession ? issuedSession.token : "",
+          session_expires_in: issuedSession ? issuedSession.expires_in : 0,
           user: {
             email: auth.email,
             sales_name: auth.salesName,
@@ -173,7 +183,7 @@ function doPost(e) {
         });
       }
 
-      var folders = ensureCloudFolderStructure();
+      var folders = ensureCloudFolderStructure({ checkProducts: true });
       var propsPing = PropertiesService.getScriptProperties();
       var existingPingSettings = readJsonFileInFolder(folders.sharedFolder, "system_settings.json", {});
       var liveRosterPing = readFullRosterFromRegionalSheets(propsPing);
@@ -181,6 +191,8 @@ function doPost(e) {
       var pingScope = getUserAuthorizedScope(auth, pingSettings);
       return createJsonOutput({
         status: "ok",
+        session_token: issuedSession ? issuedSession.token : "",
+        session_expires_in: issuedSession ? issuedSession.expires_in : 0,
         user: {
           email: auth.email,
           sales_name: auth.salesName,
@@ -312,24 +324,284 @@ function doPost(e) {
 }
 
 /**
- * 向 Google 官方伺服器反查 Access Token 真實持有人信箱與核發對象，並核對白名單角色
+ * 將位元組陣列編碼為無結尾等號之 WebSafe Base64 字串
+ */
+function encodeBase64Url_(bytes) {
+  return Utilities.base64EncodeWebSafe(bytes).replace(/=+$/g, "");
+}
+
+/**
+ * 將 WebSafe Base64 字串解碼為 UTF-8 文字（格式錯誤時回傳空字串）
+ */
+function decodeBase64UrlToString_(b64url) {
+  var s = String(b64url || "").trim();
+  if (!s) return "";
+  try {
+    var padLen = (4 - (s.length % 4)) % 4;
+    for (var i = 0; i < padLen; i++) {
+      s += "=";
+    }
+    var decodedBytes = Utilities.base64DecodeWebSafe(s);
+    return Utilities.newBlob(decodedBytes).getDataAsString("UTF-8");
+  } catch (err) {
+    return "";
+  }
+}
+
+/**
+ * 固定時間字串比對，防止簽章比對遭時間差推算
+ */
+function timingSafeEqualStr_(a, b) {
+  var sa = String(a || "");
+  var sb = String(b || "");
+  if (sa.length !== sb.length || sa.length === 0) return false;
+  var diff = 0;
+  for (var i = 0; i < sa.length; i++) {
+    diff |= (sa.charCodeAt(i) ^ sb.charCodeAt(i));
+  }
+  return diff === 0;
+}
+
+/**
+ * 讀取或自動建立專屬於此守門員之防偽簽章密鑰（僅保存於 Apps Script 指令碼屬性，絕不寫死或輸出）
+ */
+function getOrCreateSessionHmacSecret_() {
+  var props = PropertiesService.getScriptProperties();
+  var existing = String(props.getProperty(SESSION_SECRET_PROP_KEY) || "").trim();
+  if (existing.length >= 32) {
+    return existing;
+  }
+  var lock = LockService.getScriptLock();
+  var locked = false;
+  try {
+    locked = lock.tryLock(5000);
+  } catch (lockErr) {
+    locked = false;
+  }
+  try {
+    existing = String(props.getProperty(SESSION_SECRET_PROP_KEY) || "").trim();
+    if (existing.length >= 32) {
+      return existing;
+    }
+    var entropySeed = [
+      Utilities.getUuid(),
+      Utilities.getUuid(),
+      Utilities.getUuid(),
+      Utilities.getUuid(),
+      String(Date.now()),
+      String(Math.random())
+    ].join("|");
+    var digestBytes = Utilities.computeDigest(
+      Utilities.DigestAlgorithm.SHA_256,
+      entropySeed,
+      Utilities.Charset.UTF_8
+    );
+    var generatedSecret = encodeBase64Url_(digestBytes) + encodeBase64Url_(
+      Utilities.computeDigest(
+        Utilities.DigestAlgorithm.SHA_256,
+        entropySeed + "|" + Utilities.getUuid(),
+        Utilities.Charset.UTF_8
+      )
+    );
+    props.setProperty(SESSION_SECRET_PROP_KEY, generatedSecret);
+    return generatedSecret;
+  } finally {
+    if (locked) {
+      try { lock.releaseLock(); } catch (e) {}
+    }
+  }
+}
+
+/**
+ * 僅在剛通過 Google 官方帳號驗證時，簽發一張最長 8 小時有效之防偽系統工作證
+ */
+function issueSignedSessionToken_(auth) {
+  if (!auth || !auth.allowed || auth.authSource !== "google" || !auth.email) {
+    return null;
+  }
+  var nowSec = Math.floor(Date.now() / 1000);
+  var expSec = nowSec + SESSION_TOKEN_TTL_SECONDS;
+  var payload = {
+    v: 1,
+    email: String(auth.email).trim().toLowerCase(),
+    iat: nowSec,
+    exp: expSec,
+    jti: Utilities.getUuid().replace(/-/g, "").slice(0, 12)
+  };
+  var payloadBytes = Utilities.newBlob(JSON.stringify(payload), "application/json").getBytes();
+  var signingInput = SESSION_TOKEN_PREFIX + encodeBase64Url_(payloadBytes);
+  var sigBytes = Utilities.computeHmacSha256Signature(
+    signingInput,
+    getOrCreateSessionHmacSecret_(),
+    Utilities.Charset.UTF_8
+  );
+  return {
+    token: signingInput + "." + encodeBase64Url_(sigBytes),
+    expires_in: SESSION_TOKEN_TTL_SECONDS,
+    expires_at_ms: expSec * 1000
+  };
+}
+
+/**
+ * 驗證 8 小時系統工作證簽章與效期，並即時反查白名單最新權限與停權狀態
+ */
+function verifySignedSessionToken_(sessionToken) {
+  var raw = String(sessionToken || "").trim();
+  if (raw.indexOf(SESSION_TOKEN_PREFIX) !== 0) {
+    return {
+      allowed: false,
+      code: 401,
+      msg: "[驗證失敗] 系統工作證格式無效，請重新使用 Google 帳號登入。"
+    };
+  }
+  var parts = raw.split(".");
+  if (parts.length !== 3 || parts[0] !== "sfsess1" || !parts[1] || !parts[2]) {
+    return {
+      allowed: false,
+      code: 401,
+      msg: "[驗證失敗] 系統工作證格式不完整，請重新使用 Google 帳號登入。"
+    };
+  }
+
+  var signingInput = SESSION_TOKEN_PREFIX + parts[1];
+  var expectedSigBytes = Utilities.computeHmacSha256Signature(
+    signingInput,
+    getOrCreateSessionHmacSecret_(),
+    Utilities.Charset.UTF_8
+  );
+  var expectedSigB64 = encodeBase64Url_(expectedSigBytes);
+  if (!timingSafeEqualStr_(parts[2], expectedSigB64)) {
+    return {
+      allowed: false,
+      code: 401,
+      msg: "[驗證失敗] 系統工作證簽章無效，請重新使用 Google 帳號登入。"
+    };
+  }
+
+  var payloadJson = decodeBase64UrlToString_(parts[1]);
+  if (!payloadJson) {
+    return {
+      allowed: false,
+      code: 401,
+      msg: "[驗證失敗] 系統工作證內容無法讀取，請重新使用 Google 帳號登入。"
+    };
+  }
+  var payload = null;
+  try {
+    payload = JSON.parse(payloadJson);
+  } catch (parseErr) {
+    payload = null;
+  }
+  if (!payload || payload.v !== 1 || !payload.email) {
+    return {
+      allowed: false,
+      code: 401,
+      msg: "[驗證失敗] 系統工作證欄位無效，請重新使用 Google 帳號登入。"
+    };
+  }
+
+  var iat = Number(payload.iat);
+  var exp = Number(payload.exp);
+  var nowSec = Math.floor(Date.now() / 1000);
+  if (!isFinite(iat) || !isFinite(exp) || iat <= 0 || exp <= iat || (exp - iat) > SESSION_TOKEN_TTL_SECONDS || iat > (nowSec + 120)) {
+    return {
+      allowed: false,
+      code: 401,
+      msg: "[驗證失敗] 系統工作證效期異常，請重新使用 Google 帳號登入。"
+    };
+  }
+  if (nowSec >= exp) {
+    return {
+      allowed: false,
+      code: 401,
+      msg: "[登入逾時] 當日系統工作證（8 小時）已到期，請重新使用 Google 帳號登入。"
+    };
+  }
+
+  var cleanEmail = String(payload.email).trim().toLowerCase();
+  var wlResult = lookupWhitelistByEmail(cleanEmail);
+  if (wlResult && wlResult.allowed) {
+    wlResult.authSource = "session";
+    wlResult.sessionExpSec = exp;
+  }
+  return wlResult;
+}
+
+/**
+ * 取得公司發行牌價表版本碼（僅檢查雲端檔案時間與大小，不打開大檔內容）
+ */
+function getProductsMasterVersion_(sharedFolder, forceRefresh) {
+  var cache = CacheService.getScriptCache();
+  if (!forceRefresh) {
+    var cachedVer = cache.get("products_master_ver");
+    if (cachedVer) {
+      return cachedVer === "__NONE__" ? "" : cachedVer;
+    }
+  }
+  var files = sharedFolder.getFilesByName("products_master.json");
+  var ver = "";
+  if (files.hasNext()) {
+    var f = files.next();
+    ver = "pm_" + String(f.getLastUpdated().getTime()) + "_" + String(f.getSize());
+  }
+  try {
+    cache.put("products_master_ver", ver ? ver : "__NONE__", 300);
+    if (ver) {
+      PropertiesService.getScriptProperties().setProperty(PRODUCTS_VERSION_PROP_KEY, ver);
+    }
+  } catch (e) {}
+  return ver;
+}
+
+/**
+ * 驗證登入通行證（支援 8 小時防偽系統工作證與 Google 官方 Access Token），並核對白名單角色
  */
 function verifyUserIdentity(accessToken) {
+  var rawToken = String(accessToken || "").trim();
   var cache = CacheService.getScriptCache();
   var whitelistRev = cache.get("whitelist_rev") || "0";
   var tokenHash = Utilities.base64EncodeWebSafe(
-    Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, accessToken)
+    Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, rawToken)
   ).slice(0, 32);
+
+  if (rawToken.indexOf(SESSION_TOKEN_PREFIX) === 0) {
+    var sessCacheKey = "sess_auth_v1_" + whitelistRev + "_" + tokenHash;
+    var cachedSessStr = cache.get(sessCacheKey);
+    if (cachedSessStr) {
+      try {
+        var cachedSess = JSON.parse(cachedSessStr);
+        var nowCheckSec = Math.floor(Date.now() / 1000);
+        if (cachedSess && cachedSess.allowed && cachedSess.sessionExpSec && nowCheckSec < Number(cachedSess.sessionExpSec)) {
+          cachedSess.authSource = "session";
+          return cachedSess;
+        }
+      } catch (e) {}
+    }
+
+    var sessResult = verifySignedSessionToken_(rawToken);
+    if (sessResult && sessResult.allowed) {
+      var remainingSec = Number(sessResult.sessionExpSec || 0) - Math.floor(Date.now() / 1000);
+      if (remainingSec > 0) {
+        cache.put(sessCacheKey, JSON.stringify(sessResult), Math.min(300, Math.max(1, remainingSec)));
+      }
+    }
+    return sessResult;
+  }
+
   var cacheKey = "auth_v3_" + whitelistRev + "_" + tokenHash;
   var cachedStr = cache.get(cacheKey);
   if (cachedStr) {
     try {
-      return JSON.parse(cachedStr);
+      var cachedGoogle = JSON.parse(cachedStr);
+      if (cachedGoogle && cachedGoogle.allowed) {
+        cachedGoogle.authSource = "google";
+      }
+      return cachedGoogle;
     } catch (e) {}
   }
 
   var resp = UrlFetchApp.fetch(
-    "https://oauth2.googleapis.com/tokeninfo?access_token=" + encodeURIComponent(accessToken),
+    "https://oauth2.googleapis.com/tokeninfo?access_token=" + encodeURIComponent(rawToken),
     {
       method: "get",
       muteHttpExceptions: true
@@ -339,6 +611,7 @@ function verifyUserIdentity(accessToken) {
   if (resp.getResponseCode() !== 200) {
     return {
       allowed: false,
+      code: 401,
       msg: "[登入逾時] Google 通行證已過期或無效，請點擊右上角重新登入 Google 帳號。"
     };
   }
@@ -360,6 +633,7 @@ function verifyUserIdentity(accessToken) {
     if (allowedClientIds.indexOf(tokenAud) === -1 && allowedClientIds.indexOf(tokenAzp) === -1) {
       return {
         allowed: false,
+        code: 403,
         msg: "[驗證失敗] 登入通行證來源與本系統不相符，請透過正式系統頁面重新登入。"
       };
     }
@@ -370,12 +644,14 @@ function verifyUserIdentity(accessToken) {
   if (!verifiedEmail || !isEmailVerified) {
     return {
       allowed: false,
+      code: 403,
       msg: "[驗證失敗] 無法確認您的 Google 信箱有效性。"
     };
   }
 
   var wlResult = lookupWhitelistByEmail(verifiedEmail);
   if (wlResult.allowed) {
+    wlResult.authSource = "google";
     // 快取驗證結果 5 分鐘（300 秒），大幅提升 15 人同時操作時的反應速度
     cache.put(cacheKey, JSON.stringify(wlResult), 300);
   }
@@ -750,7 +1026,8 @@ function tryGetValidFolderById_(folderId, expectedName) {
 /**
  * 確保 Google 雲端硬碟內的正式資料庫資料夾結構存在（優先使用快取之資料夾 ID 加速開啟）
  */
-function ensureCloudFolderStructure() {
+function ensureCloudFolderStructure(options) {
+  options = options || {};
   var props = PropertiesService.getScriptProperties();
   var rootName = String(props.getProperty("CLOUD_ROOT_FOLDER_NAME") || DEFAULT_CLOUD_ROOT_FOLDER).trim();
   if (!rootName) rootName = DEFAULT_CLOUD_ROOT_FOLDER;
@@ -794,7 +1071,9 @@ function ensureCloudFolderStructure() {
     }
   } catch (propErr) {}
 
-  var hasProductsFile = sharedFolder.getFilesByName("products_master.json").hasNext();
+  var hasProductsFile = options.checkProducts === true
+    ? sharedFolder.getFilesByName("products_master.json").hasNext()
+    : false;
 
   return {
     rootName: rootName,
@@ -1086,11 +1365,13 @@ function filterScoreboardGridsForScope(scoreboardGrids, scope, salesName) {
 }
 
 /**
- * 讀取工作區資料：回傳共用主檔（可選）＋ 授權與分區範圍內之業務個人隔離資料
+ * 讀取工作區資料：回傳共用主檔（可選、支援版號比對免重抓）＋ 授權與分區範圍內之業務個人隔離資料（支援團隊背景補齊）
  */
 function handlePullWorkspace(auth, req) {
   var folders = ensureCloudFolderStructure();
   var includeProducts = req.include_products === true;
+  var teamOnly = req.team_only === true || req.team_only === "true";
+  var excludeSales = String(req.exclude_sales || "").trim();
   var props = PropertiesService.getScriptProperties();
   var existingSettings = readJsonFileInFolder(folders.sharedFolder, "system_settings.json", {});
   var liveRoster = readFullRosterFromRegionalSheets(props, { useCache: true });
@@ -1115,31 +1396,73 @@ function handlePullWorkspace(auth, req) {
     }
   }
 
+  // 若僅一般業務呼叫團隊背景補齊模式，立即安全回傳空集合（零外洩）
+  if (teamOnly && !scope.isAdmin && !scope.isManager) {
+    return createJsonOutput({
+      status: "ok",
+      user: {
+        email: auth.email,
+        sales_name: auth.salesName,
+        role: "sales",
+        region: scope.region
+      },
+      target_sales: targetSales,
+      team_only: true,
+      shared_settings: null,
+      shared_products: null,
+      products_version: "",
+      products_unchanged: false,
+      scoreboard_grids: null,
+      forecast_base: null,
+      sales_data_by_person: {},
+      synced_at: new Date().toISOString()
+    });
+  }
+
   var sharedProducts = null;
-  if (includeProducts) {
-    var prodWrap = readJsonFileInFolder(folders.sharedFolder, "products_master.json", null);
-    if (prodWrap && Array.isArray(prodWrap.products)) {
-      sharedProducts = prodWrap.products;
+  var productsVersion = "";
+  var productsUnchanged = false;
+  if (!teamOnly && includeProducts) {
+    productsVersion = getProductsMasterVersion_(folders.sharedFolder, false);
+    var knownProdVer = String(req.known_products_version || "").trim();
+    if (productsVersion && knownProdVer && knownProdVer === productsVersion) {
+      // 公司發行牌價表版本未異動時，直接通知前端沿用本機版本，略過讀取與傳輸大檔
+      productsUnchanged = true;
+    } else {
+      var prodWrap = readJsonFileInFolder(folders.sharedFolder, "products_master.json", null);
+      if (prodWrap && Array.isArray(prodWrap.products)) {
+        sharedProducts = prodWrap.products;
+        if (!productsVersion) {
+          productsVersion = getProductsMasterVersion_(folders.sharedFolder, true);
+        }
+      }
     }
   }
 
   var allowedNamesForRegion = {};
+  var allowedSafeFilesForRegion = {};
   if (!scope.isAdmin && scope.isManager && targetSales === "ALL") {
     allowedNamesForRegion[auth.salesName] = true;
+    allowedSafeFilesForRegion[sanitizeSalesFileName(auth.salesName)] = true;
     var actArr = Array.isArray(sharedSettings.salespersons_order) ? sharedSettings.salespersons_order : [];
     for (var ai = 0; ai < actArr.length; ai++) {
       if (actArr[ai] && actArr[ai].name && normalizeCloudRegion(actArr[ai].region) === scope.region) {
-        allowedNamesForRegion[String(actArr[ai].name).trim()] = true;
+        var actName = String(actArr[ai].name).trim();
+        allowedNamesForRegion[actName] = true;
+        allowedSafeFilesForRegion[sanitizeSalesFileName(actName)] = true;
       }
     }
     var deactArr = Array.isArray(sharedSettings.deactivated_salespersons) ? sharedSettings.deactivated_salespersons : [];
     for (var di = 0; di < deactArr.length; di++) {
       if (deactArr[di] && deactArr[di].name && normalizeCloudRegion(deactArr[di].region) === scope.region) {
-        allowedNamesForRegion[String(deactArr[di].name).trim()] = true;
+        var deactName = String(deactArr[di].name).trim();
+        allowedNamesForRegion[deactName] = true;
+        allowedSafeFilesForRegion[sanitizeSalesFileName(deactName)] = true;
       }
     }
   }
 
+  var excludeSafeFile = excludeSales ? sanitizeSalesFileName(excludeSales) : "";
   var salesDataByPerson = {};
   if ((scope.isAdmin || scope.isManager) && targetSales === "ALL") {
     var fileIter = folders.salesFolder.getFiles();
@@ -1147,9 +1470,12 @@ function handlePullWorkspace(auth, req) {
       var f = fileIter.next();
       var fName = f.getName();
       if (fName.indexOf("sales_data_") === 0 && fName.slice(-5) === ".json") {
+        if (excludeSafeFile && fName === excludeSafeFile) continue;
+        if (!scope.isAdmin && scope.isManager && !allowedSafeFilesForRegion[fName]) continue;
         try {
           var parsed = JSON.parse(f.getBlob().getDataAsString("UTF-8"));
           if (parsed && parsed.owner_sales) {
+            if (excludeSales && parsed.owner_sales === excludeSales) continue;
             if (scope.isAdmin || allowedNamesForRegion[parsed.owner_sales]) {
               salesDataByPerson[parsed.owner_sales] = parsed;
             }
@@ -1157,7 +1483,7 @@ function handlePullWorkspace(auth, req) {
         } catch (e) {}
       }
     }
-  } else {
+  } else if (!teamOnly) {
     var safeFile = sanitizeSalesFileName(targetSales);
     var personalData = readJsonFileInFolder(
       folders.salesFolder,
@@ -1168,8 +1494,11 @@ function handlePullWorkspace(auth, req) {
   }
 
   // 讀取戰情看板雙表格（挑戰目標總表與產品出貨明細表）與業績預測三表歸戶底數
-  var scoreboardGrids = readJsonFileInFolder(folders.sharedFolder, "scoreboard_grids.json", null);
-  var scopedScoreboardGrids = filterScoreboardGridsForScope(scoreboardGrids, scope, targetSales);
+  var scopedScoreboardGrids = null;
+  if (!teamOnly) {
+    var scoreboardGrids = readJsonFileInFolder(folders.sharedFolder, "scoreboard_grids.json", null);
+    scopedScoreboardGrids = filterScoreboardGridsForScope(scoreboardGrids, scope, targetSales);
+  }
   var fullForecastBase = readJsonFileInFolder(folders.sharedFolder, "erp_actuals_and_backlog.json", null);
   var scopedForecastBase = null;
   if (fullForecastBase && fullForecastBase.base_by_sales) {
@@ -1202,8 +1531,8 @@ function handlePullWorkspace(auth, req) {
     }
   }
 
-  var responseSettings = sharedSettings;
-  if (!scope.isAdmin && !scope.isManager) {
+  var responseSettings = teamOnly ? null : sharedSettings;
+  if (!teamOnly && !scope.isAdmin && !scope.isManager) {
     // 一般業務僅回傳公開姓名、通路與區域，遮蔽同仁個人電子郵件
     responseSettings = JSON.parse(JSON.stringify(sharedSettings || {}));
     if (Array.isArray(responseSettings.salespersons_order)) {
@@ -1231,8 +1560,11 @@ function handlePullWorkspace(auth, req) {
       region: scope.region
     },
     target_sales: targetSales,
+    team_only: teamOnly,
     shared_settings: responseSettings,
     shared_products: sharedProducts,
+    products_version: productsVersion,
+    products_unchanged: productsUnchanged,
     scoreboard_grids: scopedScoreboardGrids,
     forecast_base: scopedForecastBase,
     sales_data_by_person: salesDataByPerson,
@@ -1632,6 +1964,8 @@ function handleAdminSeedSharedData(auth, req) {
         count: prodCount,
         products: req.products
       });
+      CacheService.getScriptCache().remove("products_master_ver");
+      getProductsMasterVersion_(folders.sharedFolder, true);
     }
 
     if (req.shared_settings && typeof req.shared_settings === "object") {
@@ -1784,10 +2118,13 @@ function handleAdminUploadProductsMaster(auth, req) {
       count: products.length,
       products: products
     });
+    CacheService.getScriptCache().remove("products_master_ver");
+    var refreshedProdVer = getProductsMasterVersion_(folders.sharedFolder, true);
     return createJsonOutput({
       status: "ok",
       root_folder: folders.rootName,
       product_count: products.length,
+      products_version: refreshedProdVer,
       updated_at: nowIso,
       msg: "已將公司發行牌價表（共 " + products.length + " 筆）同步寫入正式雲端資料庫。"
     });

@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.5.5";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-15 12:15:00";
-  const SYSTEM_APP_RELEASE_NOTES = "修正報價單列印 PDF 與匯出 Excel 自動略過 0 元單價品項之問題，只要有填寫產品型號一律保留輸出";
+  const SYSTEM_APP_VERSION = "v1.5.6";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-15 13:35:00";
+  const SYSTEM_APP_RELEASE_NOTES = "案件管理新增 CRM 上傳客戶名稱自動取前四字、本人日報與 CRM 進行中案件修改／刪除（日報先備份再刪列、CRM 標記作廢不刪列）以及刪除還原一鍵救回功能";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -2562,6 +2562,136 @@ document.addEventListener("DOMContentLoaded", () => {
         return jsonResponse(Array.isArray(store.deals_by_sales?.[sName]) ? store.deals_by_sales[sName] : []);
       }
 
+      // 9b. 本人日報與本機案件之修改、刪除與一鍵還原（嚴格限本人身分）
+      if (/^\/api\/daily-reports\/(\d+)$/.test(pathname) && upperMethod === "PUT") {
+        const repId = Number(pathname.match(/^\/api\/daily-reports\/(\d+)$/)[1]);
+        const sName = normalizeSales(getRealLoggedInSalesName());
+        if (!sName) return jsonResponse({ detail: "尚未登入業務身分" }, 403);
+        if (!store.daily_reports_by_sales) store.daily_reports_by_sales = {};
+        const arr = Array.isArray(store.daily_reports_by_sales[sName]) ? store.daily_reports_by_sales[sName] : [];
+        const idx = arr.findIndex(x => Number(x?.id) === repId);
+        if (idx === -1) return jsonResponse({ detail: "找不到本人日報紀錄" }, 404);
+        const updated = {
+          ...arr[idx],
+          ...(bodyObj || {}),
+          id: arr[idx].id,
+          sales_name: sName
+        };
+        arr[idx] = updated;
+        store.daily_reports_by_sales[sName] = arr;
+        persistLocalDelta(store);
+        return jsonResponse({ status: "success", report: updated });
+      }
+
+      if (/^\/api\/daily-reports\/(\d+)$/.test(pathname) && upperMethod === "DELETE") {
+        const repId = Number(pathname.match(/^\/api\/daily-reports\/(\d+)$/)[1]);
+        const sName = normalizeSales(getRealLoggedInSalesName());
+        if (!sName) return jsonResponse({ detail: "尚未登入業務身分" }, 403);
+        if (!store.daily_reports_by_sales) store.daily_reports_by_sales = {};
+        const arr = Array.isArray(store.daily_reports_by_sales[sName]) ? store.daily_reports_by_sales[sName] : [];
+        const idx = arr.findIndex(x => Number(x?.id) === repId);
+        if (idx === -1) return jsonResponse({ detail: "找不到本人日報紀錄" }, 404);
+        const removed = arr.splice(idx, 1)[0];
+        store.daily_reports_by_sales[sName] = arr;
+        if (removed && removed.source !== "google_ogsm_sheet") {
+          if (!store.deleted_daily_reports_by_sales) store.deleted_daily_reports_by_sales = {};
+          if (!Array.isArray(store.deleted_daily_reports_by_sales[sName])) store.deleted_daily_reports_by_sales[sName] = [];
+          store.deleted_daily_reports_by_sales[sName].unshift({
+            ...removed,
+            deleted_at: new Date().toISOString().slice(0, 19).replace("T", " ")
+          });
+        }
+        persistLocalDelta(store);
+        return jsonResponse({ status: "success", deleted_id: repId });
+      }
+
+      if (/^\/api\/daily-reports\/(\d+)\/restore$/.test(pathname) && upperMethod === "POST") {
+        const repId = Number(pathname.match(/^\/api\/daily-reports\/(\d+)\/restore$/)[1]);
+        const sName = normalizeSales(getRealLoggedInSalesName());
+        if (!sName) return jsonResponse({ detail: "尚未登入業務身分" }, 403);
+        if (!store.deleted_daily_reports_by_sales) store.deleted_daily_reports_by_sales = {};
+        const trashArr = Array.isArray(store.deleted_daily_reports_by_sales[sName]) ? store.deleted_daily_reports_by_sales[sName] : [];
+        const idx = trashArr.findIndex(x => Number(x?.id) === repId);
+        if (idx === -1) return jsonResponse({ detail: "找不到可還原之日報紀錄" }, 404);
+        const item = trashArr.splice(idx, 1)[0];
+        delete item.deleted_at;
+        if (!store.daily_reports_by_sales) store.daily_reports_by_sales = {};
+        if (!Array.isArray(store.daily_reports_by_sales[sName])) store.daily_reports_by_sales[sName] = [];
+        store.daily_reports_by_sales[sName].unshift(item);
+        store.deleted_daily_reports_by_sales[sName] = trashArr;
+        persistLocalDelta(store);
+        return jsonResponse({ status: "success", report: item });
+      }
+
+      if (/^\/api\/deals\/(\d+)$/.test(pathname) && upperMethod === "PUT") {
+        const dealId = Number(pathname.match(/^\/api\/deals\/(\d+)$/)[1]);
+        const sName = normalizeSales(getRealLoggedInSalesName());
+        if (!sName) return jsonResponse({ detail: "尚未登入業務身分" }, 403);
+        if (!store.deals_by_sales) store.deals_by_sales = {};
+        const arr = Array.isArray(store.deals_by_sales[sName]) ? store.deals_by_sales[sName] : [];
+        const idx = arr.findIndex(x => Number(x?.id) === dealId);
+        if (idx === -1) return jsonResponse({ detail: "找不到本人專案案件" }, 404);
+        const updated = {
+          ...arr[idx],
+          ...(bodyObj || {}),
+          id: arr[idx].id,
+          sales_name: sName
+        };
+        arr[idx] = updated;
+        store.deals_by_sales[sName] = arr;
+        persistLocalDelta(store);
+        return jsonResponse({ status: "success", deal: updated });
+      }
+
+      if (/^\/api\/deals\/(\d+)$/.test(pathname) && upperMethod === "DELETE") {
+        const dealId = Number(pathname.match(/^\/api\/deals\/(\d+)$/)[1]);
+        const sName = normalizeSales(getRealLoggedInSalesName());
+        if (!sName) return jsonResponse({ detail: "尚未登入業務身分" }, 403);
+        if (!store.deals_by_sales) store.deals_by_sales = {};
+        const arr = Array.isArray(store.deals_by_sales[sName]) ? store.deals_by_sales[sName] : [];
+        const idx = arr.findIndex(x => Number(x?.id) === dealId);
+        if (idx === -1) return jsonResponse({ detail: "找不到本人專案案件" }, 404);
+        const removed = arr.splice(idx, 1)[0];
+        store.deals_by_sales[sName] = arr;
+        if (removed) {
+          if (!store.deleted_deals_by_sales) store.deleted_deals_by_sales = {};
+          if (!Array.isArray(store.deleted_deals_by_sales[sName])) store.deleted_deals_by_sales[sName] = [];
+          store.deleted_deals_by_sales[sName].unshift({
+            ...removed,
+            deleted_at: new Date().toISOString().slice(0, 19).replace("T", " ")
+          });
+        }
+        persistLocalDelta(store);
+        return jsonResponse({ status: "success", deleted_id: dealId });
+      }
+
+      if (/^\/api\/deals\/(\d+)\/restore$/.test(pathname) && upperMethod === "POST") {
+        const dealId = Number(pathname.match(/^\/api\/deals\/(\d+)\/restore$/)[1]);
+        const sName = normalizeSales(getRealLoggedInSalesName());
+        if (!sName) return jsonResponse({ detail: "尚未登入業務身分" }, 403);
+        if (!store.deleted_deals_by_sales) store.deleted_deals_by_sales = {};
+        const trashArr = Array.isArray(store.deleted_deals_by_sales[sName]) ? store.deleted_deals_by_sales[sName] : [];
+        const idx = trashArr.findIndex(x => Number(x?.id) === dealId);
+        if (idx === -1) return jsonResponse({ detail: "找不到可還原之專案案件" }, 404);
+        const item = trashArr.splice(idx, 1)[0];
+        delete item.deleted_at;
+        if (!store.deals_by_sales) store.deals_by_sales = {};
+        if (!Array.isArray(store.deals_by_sales[sName])) store.deals_by_sales[sName] = [];
+        store.deals_by_sales[sName].unshift(item);
+        store.deleted_deals_by_sales[sName] = trashArr;
+        persistLocalDelta(store);
+        return jsonResponse({ status: "success", deal: item });
+      }
+
+      if (pathname === "/api/cases-trash" && upperMethod === "GET") {
+        const sName = normalizeSales(getRealLoggedInSalesName());
+        if (!sName) return jsonResponse({ daily_reports: [], deals: [] });
+        return jsonResponse({
+          daily_reports: Array.isArray(store.deleted_daily_reports_by_sales?.[sName]) ? store.deleted_daily_reports_by_sales[sName] : [],
+          deals: Array.isArray(store.deleted_deals_by_sales?.[sName]) ? store.deleted_deals_by_sales[sName] : []
+        });
+      }
+
       if (pathname === "/api/special-price-apps" && upperMethod === "GET") {
         const rawSales = (params.get("sales_name") || "").trim();
         if (!store.special_price_apps_by_sales) store.special_price_apps_by_sales = {};
@@ -4810,6 +4940,54 @@ document.addEventListener("DOMContentLoaded", () => {
       },
       syncOgsmToCrm: async (payload) => {
         return await callCloudGatewayAction("sync_ogsm_to_crm", payload || {});
+      },
+      updateOgsmDailyReport: async (payload) => {
+        return await callCloudGatewayAction("update_ogsm_daily_report", payload || {});
+      },
+      deleteOgsmDailyReport: async (payload) => {
+        return await callCloudGatewayAction("delete_ogsm_daily_report", payload || {});
+      },
+      getDeletedOgsmDailyReports: async (opts = {}) => {
+        return await callCloudGatewayAction("get_deleted_ogsm_daily_reports", opts || {});
+      },
+      restoreOgsmDailyReport: async (payload) => {
+        return await callCloudGatewayAction("restore_ogsm_daily_report", payload || {});
+      },
+      updateCrmCase: async (payload) => {
+        return await callCloudGatewayAction("update_crm_case", payload || {});
+      },
+      deleteCrmCase: async (payload) => {
+        return await callCloudGatewayAction("delete_crm_case", payload || {});
+      },
+      restoreCrmCase: async (payload) => {
+        return await callCloudGatewayAction("restore_crm_case", payload || {});
+      },
+      updateLocalCrmCase: async (salesName, rowIndex, patch = {}) => {
+        const sName = normalizeSales(salesName);
+        const rIdx = Number(rowIndex) || 0;
+        if (!sName || rIdx <= 0) return null;
+        const store = await ensureSeedLoaded();
+        if (!store.crm_cases_by_sales) store.crm_cases_by_sales = {};
+        const arr = Array.isArray(store.crm_cases_by_sales[sName]) ? store.crm_cases_by_sales[sName] : [];
+        const idx = arr.findIndex(x => Number(x?.row_index) === rIdx);
+        if (idx === -1) return null;
+        arr[idx] = { ...arr[idx], ...patch };
+        store.crm_cases_by_sales[sName] = arr;
+        persistLocalDelta(store);
+        return arr[idx];
+      },
+      removeLocalCrmCase: async (salesName, rowIndex) => {
+        const sName = normalizeSales(salesName);
+        const rIdx = Number(rowIndex) || 0;
+        if (!sName || rIdx <= 0) return false;
+        const store = await ensureSeedLoaded();
+        if (!store.crm_cases_by_sales) return false;
+        const arr = Array.isArray(store.crm_cases_by_sales[sName]) ? store.crm_cases_by_sales[sName] : [];
+        const nextArr = arr.filter(x => Number(x?.row_index) !== rIdx);
+        if (nextArr.length === arr.length) return false;
+        store.crm_cases_by_sales[sName] = nextArr;
+        persistLocalDelta(store);
+        return true;
       },
       handoverLocalOfflineData: async (handoverPayload) => {
         const store = await ensureSeedLoaded();
@@ -9315,6 +9493,10 @@ document.addEventListener("DOMContentLoaded", () => {
   let dealsDateRangePreset = "month";
   let dealsStartDateVal = "";
   let dealsEndDateVal = "";
+  let editingDailyReportCtx = null;
+  let editingDealCaseCtx = null;
+  let pendingCasesDeleteAction = null;
+  let activeCasesTrashTab = "daily";
   const initTodayDateObj = new Date();
   let dailyCalViewYear = initTodayDateObj.getFullYear();
   let dailyCalViewMonth = initTodayDateObj.getMonth() + 1;
@@ -9407,6 +9589,24 @@ document.addEventListener("DOMContentLoaded", () => {
       return getEffectiveCasesViewScope() === curSales;
     }
     return dealOwner === curSales;
+  }
+
+  function isDailyReportOwnedByCurrentUser(r) {
+    if (!r) return false;
+    const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+    if (!curSales) return false;
+    const owner = String(r.sales_name || "").trim();
+    if (!owner) {
+      return getEffectiveCasesViewScope() === curSales;
+    }
+    return owner === curSales;
+  }
+
+  // 上傳至 CRM 總表時，客戶名稱僅保留前 4 個字元（不影響客戶主檔與個人日報全名）
+  function formatCrmShortCustomerName(rawName) {
+    const clean = String(rawName || "").replace(/\s+/g, " ").trim();
+    if (!clean) return "";
+    return Array.from(clean).slice(0, 4).join("");
   }
 
   async function applyDealsDateRange(preset, customStart = "", customEnd = "", options = {}) {
@@ -9715,11 +9915,20 @@ document.addEventListener("DOMContentLoaded", () => {
       ? `<div class="ogsm-detail-block is-suggestion"><strong>建議行動方案：</strong>${suggestion}</div>`
       : "";
 
+    const canEdit = isDailyReportOwnedByCurrentUser(r);
+    const repId = Number(r.id) || 0;
+
     return `
       <div class="daily-cal-detail-card">
         <div class="daily-cal-detail-card-top">
           <div class="daily-cal-detail-customer">${cust}</div>
-          <span class="status-pill">${vType}</span>
+          <div class="daily-card-top-right">
+            <span class="status-pill">${vType}</span>
+            ${canEdit ? `
+              <button type="button" class="btn-case-mini btn-daily-edit" data-report-id="${repId}">編輯</button>
+              <button type="button" class="btn-case-mini danger btn-daily-delete" data-report-id="${repId}">刪除</button>
+            ` : ""}
+          </div>
         </div>
         <div class="daily-cal-detail-meta">
           <span>聯絡人：${contact}</span>
@@ -9732,6 +9941,32 @@ document.addEventListener("DOMContentLoaded", () => {
         ${sugHtml}
       </div>
     `;
+  }
+
+  function bindDailyDetailCardActionEvents(containerEl) {
+    if (!containerEl) return;
+    containerEl.querySelectorAll(".btn-daily-edit").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const rid = Number(btn.getAttribute("data-report-id") || "0");
+        const targetRec = dailyReportsCache.find(x => Number(x?.id) === rid);
+        if (!targetRec || !isDailyReportOwnedByCurrentUser(targetRec)) {
+          showAuthToast("僅限業務本人編輯自己的日報紀錄");
+          return;
+        }
+        openDailyReportModal(targetRec.report_date || "", targetRec);
+      });
+    });
+    containerEl.querySelectorAll(".btn-daily-delete").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const rid = Number(btn.getAttribute("data-report-id") || "0");
+        const targetRec = dailyReportsCache.find(x => Number(x?.id) === rid);
+        if (!targetRec || !isDailyReportOwnedByCurrentUser(targetRec)) {
+          showAuthToast("僅限業務本人刪除自己的日報紀錄");
+          return;
+        }
+        promptDeleteDailyReport(targetRec);
+      });
+    });
   }
 
   // 渲染右側「當日拜訪明細」（全員模式改採業務快篩膠囊＋依業務分組折疊清單，避免頁面拉長）
@@ -9760,6 +9995,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!isAllView) {
       dailyDetailSalesFilter = "";
       dailyCalSelectedDayList.innerHTML = dayReports.map(r => buildSingleDailyDetailCardHtml(r)).join("");
+      bindDailyDetailCardActionEvents(dailyCalSelectedDayList);
       return;
     }
 
@@ -9823,6 +10059,7 @@ document.addEventListener("DOMContentLoaded", () => {
         renderSelectedDateReportDetails();
       });
     });
+    bindDailyDetailCardActionEvents(dailyCalSelectedDayList);
   }
 
   // 渲染左側 7 欄整月拜訪行事曆（固定最多 42 格）
@@ -9913,12 +10150,31 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // 重置日報填寫表單並帶入指定日期與當前業務身分
   function resetDailyReportFormState(presetDate = "") {
+    editingDailyReportCtx = null;
     if (dailyReportForm) dailyReportForm.reset();
     const safePreset = normalizeDailyReportYmd(presetDate) || formatYmdDashLocal(new Date());
     const reportDateEl = document.getElementById("inputReportDate");
     if (reportDateEl) reportDateEl.value = safePreset;
     const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
-    if (inputSalesName) inputSalesName.value = curSales;
+    if (inputSalesName) {
+      inputSalesName.value = curSales;
+      inputSalesName.readOnly = false;
+    }
+    const modalTitleEl = document.getElementById("modalDailyReportTitle");
+    if (modalTitleEl) modalTitleEl.textContent = "新增客戶拜訪日報";
+    const submitBtnEl = document.getElementById("btnSubmitDailyReport");
+    if (submitBtnEl) {
+      submitBtnEl.innerHTML = `
+        <svg class="icon-svg" viewBox="0 0 24 24">
+          <path d="M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z" />
+        </svg>
+        儲存日報並連動
+      `;
+    }
+    const funnelWrap = document.getElementById("dailyReportFunnelToggles");
+    if (funnelWrap) funnelWrap.classList.remove("hidden");
+    const resetBtnEl = document.getElementById("btnResetForm");
+    if (resetBtnEl) resetBtnEl.classList.remove("hidden");
     if (inputTaxId) inputTaxId.value = "";
     if (inputPhone) inputPhone.value = "";
     if (inputAddress) inputAddress.value = "";
@@ -9940,21 +10196,85 @@ document.addEventListener("DOMContentLoaded", () => {
     if (typeof syncDesktopDateButtons === "function") syncDesktopDateButtons();
   }
 
-  // 開啟「新增客戶拜訪日報」彈出視窗
-  function openDailyReportModal(presetDate = "") {
-    const targetDate = normalizeDailyReportYmd(presetDate) || normalizeDailyReportYmd(dailyCalSelectedDate) || formatYmdDashLocal(new Date());
+  // 開啟「新增 / 修改客戶拜訪日報」彈出視窗
+  function openDailyReportModal(presetDate = "", editRecord = null) {
+    const targetDate = normalizeDailyReportYmd(editRecord?.report_date || presetDate)
+      || normalizeDailyReportYmd(dailyCalSelectedDate)
+      || formatYmdDashLocal(new Date());
     resetDailyReportFormState(targetDate);
+
+    if (editRecord) {
+      editingDailyReportCtx = { ...editRecord };
+      const modalTitleEl = document.getElementById("modalDailyReportTitle");
+      if (modalTitleEl) modalTitleEl.textContent = "修改客戶拜訪日報";
+      const submitBtnEl = document.getElementById("btnSubmitDailyReport");
+      if (submitBtnEl) submitBtnEl.textContent = "儲存修改";
+      const funnelWrap = document.getElementById("dailyReportFunnelToggles");
+      if (funnelWrap) funnelWrap.classList.add("hidden");
+      const resetBtnEl = document.getElementById("btnResetForm");
+      if (resetBtnEl) resetBtnEl.classList.add("hidden");
+      if (inputSalesName) {
+        inputSalesName.value = editRecord.sales_name || inputSalesName.value;
+        inputSalesName.readOnly = true;
+      }
+      if (inputContactName) inputContactName.value = editRecord.contact_name || "";
+      const rawCustName = String(editRecord.customer_name || "").trim();
+      const matchedCust = (customersCache || []).find(
+        c => Number(c.id) === Number(editRecord.customer_id) || String(c.name || "").trim() === rawCustName
+      );
+      if (matchedCust && selectCustomer) {
+        selectCustomer.value = String(matchedCust.id);
+        if (inputTaxId) inputTaxId.value = matchedCust.tax_id || "";
+        if (inputPhone) inputPhone.value = matchedCust.phone || "";
+        if (inputAddress) inputAddress.value = matchedCust.address || "";
+        if (autofillHint) autofillHint.classList.remove("hidden");
+      } else {
+        if (selectCustomer) selectCustomer.value = "";
+        const manualCustEl = document.getElementById("inputManualCustomerName");
+        if (manualCustEl) manualCustEl.value = rawCustName;
+      }
+      const clientTypeEl = document.getElementById("selectClientType");
+      if (clientTypeEl && editRecord.client_type) {
+        const hasOpt = Array.from(clientTypeEl.options).some(o => o.value === editRecord.client_type);
+        if (!hasOpt) {
+          const tmpOpt = document.createElement("option");
+          tmpOpt.value = editRecord.client_type;
+          tmpOpt.textContent = editRecord.client_type;
+          clientTypeEl.appendChild(tmpOpt);
+        }
+        clientTypeEl.value = editRecord.client_type;
+      }
+      const visitSel = document.getElementById("selectVisitType");
+      const vVal = String(editRecord.visit_type || editRecord.action_plan || "").trim();
+      if (visitSel && vVal) {
+        const hasVOpt = Array.from(visitSel.options).some(o => o.value === vVal);
+        if (!hasVOpt) {
+          const tmpV = document.createElement("option");
+          tmpV.value = vVal;
+          tmpV.textContent = vVal;
+          visitSel.appendChild(tmpV);
+        }
+        visitSel.value = vVal;
+      }
+      const sumEl = document.getElementById("textContentSummary");
+      if (sumEl) sumEl.value = editRecord.content_summary || "";
+      const actEl = document.getElementById("textActualResult");
+      if (actEl) actEl.value = editRecord.actual_result || "";
+      if (typeof syncDesktopDateButtons === "function") syncDesktopDateButtons();
+    }
+
     if (modalDailyReportForm) {
       modalDailyReportForm.classList.remove("hidden");
     }
     const custSelect = document.getElementById("selectCustomer");
-    if (custSelect) {
+    if (custSelect && !editRecord) {
       setTimeout(() => custSelect.focus(), 40);
     }
   }
 
   // 關閉「新增客戶拜訪日報」彈出視窗
   function closeDailyReportModal() {
+    editingDailyReportCtx = null;
     if (modalDailyReportForm) {
       modalDailyReportForm.classList.add("hidden");
     }
@@ -9969,6 +10289,9 @@ document.addEventListener("DOMContentLoaded", () => {
     lastLoadedDealsScope = "";
     casesScopeSwitchSeq += 1;
     dailyDetailSalesFilter = "";
+    editingDailyReportCtx = null;
+    editingDealCaseCtx = null;
+    pendingCasesDeleteAction = null;
     dailyReportsCache = [];
     crmCasesCache = [];
     renderCasesManagerScopeBar();
@@ -9978,9 +10301,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const crmBadge = document.getElementById("crmSyncStatusBadge");
     if (crmBadge) crmBadge.textContent = "進行中案件";
     closeDailyReportModal();
+    closeEditDealModal();
+    closeConfirmCasesDeleteModal();
+    closeCasesTrashModal();
     resetDailyReportFormState(formatYmdDashLocal(new Date()));
     if (dailyReportsTableBody) {
-      dailyReportsTableBody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--text-tertiary); padding:16px;">目前尚無日報紀錄，請點擊「新增拜訪日報」建立。</td></tr>';
+      dailyReportsTableBody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:var(--text-tertiary); padding:16px;">目前尚無日報紀錄，請點擊「新增拜訪日報」建立。</td></tr>';
     }
     renderDailyReportCalendar();
     renderSelectedDateReportDetails();
@@ -10528,7 +10854,7 @@ document.addEventListener("DOMContentLoaded", () => {
           const emptyMsg = isViewingSelf
             ? '目前尚無日報紀錄，請點擊「新增拜訪日報」建立。'
             : '目前尚無符合檢視條件的拜訪日報紀錄。';
-          dailyReportsTableBody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--text-tertiary); padding:16px;">${emptyMsg}</td></tr>`;
+          dailyReportsTableBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:var(--text-tertiary); padding:16px;">${emptyMsg}</td></tr>`;
         } else {
           dailyReportsTableBody.innerHTML = dailyReportsCache.map(r => {
             const actualNote = (r.actual_result && r.actual_result !== r.content_summary)
@@ -10537,6 +10863,15 @@ document.addEventListener("DOMContentLoaded", () => {
             const clsTag = r.client_type
               ? `<div style="font-size:0.74rem; color:var(--text-tertiary);">${escapeHtml(r.client_type)}</div>`
               : "";
+            const repId = Number(r.id) || 0;
+            const actionHtml = isDailyReportOwnedByCurrentUser(r)
+              ? `
+                <div class="deal-actions-cell">
+                  <button type="button" class="btn-case-mini btn-daily-list-edit" data-report-id="${repId}">編輯</button>
+                  <button type="button" class="btn-case-mini danger btn-daily-list-delete" data-report-id="${repId}">刪除</button>
+                </div>
+              `
+              : `<span class="deal-action-readonly">僅本人操作</span>`;
             return `
             <tr>
               <td><span style="font-family:monospace; font-weight:600;">${escapeHtml(r.report_date)}</span></td>
@@ -10545,9 +10880,33 @@ document.addEventListener("DOMContentLoaded", () => {
               <td>${escapeHtml(r.contact_name || "-")}</td>
               <td><span class="status-pill">${escapeHtml(r.visit_type || r.action_plan || "實地拜訪")}</span></td>
               <td>${escapeHtml(r.content_summary)}${actualNote}</td>
+              <td style="text-align:center;">${actionHtml}</td>
             </tr>
           `;
           }).join("");
+
+          dailyReportsTableBody.querySelectorAll(".btn-daily-list-edit").forEach(btn => {
+            btn.addEventListener("click", () => {
+              const rid = Number(btn.getAttribute("data-report-id") || "0");
+              const rec = dailyReportsCache.find(x => Number(x?.id) === rid);
+              if (!rec || !isDailyReportOwnedByCurrentUser(rec)) {
+                showAuthToast("僅限業務本人編輯自己的日報紀錄");
+                return;
+              }
+              openDailyReportModal(rec.report_date || "", rec);
+            });
+          });
+          dailyReportsTableBody.querySelectorAll(".btn-daily-list-delete").forEach(btn => {
+            btn.addEventListener("click", () => {
+              const rid = Number(btn.getAttribute("data-report-id") || "0");
+              const rec = dailyReportsCache.find(x => Number(x?.id) === rid);
+              if (!rec || !isDailyReportOwnedByCurrentUser(rec)) {
+                showAuthToast("僅限業務本人刪除自己的日報紀錄");
+                return;
+              }
+              promptDeleteDailyReport(rec);
+            });
+          });
         }
       }
 
@@ -10556,7 +10915,7 @@ document.addEventListener("DOMContentLoaded", () => {
     } catch (err) {
       dailyReportsCache = [];
       if (dailyReportsTableBody) {
-        dailyReportsTableBody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--color-danger); padding:16px;">載入日報失敗：${escapeHtml(err.message)}</td></tr>`;
+        dailyReportsTableBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:var(--color-danger); padding:16px;">載入日報失敗：${escapeHtml(err.message)}</td></tr>`;
       }
       renderDailyReportCalendar();
       renderSelectedDateReportDetails();
@@ -10843,9 +11202,12 @@ document.addEventListener("DOMContentLoaded", () => {
     if (typeof switchQuoteSubTab === "function") {
       switchQuoteSubTab("create");
     }
+    const rawTargetCust = String(targetDeal.customer_name || "").trim();
     const matchedCust = (customersCache || []).find(
-      c => Number(c.id) === Number(targetDeal.customer_id) || String(c.name || "").trim() === String(targetDeal.customer_name || "").trim()
-    );
+      c => Number(c.id) === Number(targetDeal.customer_id) || String(c.name || "").trim() === rawTargetCust
+    ) || (rawTargetCust.length >= 2
+      ? (customersCache || []).find(c => String(c.name || "").trim().startsWith(rawTargetCust))
+      : null);
     if (matchedCust && typeof applySelectedCustomerToQuoteUI === "function") {
       applySelectedCustomerToQuoteUI(matchedCust);
     } else {
@@ -11052,12 +11414,16 @@ document.addEventListener("DOMContentLoaded", () => {
         const canOperate = isDealOwnedByCurrentUser(d);
         const actionCellHtml = canOperate
           ? `
-            <button type="button" class="fluent-btn btn-deal-launch-quote" data-deal-key="${dealKey}" style="height:28px; min-height:28px; padding:0 8px; font-size:11px; margin-right:4px;">
-              發起報價
-            </button>
-            <button type="button" class="fluent-btn primary btn-deal-launch-special" data-deal-key="${dealKey}" style="height:28px; min-height:28px; padding:0 8px; font-size:11px;">
-              申請專案單
-            </button>
+            <div class="deal-actions-cell">
+              <button type="button" class="fluent-btn btn-deal-launch-quote" data-deal-key="${dealKey}" style="height:26px; min-height:26px; padding:0 7px; font-size:11px;">
+                發起報價
+              </button>
+              <button type="button" class="fluent-btn primary btn-deal-launch-special" data-deal-key="${dealKey}" style="height:26px; min-height:26px; padding:0 7px; font-size:11px;">
+                申請專案單
+              </button>
+              <button type="button" class="btn-case-mini btn-deal-edit" data-deal-key="${dealKey}">編輯</button>
+              <button type="button" class="btn-case-mini danger btn-deal-delete" data-deal-key="${dealKey}">刪除</button>
+            </div>
           `
           : `<span class="deal-action-readonly">僅本人操作</span>`;
         return `
@@ -11095,9 +11461,504 @@ document.addEventListener("DOMContentLoaded", () => {
           launchSpecialFromDeal(targetDeal);
         });
       });
+
+      dealsTableBody.querySelectorAll(".btn-deal-edit").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const targetDeal = findDealOrCrmByKey(btn.getAttribute("data-deal-key"));
+          if (!targetDeal || !isDealOwnedByCurrentUser(targetDeal)) {
+            showAuthToast("僅限案件歸屬業務本人編輯");
+            return;
+          }
+          openEditDealModal(targetDeal);
+        });
+      });
+
+      dealsTableBody.querySelectorAll(".btn-deal-delete").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const targetDeal = findDealOrCrmByKey(btn.getAttribute("data-deal-key"));
+          if (!targetDeal || !isDealOwnedByCurrentUser(targetDeal)) {
+            showAuthToast("僅限案件歸屬業務本人刪除");
+            return;
+          }
+          promptDeleteDealCase(targetDeal);
+        });
+      });
     } catch (err) {
       dealsTableBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:var(--color-danger); padding:16px;">載入案件失敗：${escapeHtml(err.message)}</td></tr>`;
     }
+  }
+
+  // --------------------------------------------------------------------------
+  // 日報與案件：本人編輯、二次確認刪除、以及「刪除還原」視窗邏輯 (v1.5.6)
+  // --------------------------------------------------------------------------
+  const modalEditDealCase = document.getElementById("modalEditDealCase");
+  const editDealCaseForm = document.getElementById("editDealCaseForm");
+  const btnCloseEditDealModal = document.getElementById("btnCloseEditDealModal");
+  const btnCancelEditDealModal = document.getElementById("btnCancelEditDealModal");
+
+  const modalConfirmCasesDelete = document.getElementById("modalConfirmCasesDelete");
+  const btnCloseConfirmCasesDelete = document.getElementById("btnCloseConfirmCasesDelete");
+  const btnCancelCasesDelete = document.getElementById("btnCancelCasesDelete");
+  const btnConfirmCasesDelete = document.getElementById("btnConfirmCasesDelete");
+
+  const btnOpenCasesTrashModal = document.getElementById("btnOpenCasesTrashModal");
+  const modalCasesTrashRestore = document.getElementById("modalCasesTrashRestore");
+  const btnCloseCasesTrash = document.getElementById("btnCloseCasesTrash");
+  const tabTrashDailyReports = document.getElementById("tabTrashDailyReports");
+  const tabTrashCrmCases = document.getElementById("tabTrashCrmCases");
+  const btnRefreshCasesTrash = document.getElementById("btnRefreshCasesTrash");
+  const casesTrashListBody = document.getElementById("casesTrashListBody");
+
+  function closeEditDealModal() {
+    editingDealCaseCtx = null;
+    if (modalEditDealCase) modalEditDealCase.classList.add("hidden");
+  }
+
+  function openEditDealModal(targetDeal) {
+    if (!targetDeal || !isDealOwnedByCurrentUser(targetDeal)) {
+      showAuthToast("僅限案件歸屬業務本人修改");
+      return;
+    }
+    editingDealCaseCtx = { ...targetDeal };
+    const titleEl = document.getElementById("editDealCaseTitle");
+    if (titleEl) {
+      titleEl.textContent = targetDeal.is_crm_case ? "修改 CRM 進行中案件" : "修改進行中專案案件";
+    }
+    const hintEl = document.getElementById("editDealCustShortHint");
+    if (hintEl) {
+      hintEl.classList.toggle("hidden", !targetDeal.is_crm_case);
+    }
+    const visitEl = document.getElementById("editDealVisitDate");
+    if (visitEl) visitEl.value = getDealRecordYmd(targetDeal) || "";
+    const custEl = document.getElementById("editDealCustomerName");
+    if (custEl) custEl.value = targetDeal.customer_name || "";
+    const projEl = document.getElementById("editDealProjectName");
+    if (projEl) projEl.value = targetDeal.project_name || "";
+    const brandEl = document.getElementById("editDealCompBrand");
+    if (brandEl) brandEl.value = targetDeal.comp_brand || "";
+    const amtEl = document.getElementById("editDealEstAmountWan");
+    const wanVal = targetDeal.est_amount_wan !== undefined
+      ? Number(targetDeal.est_amount_wan)
+      : Math.round(((Number(targetDeal.est_amount) || 0) / 10000) * 100) / 100;
+    if (amtEl) amtEl.value = Number.isFinite(wanVal) && wanVal > 0 ? String(wanVal) : "0";
+    const estDateEl = document.getElementById("editDealEstDate");
+    if (estDateEl) estDateEl.value = targetDeal.is_crm_case ? (targetDeal.expected_month || "") : (targetDeal.est_deal_date || "");
+    const descEl = document.getElementById("editDealStatusDesc");
+    if (descEl) descEl.value = targetDeal.status_description || "";
+    if (modalEditDealCase) modalEditDealCase.classList.remove("hidden");
+  }
+
+  if (btnCloseEditDealModal) btnCloseEditDealModal.addEventListener("click", closeEditDealModal);
+  if (btnCancelEditDealModal) btnCancelEditDealModal.addEventListener("click", closeEditDealModal);
+  if (modalEditDealCase) {
+    modalEditDealCase.addEventListener("click", (e) => {
+      if (e.target === modalEditDealCase) closeEditDealModal();
+    });
+  }
+
+  if (editDealCaseForm) {
+    editDealCaseForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!editingDealCaseCtx || !isDealOwnedByCurrentUser(editingDealCaseCtx)) {
+        showAuthToast("僅限案件歸屬業務本人修改");
+        closeEditDealModal();
+        return;
+      }
+      const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+      const rawCust = String(document.getElementById("editDealCustomerName")?.value || "").trim();
+      const projName = String(document.getElementById("editDealProjectName")?.value || "").trim();
+      if (!rawCust || !projName) {
+        showAuthToast("客戶名稱與專案名稱不可空白");
+        return;
+      }
+      const visitDate = normalizeDailyReportYmd(document.getElementById("editDealVisitDate")?.value || "");
+      const estDate = String(document.getElementById("editDealEstDate")?.value || "").trim();
+      const compBrand = String(document.getElementById("editDealCompBrand")?.value || "").trim();
+      const estWanRaw = parseFloat(String(document.getElementById("editDealEstAmountWan")?.value || "0").replace(/,/g, "").trim());
+      const estWan = Number.isFinite(estWanRaw) && estWanRaw >= 0 ? estWanRaw : 0;
+      const statusDesc = String(document.getElementById("editDealStatusDesc")?.value || "").trim();
+
+      const submitBtn = document.getElementById("btnSubmitEditDealCase");
+      const origTxt = submitBtn ? submitBtn.textContent : "儲存修改";
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "儲存中..."; }
+
+      try {
+        if (editingDealCaseCtx.is_crm_case) {
+          const shortCust = formatCrmShortCustomerName(rawCust);
+          const gwCfg = window.__shihlinDataGateway?.getConfig ? window.__shihlinDataGateway.getConfig() : null;
+          const token = getStoredGoogleAccessToken();
+          if (!gwCfg || gwCfg.mode !== "cloud_drive" || !gwCfg.url || !token) {
+            throw new Error("修改雲端 CRM 案件需先登入 Google 帳號並啟用雲端模式");
+          }
+          const res = await window.__shihlinDataGateway.updateCrmCase({
+            row_index: editingDealCaseCtx.row_index,
+            orig_customer_name: editingDealCaseCtx.customer_name,
+            orig_created_at: editingDealCaseCtx.created_at || "",
+            customer_name: shortCust,
+            visit_date: visitDate,
+            project_name: projName,
+            expected_month: estDate,
+            est_amount_wan: estWan,
+            comp_brand: compBrand,
+            status_description: statusDesc
+          });
+          if (!res || res.status !== "ok") {
+            throw new Error((res && res.msg) || "更新 CRM 案件失敗");
+          }
+          await window.__shihlinDataGateway.updateLocalCrmCase(curSales, res.row_index || editingDealCaseCtx.row_index, {
+            customer_name: res.customer_name || shortCust,
+            visit_date: res.visit_date || visitDate || editingDealCaseCtx.visit_date,
+            project_name: projName,
+            expected_month: estDate,
+            est_amount_wan: estWan,
+            est_amount: Math.round(estWan * 10000),
+            comp_brand: compBrand,
+            status_description: statusDesc
+          });
+        } else {
+          const resp = await fetch(`/api/deals/${encodeURIComponent(editingDealCaseCtx.id)}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              customer_name: rawCust,
+              project_name: projName,
+              comp_brand: compBrand,
+              est_amount: parseWanInputToYuan(estWan),
+              est_deal_date: estDate,
+              status_description: statusDesc,
+              created_at: visitDate ? `${visitDate} 00:00:00` : editingDealCaseCtx.created_at
+            })
+          });
+          const res = await resp.json();
+          if (!resp.ok || res.status !== "success") {
+            throw new Error(res.detail || res.message || "更新案件失敗");
+          }
+        }
+        closeEditDealModal();
+        await loadDeals();
+        showAuthToast("已更新進行中案件");
+      } catch (err) {
+        const msg = String(err?.message || err || "");
+        showAuthToast(msg.indexOf("不支援的雲端操作指令") !== -1
+          ? "雲端守門員尚未更新至 v1.5.6，請先重新部署 cloud_gateway.gs"
+          : `修改失敗：${msg}`);
+      } finally {
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = origTxt; }
+      }
+    });
+  }
+
+  function closeConfirmCasesDeleteModal() {
+    pendingCasesDeleteAction = null;
+    if (modalConfirmCasesDelete) modalConfirmCasesDelete.classList.add("hidden");
+  }
+
+  function openConfirmCasesDeleteModal({ title, message, subNote, confirmText, onConfirm }) {
+    const tEl = document.getElementById("confirmCasesDeleteTitle");
+    const mEl = document.getElementById("confirmCasesDeleteMsg");
+    const sEl = document.getElementById("confirmCasesDeleteSubNote");
+    if (tEl) tEl.textContent = title || "確認刪除";
+    if (mEl) mEl.textContent = message || "確定要刪除此紀錄嗎？";
+    if (sEl) sEl.textContent = subNote || "";
+    if (btnConfirmCasesDelete) btnConfirmCasesDelete.textContent = confirmText || "確認刪除";
+    pendingCasesDeleteAction = typeof onConfirm === "function" ? onConfirm : null;
+    if (modalConfirmCasesDelete) modalConfirmCasesDelete.classList.remove("hidden");
+  }
+
+  if (btnCloseConfirmCasesDelete) btnCloseConfirmCasesDelete.addEventListener("click", closeConfirmCasesDeleteModal);
+  if (btnCancelCasesDelete) btnCancelCasesDelete.addEventListener("click", closeConfirmCasesDeleteModal);
+  if (modalConfirmCasesDelete) {
+    modalConfirmCasesDelete.addEventListener("click", (e) => {
+      if (e.target === modalConfirmCasesDelete) closeConfirmCasesDeleteModal();
+    });
+  }
+  if (btnConfirmCasesDelete) {
+    btnConfirmCasesDelete.addEventListener("click", async () => {
+      if (!pendingCasesDeleteAction) {
+        closeConfirmCasesDeleteModal();
+        return;
+      }
+      const fn = pendingCasesDeleteAction;
+      const origTxt = btnConfirmCasesDelete.textContent;
+      btnConfirmCasesDelete.disabled = true;
+      btnConfirmCasesDelete.textContent = "處理中...";
+      try {
+        await fn();
+        closeConfirmCasesDeleteModal();
+      } catch (err) {
+        const msg = String(err?.message || err || "");
+        showAuthToast(msg.indexOf("不支援的雲端操作指令") !== -1
+          ? "雲端守門員尚未更新至 v1.5.6，請先重新部署 cloud_gateway.gs"
+          : `操作失敗：${msg}`);
+      } finally {
+        btnConfirmCasesDelete.disabled = false;
+        btnConfirmCasesDelete.textContent = origTxt;
+      }
+    });
+  }
+
+  function promptDeleteDailyReport(rec) {
+    if (!rec || !isDailyReportOwnedByCurrentUser(rec)) return;
+    const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+    openConfirmCasesDeleteModal({
+      title: "刪除客戶拜訪日報",
+      message: `確定要刪除「${rec.report_date || ""} ${rec.customer_name || ""}」這筆拜訪日報嗎？`,
+      subNote: "系統會先自動備份此筆日報再自日報表移除，您隨時可於「刪除還原」一鍵救回。若先前曾同步建立 CRM 商機，請於下方案件區另行作廢。",
+      confirmText: "確認刪除日報",
+      onConfirm: async () => {
+        if (rec.source === "google_ogsm_sheet") {
+          const gwCfg = window.__shihlinDataGateway?.getConfig ? window.__shihlinDataGateway.getConfig() : null;
+          const token = getStoredGoogleAccessToken();
+          if (!gwCfg || gwCfg.mode !== "cloud_drive" || !gwCfg.url || !token) {
+            throw new Error("刪除雲端日報需先登入 Google 帳號並啟用雲端模式");
+          }
+          const delRes = await window.__shihlinDataGateway.deleteOgsmDailyReport({
+            target_sales: curSales,
+            cloud_row_index: rec.cloud_row_index || 0,
+            orig_report_date: rec.report_date,
+            orig_customer_name: rec.customer_name,
+            orig_updated_at: rec.updated_at || ""
+          });
+          if (!delRes || delRes.status !== "ok") {
+            throw new Error((delRes && delRes.msg) || "刪除雲端日報失敗");
+          }
+        }
+        await fetch(`/api/daily-reports/${encodeURIComponent(rec.id)}`, { method: "DELETE" });
+        await loadDailyReports();
+        showAuthToast("已備份並刪除該筆拜訪日報（可於刪除還原救回）");
+      }
+    });
+  }
+
+  function promptDeleteDealCase(targetDeal) {
+    if (!targetDeal || !isDealOwnedByCurrentUser(targetDeal)) return;
+    const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+    const isCrm = Boolean(targetDeal.is_crm_case);
+    openConfirmCasesDeleteModal({
+      title: isCrm ? "作廢 CRM 進行中案件" : "刪除進行中專案案件",
+      message: `確定要移除「${targetDeal.customer_name || ""} - ${targetDeal.project_name || ""}」嗎？`,
+      subNote: isCrm
+        ? "共用 CRM 總表不會刪除整列（不影響其他人列號），僅標記為已作廢並隱藏，隨時可於「刪除還原」救回。"
+        : "刪除後可於「刪除還原」視窗救回。",
+      confirmText: isCrm ? "確認作廢案件" : "確認刪除案件",
+      onConfirm: async () => {
+        if (isCrm) {
+          const gwCfg = window.__shihlinDataGateway?.getConfig ? window.__shihlinDataGateway.getConfig() : null;
+          const token = getStoredGoogleAccessToken();
+          if (!gwCfg || gwCfg.mode !== "cloud_drive" || !gwCfg.url || !token) {
+            throw new Error("作廢雲端 CRM 案件需先登入 Google 帳號並啟用雲端模式");
+          }
+          const delRes = await window.__shihlinDataGateway.deleteCrmCase({
+            row_index: targetDeal.row_index,
+            orig_customer_name: targetDeal.customer_name,
+            orig_created_at: targetDeal.created_at || ""
+          });
+          if (!delRes || delRes.status !== "ok") {
+            throw new Error((delRes && delRes.msg) || "作廢雲端 CRM 案件失敗");
+          }
+          await window.__shihlinDataGateway.removeLocalCrmCase(curSales, delRes.row_index || targetDeal.row_index);
+        } else {
+          const resp = await fetch(`/api/deals/${encodeURIComponent(targetDeal.id)}`, { method: "DELETE" });
+          if (!resp.ok) throw new Error("刪除本地案件失敗");
+        }
+        await loadDeals();
+        showAuthToast(isCrm ? "已作廢該筆 CRM 案件（可於刪除還原救回）" : "已刪除該筆專案案件");
+      }
+    });
+  }
+
+  function closeCasesTrashModal() {
+    if (modalCasesTrashRestore) modalCasesTrashRestore.classList.add("hidden");
+  }
+
+  function syncCasesTrashTabsUI() {
+    if (tabTrashDailyReports) tabTrashDailyReports.classList.toggle("active", activeCasesTrashTab === "daily");
+    if (tabTrashCrmCases) tabTrashCrmCases.classList.toggle("active", activeCasesTrashTab === "crm");
+  }
+
+  async function loadAndRenderCasesTrashList() {
+    if (!casesTrashListBody) return;
+    const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+    if (!curSales) {
+      casesTrashListBody.innerHTML = '<div class="cases-trash-empty">請先登入業務帳號</div>';
+      return;
+    }
+    casesTrashListBody.innerHTML = '<div class="cases-trash-empty">資料載入中...</div>';
+    syncCasesTrashTabsUI();
+
+    const gwCfg = window.__shihlinDataGateway?.getConfig ? window.__shihlinDataGateway.getConfig() : null;
+    const token = getStoredGoogleAccessToken();
+    const isCloudReady = Boolean(gwCfg && gwCfg.mode === "cloud_drive" && gwCfg.url && token);
+
+    try {
+      const localTrashResp = await fetch("/api/cases-trash");
+      const localTrash = localTrashResp.ok ? await localTrashResp.json() : { daily_reports: [], deals: [] };
+
+      if (activeCasesTrashTab === "daily") {
+        let cloudTrash = [];
+        if (isCloudReady && window.__shihlinDataGateway?.getDeletedOgsmDailyReports) {
+          try {
+            const cRes = await window.__shihlinDataGateway.getDeletedOgsmDailyReports({});
+            if (cRes && cRes.status === "ok" && Array.isArray(cRes.records)) {
+              cloudTrash = cRes.records;
+            }
+          } catch (e) {}
+        }
+        const localRows = (Array.isArray(localTrash.daily_reports) ? localTrash.daily_reports : []).map(it => ({
+          ...it,
+          trash_origin: "local"
+        }));
+        const cloudRows = cloudTrash.map(it => ({
+          ...it,
+          trash_origin: "cloud"
+        }));
+        const items = [...cloudRows, ...localRows];
+        if (items.length === 0) {
+          casesTrashListBody.innerHTML = '<div class="cases-trash-empty">目前沒有可還原的本人已刪除日報紀錄</div>';
+          return;
+        }
+        casesTrashListBody.innerHTML = items.map((it, idx) => `
+          <div class="cases-trash-item">
+            <div class="cases-trash-item-main">
+              <div class="cases-trash-item-title">${escapeHtml(it.report_date || "")} ｜ ${escapeHtml(it.customer_name || "未命名客戶")}</div>
+              <div class="cases-trash-item-meta">
+                <span>刪除時間：${escapeHtml(it.deleted_at || "-")}</span>
+                <span>來源：${it.trash_origin === "cloud" ? "Google 日報備份" : "本機暫存"}</span>
+              </div>
+              <div class="cases-trash-item-summary">${escapeHtml(it.content_summary || "(無內容摘要)")}</div>
+            </div>
+            <button type="button" class="fluent-btn primary btn-restore-trash-daily" data-trash-idx="${idx}">一鍵還原</button>
+          </div>
+        `).join("");
+
+        casesTrashListBody.querySelectorAll(".btn-restore-trash-daily").forEach(btn => {
+          btn.addEventListener("click", async () => {
+            const it = items[Number(btn.getAttribute("data-trash-idx"))];
+            if (!it) return;
+            btn.disabled = true;
+            btn.textContent = "還原中...";
+            try {
+              if (it.trash_origin === "cloud") {
+                const rRes = await window.__shihlinDataGateway.restoreOgsmDailyReport({
+                  trash_row_index: it.trash_row_index,
+                  report_date: it.report_date,
+                  customer_name: it.customer_name
+                });
+                if (!rRes || rRes.status !== "ok") throw new Error((rRes && rRes.msg) || "還原雲端日報失敗");
+                await syncCloudOgsmDailyReports(curSales, { silent: true });
+              } else {
+                const rResp = await fetch(`/api/daily-reports/${encodeURIComponent(it.id)}/restore`, { method: "POST" });
+                if (!rResp.ok) throw new Error("還原本機日報失敗");
+              }
+              await loadDailyReports();
+              await loadAndRenderCasesTrashList();
+              showAuthToast("已成功還原該筆拜訪日報");
+            } catch (err) {
+              btn.disabled = false;
+              btn.textContent = "一鍵還原";
+              showAuthToast(`還原失敗：${err.message}`);
+            }
+          });
+        });
+      } else {
+        let cloudVoided = [];
+        if (isCloudReady && window.__shihlinDataGateway?.getCrmCases) {
+          try {
+            const cRes = await window.__shihlinDataGateway.getCrmCases({ target_sales: curSales, only_deleted: true });
+            if (cRes && cRes.status === "ok" && Array.isArray(cRes.cases)) {
+              cloudVoided = cRes.cases;
+            }
+          } catch (e) {}
+        }
+        const localDealsTrash = (Array.isArray(localTrash.deals) ? localTrash.deals : []).map(it => ({
+          ...it,
+          trash_origin: "local"
+        }));
+        const cloudDealsTrash = cloudVoided.map(it => ({
+          ...it,
+          trash_origin: "cloud"
+        }));
+        const items = [...cloudDealsTrash, ...localDealsTrash];
+        if (items.length === 0) {
+          casesTrashListBody.innerHTML = '<div class="cases-trash-empty">目前沒有可還原的本人已作廢案件</div>';
+          return;
+        }
+        casesTrashListBody.innerHTML = items.map((it, idx) => `
+          <div class="cases-trash-item">
+            <div class="cases-trash-item-main">
+              <div class="cases-trash-item-title">${escapeHtml(it.customer_name || "")} ｜ ${escapeHtml(it.project_name || "(未填專案)")}</div>
+              <div class="cases-trash-item-meta">
+                <span>日期：${escapeHtml(it.visit_date || String(it.created_at || "").slice(0, 10) || "-")}</span>
+                <span>來源：${it.trash_origin === "cloud" ? "CRM 作廢紀錄" : "本機案件"}</span>
+              </div>
+              <div class="cases-trash-item-summary">${escapeHtml(it.status_description || it.follow_up_status || "")}</div>
+            </div>
+            <button type="button" class="fluent-btn primary btn-restore-trash-deal" data-trash-idx="${idx}">一鍵還原</button>
+          </div>
+        `).join("");
+
+        casesTrashListBody.querySelectorAll(".btn-restore-trash-deal").forEach(btn => {
+          btn.addEventListener("click", async () => {
+            const it = items[Number(btn.getAttribute("data-trash-idx"))];
+            if (!it) return;
+            btn.disabled = true;
+            btn.textContent = "還原中...";
+            try {
+              if (it.trash_origin === "cloud") {
+                const rRes = await window.__shihlinDataGateway.restoreCrmCase({
+                  row_index: it.row_index,
+                  orig_customer_name: it.customer_name,
+                  orig_created_at: it.created_at || ""
+                });
+                if (!rRes || rRes.status !== "ok") throw new Error((rRes && rRes.msg) || "還原 CRM 案件失敗");
+                await syncCloudCrmCases(getEffectiveCasesViewScope() || curSales, { silent: true });
+              } else {
+                const rResp = await fetch(`/api/deals/${encodeURIComponent(it.id)}/restore`, { method: "POST" });
+                if (!rResp.ok) throw new Error("還原本機案件失敗");
+                await loadDeals();
+              }
+              await loadAndRenderCasesTrashList();
+              showAuthToast("已成功還原該筆案件");
+            } catch (err) {
+              btn.disabled = false;
+              btn.textContent = "一鍵還原";
+              showAuthToast(`還原失敗：${err.message}`);
+            }
+          });
+        });
+      }
+    } catch (err) {
+      casesTrashListBody.innerHTML = `<div class="cases-trash-empty">載入失敗：${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  if (btnOpenCasesTrashModal) {
+    btnOpenCasesTrashModal.addEventListener("click", () => {
+      activeCasesTrashTab = "daily";
+      if (modalCasesTrashRestore) modalCasesTrashRestore.classList.remove("hidden");
+      loadAndRenderCasesTrashList();
+    });
+  }
+  if (btnCloseCasesTrash) btnCloseCasesTrash.addEventListener("click", closeCasesTrashModal);
+  if (modalCasesTrashRestore) {
+    modalCasesTrashRestore.addEventListener("click", (e) => {
+      if (e.target === modalCasesTrashRestore) closeCasesTrashModal();
+    });
+  }
+  if (tabTrashDailyReports) {
+    tabTrashDailyReports.addEventListener("click", () => {
+      activeCasesTrashTab = "daily";
+      loadAndRenderCasesTrashList();
+    });
+  }
+  if (tabTrashCrmCases) {
+    tabTrashCrmCases.addEventListener("click", () => {
+      activeCasesTrashTab = "crm";
+      loadAndRenderCasesTrashList();
+    });
+  }
+  if (btnRefreshCasesTrash) {
+    btnRefreshCasesTrash.addEventListener("click", loadAndRenderCasesTrashList);
   }
 
   if (dailyReportForm) {
@@ -11176,10 +12037,77 @@ document.addEventListener("DOMContentLoaded", () => {
       if (submitBtn) {
         submitBtn.disabled = true;
         submitBtn.classList.add("btn-sync-busy");
-        submitBtn.textContent = "儲存與雲端同步中...";
+        submitBtn.textContent = editingDailyReportCtx ? "儲存修改中..." : "儲存與雲端同步中...";
       }
 
       try {
+        if (editingDailyReportCtx) {
+          if (!isDailyReportOwnedByCurrentUser(editingDailyReportCtx)) {
+            throw new Error("僅限業務本人修改自己的日報紀錄");
+          }
+          const gwCfg = window.__shihlinDataGateway ? window.__shihlinDataGateway.getConfig() : null;
+          const token = getStoredGoogleAccessToken();
+          let updatedAtVal = editingDailyReportCtx.updated_at || "";
+          let nextCloudRow = editingDailyReportCtx.cloud_row_index || 0;
+
+          if (editingDailyReportCtx.source === "google_ogsm_sheet") {
+            if (!gwCfg || gwCfg.mode !== "cloud_drive" || !gwCfg.url || !token) {
+              throw new Error("修改雲端日報需先登入 Google 帳號並啟用雲端模式");
+            }
+            const updRes = await window.__shihlinDataGateway.updateOgsmDailyReport({
+              target_sales: payload.sales_name,
+              cloud_row_index: editingDailyReportCtx.cloud_row_index || 0,
+              orig_report_date: editingDailyReportCtx.report_date,
+              orig_customer_name: editingDailyReportCtx.customer_name,
+              orig_updated_at: editingDailyReportCtx.updated_at || "",
+              report_date: payload.report_date,
+              customer_name: payload.customer_name,
+              client_type: payload.client_type,
+              visit_type: payload.visit_type,
+              action_plan: payload.action_plan,
+              content_summary: payload.content_summary,
+              actual_result: payload.actual_result
+            });
+            if (!updRes || updRes.status !== "ok") {
+              throw new Error((updRes && updRes.msg) || "更新雲端日報失敗");
+            }
+            updatedAtVal = updRes.updated_at || updatedAtVal;
+            nextCloudRow = updRes.row_index || nextCloudRow;
+          }
+
+          await fetch(`/api/daily-reports/${encodeURIComponent(editingDailyReportCtx.id)}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              report_date: payload.report_date,
+              customer_id: payload.customer_id,
+              customer_name: payload.customer_name,
+              client_type: payload.client_type,
+              contact_name: payload.contact_name,
+              visit_type: payload.visit_type,
+              action_plan: payload.action_plan,
+              content_summary: payload.content_summary,
+              actual_result: payload.actual_result,
+              updated_at: updatedAtVal,
+              cloud_row_index: nextCloudRow
+            })
+          });
+
+          const savedYmd = normalizeDailyReportYmd(payload.report_date);
+          if (savedYmd) {
+            dailyCalSelectedDate = savedYmd;
+            const savedParts = savedYmd.split("-");
+            dailyCalViewYear = parseInt(savedParts[0], 10);
+            dailyCalViewMonth = parseInt(savedParts[1], 10);
+          }
+
+          closeDailyReportModal();
+          resetDailyReportFormState(savedYmd || formatYmdDashLocal(new Date()));
+          await loadDailyReports();
+          showAuthToast("已更新客戶拜訪日報");
+          return;
+        }
+
         const resp = await fetch("/api/daily-reports", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -11222,7 +12150,7 @@ document.addEventListener("DOMContentLoaded", () => {
               const crmSaveRes = await window.__shihlinDataGateway.syncOgsmToCrm({
                 target_sales: payload.sales_name,
                 visit_date: payload.report_date,
-                customer_name: payload.customer_name,
+                customer_name: formatCrmShortCustomerName(payload.customer_name),
                 client_owner: payload.sales_name,
                 channel: payload.channel,
                 comp_channel: payload.comp_channel,
@@ -11271,7 +12199,10 @@ document.addEventListener("DOMContentLoaded", () => {
           }
         }
       } catch (err) {
-        showAuthToast(`儲存失敗：${err.message}`);
+        const msg = String(err?.message || err || "");
+        showAuthToast(msg.indexOf("不支援的雲端操作指令") !== -1
+          ? "雲端守門員尚未更新至 v1.5.6，請先重新部署 cloud_gateway.gs"
+          : `儲存失敗：${msg}`);
       } finally {
         isSubmittingDailyReport = false;
         if (submitBtn) {
@@ -29336,7 +30267,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-15）｜報價單列印 PDF 與匯出 Excel 完整保留 0 元單價品項</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-15）｜CRM 上傳客戶名稱取前四字、本人日報與 CRM 案件修改／刪除及一鍵「刪除還原」</span>
+        <span class="help-changelog-tag">最新版本・CRM 四字簡稱、日報先備份後刪列、CRM 軟作廢與一鍵救回</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>CRM 上傳客戶名稱過長</strong>：《客戶關係表單 (回覆)》欄位規範為「客戶名稱（四個字）」，先前上傳時帶入完整公司名稱；本次改為上傳與修改 CRM 時自動取前 4 個字元，並保持客戶主檔、個人日報與報價單抬頭之完整全名不變。<br>
+          2. <strong>日報與進行中 CRM 案件缺乏系統內修改與誤刪救回機制</strong>：為解決手機／電腦直接進試算表改錯列的風險，開放本人對自己名下的日報與案件進行編輯與刪除，並提供「刪除還原」視窗一鍵救回。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>cloud_backend/cloud_gateway.gs</code>：新增 <code>formatCrmShortCustomerNameGas</code>、<code>isCrmStatusVoidedGas</code>、<code>extractOriginalStatusFromVoidedGas</code>、<code>ensureOgsmTrashBackupSheetGas_</code>、<code>findMatchingOgsmRowGas_</code>、<code>findMatchingCrmRowGas_</code>；於 <code>handleSyncOgsmToCrm</code> 套用前四字截斷與 60 秒重複比對；擴充 <code>handleGetCrmCases</code> 過濾 <code>[已作廢]</code> 並支援 <code>only_deleted</code>；新增 <code>handleUpdateOgsmDailyReport</code>、<code>handleDeleteOgsmDailyReport</code>、<code>handleGetDeletedOgsmDailyReports</code>、<code>handleRestoreOgsmDailyReport</code>、<code>handleUpdateCrmCase</code>、<code>handleDeleteCrmCase</code>、<code>handleRestoreCrmCase</code>。<br>
+          2. <code>web/index.html</code>：新增「刪除還原」按鈕（<code>#btnOpenCasesTrashModal</code>）、日報條列清單「操作」欄、<code>#dailyReportFunnelToggles</code> 編輯隱藏包裝、以及 <code>#modalEditDealCase</code>、<code>#modalConfirmCasesDelete</code>、<code>#modalCasesTrashRestore</code> 三個彈出視窗；同步版號至 <code>?v=20261215_v1_5_6</code>。<br>
+          3. <code>web/css/style.css</code>：新增 <code>.daily-card-top-right</code>、<code>.btn-case-mini</code>、<code>.deal-actions-cell</code>、<code>.cases-confirm-danger-box</code> 與 <code>.cases-trash-*</code> 樣式。<br>
+          4. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.5.6</code>；新增本機代理 <code>PUT/DELETE/POST restore</code> 路由與 7 支 Gateway 呼叫窗口；新增 <code>formatCrmShortCustomerName</code>、<code>isDailyReportOwnedByCurrentUser</code>、<code>openEditDealModal</code>、<code>openConfirmCasesDeleteModal</code>、<code>promptDeleteDailyReport</code>、<code>promptDeleteDealCase</code>、<code>loadAndRenderCasesTrashList</code>；強化 <code>launchQuoteFromDeal</code> 客戶主檔前綴對接。<br>
+          5. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.5.6</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>嚴格限本人修改／刪除／還原</strong>：前端僅對本人紀錄渲染編輯刪除按鈕，本機代理與雲端守門員皆強制檢驗 <code>auth.salesName</code> 本人身分，任何跨人請求一律回傳 403 拒絕。<br>
+          2. <strong>防誤刪與共用表列號保護</strong>：個人日報刪除前先完整備份寫入隱藏分頁「日報刪除備份」再刪原列（還原後標記已還原防重複）；全公司共用 CRM 總表全程不執行 <code>deleteRow</code>，僅於追蹤狀態欄標記 <code>[已作廢]</code> 並保留原狀態供一鍵還原；修改與刪除皆透過 <code>LockService</code> 排隊並自動核對原日期與原客戶名防位移誤改。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 雲端日報／CRM 修改、刪除與還原指令需將最新 <code>cloud_backend/cloud_gateway.gs</code> 貼回 Google Apps Script 並完成新版本部署後方可於雲端模式生效；若尚未部署，前端已內建提示且不會誤刪本機同步紀錄。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.5.5（2026-12-15）｜報價單列印 PDF 與匯出 Excel 完整保留 0 元單價品項</span>
         <span class="help-changelog-tag">最新版本・所見即所得列印、贈品與 0 元品項不漏印</span>
       </div>
       <div class="help-changelog-grid">

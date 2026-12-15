@@ -260,6 +260,34 @@ function doPost(e) {
       return handleSyncOgsmToCrm(auth, req);
     }
 
+    if (action === "update_ogsm_daily_report") {
+      return handleUpdateOgsmDailyReport(auth, req);
+    }
+
+    if (action === "delete_ogsm_daily_report") {
+      return handleDeleteOgsmDailyReport(auth, req);
+    }
+
+    if (action === "get_deleted_ogsm_daily_reports") {
+      return handleGetDeletedOgsmDailyReports(auth, req);
+    }
+
+    if (action === "restore_ogsm_daily_report") {
+      return handleRestoreOgsmDailyReport(auth, req);
+    }
+
+    if (action === "update_crm_case") {
+      return handleUpdateCrmCase(auth, req);
+    }
+
+    if (action === "delete_crm_case") {
+      return handleDeleteCrmCase(auth, req);
+    }
+
+    if (action === "restore_crm_case") {
+      return handleRestoreCrmCase(auth, req);
+    }
+
     if (action === "upload_quote_attachment") {
       return handleUploadQuoteAttachment(auth, req);
     }
@@ -3376,8 +3404,118 @@ function handleSaveOgsmDailyReport(auth, req) {
   }
 }
 
+function formatCrmShortCustomerNameGas(rawName) {
+  var clean = String(rawName || "").replace(/^'/, "").replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  return Array.from(clean).slice(0, 4).join("");
+}
+
+function isCrmStatusVoidedGas(rawStatus) {
+  var s = String(rawStatus || "").replace(/^'/, "").trim();
+  return s.indexOf("[已作廢]") === 0;
+}
+
+function extractOriginalStatusFromVoidedGas(rawStatus) {
+  var s = String(rawStatus || "").replace(/^'/, "").trim();
+  var idx = s.indexOf("| 原狀態:");
+  if (idx === -1) return "";
+  return s.slice(idx + 5).trim();
+}
+
+function ensureOgsmTrashBackupSheetGas_(ss, isTestMode) {
+  var sheetName = isTestMode ? "測試_日報刪除備份" : "日報刪除備份";
+  var sheet = ss.getSheetByName(sheetName);
+  if (!sheet) {
+    sheet = ss.insertSheet(sheetName);
+    var headers = ["刪除時間", "操作業務", "原分頁名稱", "原列號", "還原狀態"].concat(OGSM_SHEET_HEADERS);
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.setFrozenRows(1);
+    try { sheet.hideSheet(); } catch (e) {}
+  }
+  return sheet;
+}
+
+function findMatchingOgsmRowGas_(sheet, expectedRowIndex, origDate, origCust, origUpdatedAt) {
+  if (!sheet) return 0;
+  var lastRow = sheet.getLastRow();
+  if (lastRow < 2) return 0;
+  var normDate = formatTwYmdDashGas(origDate);
+  var normCust = String(origCust || "").replace(/^'/, "").trim();
+  var normUpdated = String(origUpdatedAt || "").trim();
+
+  var isMatch = function (rowArr, strictUpdated) {
+    var rDate = formatTwYmdDashGas(rowArr[1]);
+    var rCust = String(rowArr[3] || "").replace(/^'/, "").trim();
+    if (normDate && rDate !== normDate) return false;
+    if (normCust && rCust !== normCust) return false;
+    if (strictUpdated && normUpdated) {
+      var rUpd = formatTwDateTimeGas(rowArr[7]);
+      if (rUpd && rUpd !== normUpdated) return false;
+    }
+    return true;
+  };
+
+  if (expectedRowIndex >= 2 && expectedRowIndex <= lastRow) {
+    var targetRow = sheet.getRange(expectedRowIndex, 1, 1, 20).getValues()[0];
+    if (isMatch(targetRow, false)) return expectedRowIndex;
+  }
+
+  var allRows = sheet.getRange(2, 1, lastRow - 1, 20).getValues();
+  if (normUpdated) {
+    for (var i = allRows.length - 1; i >= 0; i--) {
+      if (isMatch(allRows[i], true)) return i + 2;
+    }
+  }
+  for (var j = allRows.length - 1; j >= 0; j--) {
+    if (isMatch(allRows[j], false)) return j + 2;
+  }
+  return 0;
+}
+
+function findMatchingCrmRowGas_(sheet, expectedRowIndex, ownerSales, origCust, origCreatedAt) {
+  if (!sheet) return 0;
+  var lastRow = sheet.getLastRow();
+  if (lastRow < 2) return 0;
+  var cleanOwner = String(ownerSales || "").trim();
+  var normCust = String(origCust || "").replace(/^'/, "").trim();
+  var shortCust = formatCrmShortCustomerNameGas(normCust);
+  var normCreated = String(origCreatedAt || "").trim();
+
+  var isMatch = function (rowArr, strictCreated) {
+    var rUser = String(rowArr[1] || "").replace(/^'/, "").trim();
+    var rClient = String(rowArr[2] || "").replace(/^'/, "").trim();
+    var rOwner = String(rowArr[17] || "").replace(/^'/, "").trim();
+    if (rUser !== cleanOwner && rOwner !== cleanOwner) return false;
+    if (normCust) {
+      var rShort = formatCrmShortCustomerNameGas(rClient);
+      if (rClient !== normCust && rShort !== shortCust) return false;
+    }
+    if (strictCreated && normCreated) {
+      var rCr = formatTwDateTimeGas(rowArr[0]);
+      if (rCr && rCr !== normCreated) return false;
+    }
+    return true;
+  };
+
+  if (expectedRowIndex >= 2 && expectedRowIndex <= lastRow) {
+    var rowData = sheet.getRange(expectedRowIndex, 1, 1, 20).getValues()[0];
+    if (isMatch(rowData, false)) return expectedRowIndex;
+  }
+
+  var allData = sheet.getRange(2, 1, lastRow - 1, 20).getValues();
+  if (normCreated) {
+    for (var i = allData.length - 1; i >= 0; i--) {
+      if (isMatch(allData[i], true)) return i + 2;
+    }
+  }
+  for (var j = allData.length - 1; j >= 0; j--) {
+    if (isMatch(allData[j], false)) return j + 2;
+  }
+  return 0;
+}
+
 /**
- * 唯讀讀取《客戶關係表單 (回覆)》CRM 商機案件（嚴格依登入者／區域主管隔離）
+ * 唯讀讀取《客戶關係表單 (回覆)》CRM 商機案件（嚴格依登入者／區域主管隔離，自動隱藏已作廢紀錄）
  */
 function handleGetCrmCases(auth, req) {
   var scopeRes = resolveAuthorizedSalesScopeForExternalSheets(auth, req, false);
@@ -3405,10 +3543,11 @@ function handleGetCrmCases(auth, req) {
   var data = sheet.getDataRange().getValues();
   var allowedMap = scopeRes.allowedNamesMap;
   var allowAll = allowedMap["*"] === true;
+  var onlyDeleted = Boolean(req && (req.only_deleted === true || req.only_deleted === "true"));
   var filterClient = String((req && req.client_name) || "").trim().toLowerCase();
   var filterKw = String((req && req.keyword) || "").trim().toLowerCase();
-  var filterStart = formatTwYmdDashGas((req && req.start_date) || "");
-  var filterEnd = formatTwYmdDashGas((req && req.end_date) || "");
+  var filterStart = onlyDeleted ? "" : formatTwYmdDashGas((req && req.start_date) || "");
+  var filterEnd = onlyDeleted ? "" : formatTwYmdDashGas((req && req.end_date) || "");
   var limit = Math.min(Math.max(parseInt((req && req.limit) || "200", 10) || 200, 10), 500);
 
   var cases = [];
@@ -3417,10 +3556,18 @@ function handleGetCrmCases(auth, req) {
     var cUser = String(row[1] || "").trim();
     var cClient = String(row[2] || "").trim();
     var cOwner = String(row[17] || "").trim();
+    var followStatus = String(row[18] || "").replace(/^'/, "").trim();
+    var isVoided = isCrmStatusVoidedGas(followStatus);
     if (!cClient && !cUser) continue;
 
-    if (!allowAll && !allowedMap[cUser] && !allowedMap[cOwner]) {
-      continue;
+    if (onlyDeleted) {
+      if (!isVoided) continue;
+      if (cUser !== auth.salesName && cOwner !== auth.salesName) continue;
+    } else {
+      if (isVoided) continue;
+      if (!allowAll && !allowedMap[cUser] && !allowedMap[cOwner]) {
+        continue;
+      }
     }
 
     var cCreatedAt = formatTwDateTimeGas(row[0]);
@@ -3501,7 +3648,8 @@ function handleSyncOgsmToCrm(auth, req) {
   }
 
   var userName = scopeRes.targetSales;
-  var clientName = String(req.customer_name || req.client_name || "").trim();
+  var rawClientName = String(req.customer_name || req.client_name || "").trim();
+  var clientName = formatCrmShortCustomerNameGas(rawClientName);
   if (!userName || !clientName) {
     return createJsonOutput({
       status: "error",
@@ -3626,6 +3774,502 @@ function handleSyncOgsmToCrm(auth, req) {
       sheet_name: sheet.getName(),
       is_test_mode: isTestMode,
       msg: "已成功同步新增至客戶關係表單 (CRM)"
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 修改個人《業務日報表_資料庫》指定列（嚴格限本人操作，背景自動核對原日期與原客戶名防位移）
+ */
+function handleUpdateOgsmDailyReport(auth, req) {
+  var reqSales = String((req && req.target_sales) || "").trim();
+  if (reqSales && reqSales !== auth.salesName) {
+    return createJsonOutput({
+      status: "error",
+      code: 403,
+      msg: "[權限拒絕] 僅限業務本人修改自己的日報紀錄。"
+    });
+  }
+
+  var targetSales = auth.salesName;
+  var expectedRow = parseInt((req && req.cloud_row_index) || "0", 10) || 0;
+  var origDate = (req && (req.orig_report_date || req.report_date)) || "";
+  var origCust = (req && (req.orig_customer_name || req.customer_name)) || "";
+  var origUpdatedAt = (req && req.orig_updated_at) || "";
+
+  var reportDate = formatTwYmdDashGas(req.report_date || req.date || "");
+  var customerName = String(req.customer_name || req.client_name || "").trim();
+  if (!reportDate || !customerName) {
+    return createJsonOutput({
+      status: "error",
+      code: 400,
+      msg: "[資料防呆] 修改日報時，「拜訪日期」與「客戶名稱」不可空白。"
+    });
+  }
+
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    return createJsonOutput({ status: "error", code: 429, msg: "[系統忙碌] 雲端日報寫入排隊中，請稍候再試。" });
+  }
+
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var isTestMode = isOgsmTestModeEnabled(props);
+    var opened = openConfiguredSpreadsheetByPropOrName(props, "REPORT_SHEET_ID", REPORT_DEFAULT_FILENAME);
+    var sheet = findOgsmUserSheet(opened.ss, targetSales, isTestMode, false);
+    if (!sheet) {
+      return createJsonOutput({ status: "error", code: 404, msg: "找不到您的雲端日報分頁，請先重新整理。" });
+    }
+
+    var matchedRow = findMatchingOgsmRowGas_(sheet, expectedRow, origDate, origCust, origUpdatedAt);
+    if (!matchedRow) {
+      return createJsonOutput({
+        status: "error",
+        code: 409,
+        msg: "該筆日報在試算表中的位置已異動或不存在，請先點擊「重新整理」後再修改。"
+      });
+    }
+
+    var existing = sheet.getRange(matchedRow, 1, 1, 20).getValues()[0];
+    var weekday = getTwWeekdayLabelGas(reportDate);
+    var updatedAt = Utilities.formatDate(new Date(), "Asia/Taipei", "yyyy-MM-dd HH:mm:ss");
+    var clientType = String(req.client_type || "").trim();
+    var contentSummary = String(req.content_summary || "").trim();
+    var actualResult = String(req.actual_result || contentSummary).trim();
+    var clientOwner = String(req.client_owner || existing[8] || targetSales).trim();
+    var industryType = String(req.industry_type !== undefined ? req.industry_type : (existing[9] || "")).trim();
+    var channel = String(req.channel !== undefined ? req.channel : (existing[10] || "")).trim();
+    var compChannel = String(req.comp_channel !== undefined ? req.comp_channel : (existing[11] || "")).trim();
+    var actionPlan = String(req.action_plan || req.visit_type || existing[12] || "實地拜訪").trim();
+    var isLostRetrieved = String(req.is_lost_retrieved !== undefined ? req.is_lost_retrieved : (existing[13] || "")).trim();
+    if (isLostRetrieved === "無" || isLostRetrieved === "否") isLostRetrieved = "";
+    var productSeries = String(req.product_series !== undefined ? req.product_series : (existing[14] || "")).trim();
+    var expectedMonth = String(req.expected_month !== undefined ? req.expected_month : (existing[15] || "")).trim();
+    var compBrand = String(req.comp_brand !== undefined ? req.comp_brand : (existing[16] || "")).trim();
+    var amtWan = existing[17];
+    if (req.estimated_amount_wan !== undefined && req.estimated_amount_wan !== "") {
+      var parsedAmt = parseFloat(String(req.estimated_amount_wan).replace(/,/g, "").trim());
+      amtWan = (!isNaN(parsedAmt) && isFinite(parsedAmt) && parsedAmt >= 0) ? parsedAmt : 0;
+    }
+    var dependencies = String(req.dependencies !== undefined ? req.dependencies : (existing[18] || "")).trim();
+
+    var updatedRow = [
+      existing[0] || (matchedRow - 1),
+      reportDate,
+      weekday,
+      sanitizeSheetCellValue(customerName),
+      sanitizeSheetCellValue(clientType),
+      sanitizeSheetCellValue(contentSummary),
+      sanitizeSheetCellValue(actualResult),
+      updatedAt,
+      sanitizeSheetCellValue(clientOwner),
+      sanitizeSheetCellValue(industryType),
+      sanitizeSheetCellValue(channel),
+      sanitizeSheetCellValue(compChannel),
+      sanitizeSheetCellValue(actionPlan),
+      sanitizeSheetCellValue(isLostRetrieved),
+      sanitizeSheetCellValue(productSeries),
+      sanitizeSheetCellValue(expectedMonth),
+      sanitizeSheetCellValue(compBrand),
+      amtWan,
+      sanitizeSheetCellValue(dependencies),
+      existing[19] || ""
+    ];
+
+    sheet.getRange(matchedRow, 1, 1, 20).setValues([updatedRow]);
+
+    return createJsonOutput({
+      status: "ok",
+      mode: "update",
+      row_index: matchedRow,
+      sheet_name: sheet.getName(),
+      is_test_mode: isTestMode,
+      updated_at: updatedAt,
+      msg: "已成功更新 Google 業務日報表"
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 刪除個人《業務日報表_資料庫》指定列（先備份寫入隱藏分頁「日報刪除備份」，再刪除原列）
+ */
+function handleDeleteOgsmDailyReport(auth, req) {
+  var reqSales = String((req && req.target_sales) || "").trim();
+  if (reqSales && reqSales !== auth.salesName) {
+    return createJsonOutput({
+      status: "error",
+      code: 403,
+      msg: "[權限拒絕] 僅限業務本人刪除自己的日報紀錄。"
+    });
+  }
+
+  var targetSales = auth.salesName;
+  var expectedRow = parseInt((req && req.cloud_row_index) || "0", 10) || 0;
+  var origDate = (req && (req.orig_report_date || req.report_date)) || "";
+  var origCust = (req && (req.orig_customer_name || req.customer_name)) || "";
+  var origUpdatedAt = (req && req.orig_updated_at) || "";
+
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    return createJsonOutput({ status: "error", code: 429, msg: "[系統忙碌] 雲端日報刪除排隊中，請稍候再試。" });
+  }
+
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var isTestMode = isOgsmTestModeEnabled(props);
+    var opened = openConfiguredSpreadsheetByPropOrName(props, "REPORT_SHEET_ID", REPORT_DEFAULT_FILENAME);
+    var sheet = findOgsmUserSheet(opened.ss, targetSales, isTestMode, false);
+    if (!sheet) {
+      return createJsonOutput({ status: "error", code: 404, msg: "找不到您的雲端日報分頁。" });
+    }
+
+    var matchedRow = findMatchingOgsmRowGas_(sheet, expectedRow, origDate, origCust, origUpdatedAt);
+    if (!matchedRow) {
+      return createJsonOutput({
+        status: "error",
+        code: 409,
+        msg: "該筆日報在試算表中的位置已異動或已被刪除，請先點擊「重新整理」。"
+      });
+    }
+
+    var rowValues = sheet.getRange(matchedRow, 1, 1, 20).getValues()[0];
+    var backupSheet = ensureOgsmTrashBackupSheetGas_(opened.ss, isTestMode);
+    var deletedAt = Utilities.formatDate(new Date(), "Asia/Taipei", "yyyy-MM-dd HH:mm:ss");
+    var normRow20 = rowValues.slice(0, 20);
+    normRow20[1] = formatTwYmdDashGas(normRow20[1]) || String(normRow20[1] || "");
+    normRow20[7] = formatTwDateTimeGas(normRow20[7]) || String(normRow20[7] || "");
+    for (var ci = 0; ci < 20; ci++) {
+      if (typeof normRow20[ci] === "string") {
+        normRow20[ci] = sanitizeSheetCellValue(normRow20[ci].replace(/^'/, ""));
+      }
+    }
+
+    var backupRow = [
+      deletedAt,
+      sanitizeSheetCellValue(targetSales),
+      sanitizeSheetCellValue(sheet.getName()),
+      matchedRow,
+      "未還原"
+    ].concat(normRow20);
+    backupSheet.appendRow(backupRow);
+
+    sheet.deleteRow(matchedRow);
+
+    return createJsonOutput({
+      status: "ok",
+      mode: "delete",
+      row_index: matchedRow,
+      backup_sheet: backupSheet.getName(),
+      deleted_at: deletedAt,
+      is_test_mode: isTestMode,
+      msg: "已備份並刪除該筆雲端日報（可隨時於刪除還原救回）"
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 查詢「日報刪除備份」中屬於登入者本人的可還原日報清單
+ */
+function handleGetDeletedOgsmDailyReports(auth, req) {
+  var props = PropertiesService.getScriptProperties();
+  var isTestMode = isOgsmTestModeEnabled(props);
+  var opened = openConfiguredSpreadsheetByPropOrName(props, "REPORT_SHEET_ID", REPORT_DEFAULT_FILENAME);
+  var sheetName = isTestMode ? "測試_日報刪除備份" : "日報刪除備份";
+  var backupSheet = opened.ss.getSheetByName(sheetName);
+  if (!backupSheet || backupSheet.getLastRow() < 2) {
+    return createJsonOutput({ status: "ok", is_test_mode: isTestMode, count: 0, records: [] });
+  }
+
+  var data = backupSheet.getDataRange().getValues();
+  var records = [];
+  for (var r = data.length - 1; r >= 1; r--) {
+    var row = data[r];
+    var owner = String(row[1] || "").replace(/^'/, "").trim();
+    var restoreState = String(row[4] || "").replace(/^'/, "").trim();
+    if (owner !== auth.salesName) continue;
+    if (restoreState.indexOf("已還原") === 0) continue;
+
+    var ymd = formatTwYmdDashGas(row[6]);
+    var cust = String(row[8] || "").replace(/^'/, "").trim();
+    if (!ymd && !cust) continue;
+
+    records.push({
+      source: "google_ogsm_trash",
+      trash_row_index: r + 1,
+      deleted_at: formatTwDateTimeGas(row[0]),
+      sales_name: auth.salesName,
+      source_sheet: String(row[2] || "").replace(/^'/, "").trim(),
+      orig_row_index: Number(row[3]) || 0,
+      report_date: ymd,
+      weekday: String(row[7] || "").replace(/^'/, "").trim(),
+      customer_name: cust,
+      client_type: String(row[9] || "").replace(/^'/, "").trim(),
+      content_summary: String(row[10] || "").replace(/^'/, "").trim(),
+      actual_result: String(row[11] || "").replace(/^'/, "").trim(),
+      updated_at: formatTwDateTimeGas(row[12]),
+      visit_type: String(row[17] || "").replace(/^'/, "").trim() || "實地拜訪",
+      product_series: String(row[19] || "").replace(/^'/, "").trim(),
+      expected_month: String(row[20] || "").replace(/^'/, "").trim()
+    });
+    if (records.length >= 100) break;
+  }
+
+  return createJsonOutput({
+    status: "ok",
+    is_test_mode: isTestMode,
+    count: records.length,
+    records: records
+  });
+}
+
+/**
+ * 從「日報刪除備份」一鍵還原該筆日報回個人《業務日報表_資料庫》
+ */
+function handleRestoreOgsmDailyReport(auth, req) {
+  var trashRowIndex = parseInt((req && req.trash_row_index) || "0", 10) || 0;
+  var origDate = formatTwYmdDashGas((req && req.report_date) || "");
+  var origCust = String((req && req.customer_name) || "").trim();
+  if (trashRowIndex < 2) {
+    return createJsonOutput({ status: "error", code: 400, msg: "無效的還原列編號。" });
+  }
+
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    return createJsonOutput({ status: "error", code: 429, msg: "[系統忙碌] 雲端日報還原排隊中，請稍候再試。" });
+  }
+
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var isTestMode = isOgsmTestModeEnabled(props);
+    var opened = openConfiguredSpreadsheetByPropOrName(props, "REPORT_SHEET_ID", REPORT_DEFAULT_FILENAME);
+    var sheetName = isTestMode ? "測試_日報刪除備份" : "日報刪除備份";
+    var backupSheet = opened.ss.getSheetByName(sheetName);
+    if (!backupSheet || trashRowIndex > backupSheet.getLastRow()) {
+      return createJsonOutput({ status: "error", code: 404, msg: "找不到該筆備份紀錄。" });
+    }
+
+    var backupRow = backupSheet.getRange(trashRowIndex, 1, 1, 25).getValues()[0];
+    var owner = String(backupRow[1] || "").replace(/^'/, "").trim();
+    var restoreState = String(backupRow[4] || "").replace(/^'/, "").trim();
+    var bDate = formatTwYmdDashGas(backupRow[6]);
+    var bCust = String(backupRow[8] || "").replace(/^'/, "").trim();
+
+    if (owner !== auth.salesName) {
+      return createJsonOutput({ status: "error", code: 403, msg: "[權限拒絕] 僅限還原自己的日報備份紀錄。" });
+    }
+    if (restoreState.indexOf("已還原") === 0) {
+      return createJsonOutput({ status: "ok", already_restored: true, msg: "該筆日報先前已還原。" });
+    }
+    if ((origDate && bDate !== origDate) || (origCust && bCust !== origCust)) {
+      return createJsonOutput({ status: "error", code: 409, msg: "備份列位置與資料不符，請重新整理還原清單。" });
+    }
+
+    var userSheet = findOgsmUserSheet(opened.ss, auth.salesName, isTestMode, true);
+    ensureOgsmSheetHeaders(userSheet);
+    var restoredCols = backupRow.slice(5, 25);
+    restoredCols[0] = Math.max(1, userSheet.getLastRow());
+    restoredCols[1] = bDate || formatTwYmdDashGas(restoredCols[1]);
+    restoredCols[2] = String(restoredCols[2] || "").replace(/^'/, "").trim() || getTwWeekdayLabelGas(restoredCols[1]);
+    restoredCols[7] = Utilities.formatDate(new Date(), "Asia/Taipei", "yyyy-MM-dd HH:mm:ss");
+    for (var ci = 3; ci < 20; ci++) {
+      if (ci === 7 || ci === 17) continue;
+      restoredCols[ci] = sanitizeSheetCellValue(String(restoredCols[ci] || "").replace(/^'/, ""));
+    }
+    userSheet.appendRow(restoredCols);
+
+    var nowStr = Utilities.formatDate(new Date(), "Asia/Taipei", "yyyy-MM-dd HH:mm:ss");
+    backupSheet.getRange(trashRowIndex, 5).setValue("已還原 " + nowStr);
+
+    return createJsonOutput({
+      status: "ok",
+      mode: "restore",
+      restored_row_index: userSheet.getLastRow(),
+      sheet_name: userSheet.getName(),
+      is_test_mode: isTestMode,
+      msg: "已成功還原該筆日報至您的雲端日報表"
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 原地更新《客戶關係表單 (回覆)》本人案件欄位（客戶名稱強制前四字）
+ */
+function handleUpdateCrmCase(auth, req) {
+  var expectedRow = parseInt((req && req.row_index) || "0", 10) || 0;
+  var origCust = String((req && (req.orig_customer_name || req.customer_name)) || "").trim();
+  var origCreatedAt = String((req && req.orig_created_at) || "").trim();
+  var newCustName = formatCrmShortCustomerNameGas(req.customer_name || "");
+  var newProjectName = String(req.project_name || "").trim();
+  if (!newCustName || !newProjectName) {
+    return createJsonOutput({
+      status: "error",
+      code: 400,
+      msg: "[資料防呆] 修改 CRM 案件時，「客戶名稱」與「專案名稱」不可空白。"
+    });
+  }
+
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    return createJsonOutput({ status: "error", code: 429, msg: "[系統忙碌] CRM 案件更新排隊中，請稍候再試。" });
+  }
+
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var isTestMode = isOgsmTestModeEnabled(props);
+    var opened = openConfiguredSpreadsheetByPropOrName(props, "CRM_SHEET_ID", CRM_DEFAULT_FILENAME);
+    var sheetName = isTestMode ? "測試_CRM表單回應" : CRM_DEFAULT_SHEET_NAME;
+    var sheet = opened.ss.getSheetByName(sheetName);
+    if (!sheet && !isTestMode) sheet = opened.ss.getSheets()[0];
+    if (!sheet) {
+      return createJsonOutput({ status: "error", code: 404, msg: "找不到雲端 CRM 表單分頁。" });
+    }
+
+    var matchedRow = findMatchingCrmRowGas_(sheet, expectedRow, auth.salesName, origCust, origCreatedAt);
+    if (!matchedRow) {
+      return createJsonOutput({
+        status: "error",
+        code: 403,
+        msg: "[無法更新] 僅限業務本人修改自己的 CRM 案件，或該列位置已異動請先重新整理。"
+      });
+    }
+
+    var amtWan = parseFloat(String((req.est_amount_wan !== undefined ? req.est_amount_wan : "0") || "0").replace(/,/g, "").trim());
+    if (isNaN(amtWan) || !isFinite(amtWan) || amtWan < 0) amtWan = 0;
+    var visitDate = formatTwCrmVisitDateGas(req.visit_date || "");
+    var expectedMonth = String(req.expected_month || "").trim();
+    var statusDesc = String(req.status_description || "").trim();
+    var compBrand = String(req.comp_brand || "").trim();
+
+    sheet.getRange(matchedRow, 3).setValue(sanitizeSheetCellValue(newCustName));
+    if (visitDate) sheet.getRange(matchedRow, 10).setValue(visitDate);
+    sheet.getRange(matchedRow, 12).setValue(sanitizeSheetCellValue(newProjectName));
+    sheet.getRange(matchedRow, 13).setValue(sanitizeSheetCellValue(expectedMonth));
+    sheet.getRange(matchedRow, 14).setValue(amtWan);
+    sheet.getRange(matchedRow, 16).setValue(sanitizeSheetCellValue(statusDesc));
+    sheet.getRange(matchedRow, 17).setValue(sanitizeSheetCellValue(compBrand));
+    if (sheet.getLastColumn() >= 26) {
+      sheet.getRange(matchedRow, 26).setValue(sanitizeSheetCellValue(statusDesc));
+    }
+
+    return createJsonOutput({
+      status: "ok",
+      mode: "update",
+      row_index: matchedRow,
+      customer_name: newCustName,
+      visit_date: visitDate,
+      is_test_mode: isTestMode,
+      msg: "已成功更新雲端 CRM 案件"
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 軟刪除（作廢）《客戶關係表單 (回覆)》本人案件：不刪整列，僅於追蹤狀態標記 [已作廢]
+ */
+function handleDeleteCrmCase(auth, req) {
+  var expectedRow = parseInt((req && req.row_index) || "0", 10) || 0;
+  var origCust = String((req && (req.orig_customer_name || req.customer_name)) || "").trim();
+  var origCreatedAt = String((req && req.orig_created_at) || "").trim();
+
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    return createJsonOutput({ status: "error", code: 429, msg: "[系統忙碌] CRM 案件作廢排隊中，請稍候再試。" });
+  }
+
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var isTestMode = isOgsmTestModeEnabled(props);
+    var opened = openConfiguredSpreadsheetByPropOrName(props, "CRM_SHEET_ID", CRM_DEFAULT_FILENAME);
+    var sheetName = isTestMode ? "測試_CRM表單回應" : CRM_DEFAULT_SHEET_NAME;
+    var sheet = opened.ss.getSheetByName(sheetName);
+    if (!sheet && !isTestMode) sheet = opened.ss.getSheets()[0];
+    if (!sheet) {
+      return createJsonOutput({ status: "error", code: 404, msg: "找不到雲端 CRM 表單分頁。" });
+    }
+
+    var matchedRow = findMatchingCrmRowGas_(sheet, expectedRow, auth.salesName, origCust, origCreatedAt);
+    if (!matchedRow) {
+      return createJsonOutput({
+        status: "error",
+        code: 403,
+        msg: "[無法刪除] 僅限業務本人作廢自己的 CRM 案件，或該列位置已異動請先重新整理。"
+      });
+    }
+
+    var curStatus = String(sheet.getRange(matchedRow, 19).getValue() || "").replace(/^'/, "").trim();
+    if (!isCrmStatusVoidedGas(curStatus)) {
+      var nowStr = Utilities.formatDate(new Date(), "Asia/Taipei", "yyyy-MM-dd HH:mm");
+      var voidText = "[已作廢] " + nowStr + " " + auth.salesName + (curStatus ? " | 原狀態:" + curStatus : "");
+      sheet.getRange(matchedRow, 19).setValue(sanitizeSheetCellValue(voidText));
+    }
+
+    return createJsonOutput({
+      status: "ok",
+      mode: "void",
+      row_index: matchedRow,
+      is_test_mode: isTestMode,
+      msg: "已標記作廢該筆 CRM 案件（不影響試算表列號，可隨時於刪除還原救回）"
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 還原《客戶關係表單 (回覆)》已作廢的本人案件
+ */
+function handleRestoreCrmCase(auth, req) {
+  var expectedRow = parseInt((req && req.row_index) || "0", 10) || 0;
+  var origCust = String((req && (req.orig_customer_name || req.customer_name)) || "").trim();
+  var origCreatedAt = String((req && req.orig_created_at) || "").trim();
+
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    return createJsonOutput({ status: "error", code: 429, msg: "[系統忙碌] CRM 案件還原排隊中，請稍候再試。" });
+  }
+
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var isTestMode = isOgsmTestModeEnabled(props);
+    var opened = openConfiguredSpreadsheetByPropOrName(props, "CRM_SHEET_ID", CRM_DEFAULT_FILENAME);
+    var sheetName = isTestMode ? "測試_CRM表單回應" : CRM_DEFAULT_SHEET_NAME;
+    var sheet = opened.ss.getSheetByName(sheetName);
+    if (!sheet && !isTestMode) sheet = opened.ss.getSheets()[0];
+    if (!sheet) {
+      return createJsonOutput({ status: "error", code: 404, msg: "找不到雲端 CRM 表單分頁。" });
+    }
+
+    var matchedRow = findMatchingCrmRowGas_(sheet, expectedRow, auth.salesName, origCust, origCreatedAt);
+    if (!matchedRow) {
+      return createJsonOutput({
+        status: "error",
+        code: 403,
+        msg: "[無法還原] 僅限業務本人還原自己的 CRM 案件，或該列位置已異動請先重新整理。"
+      });
+    }
+
+    var curStatus = String(sheet.getRange(matchedRow, 19).getValue() || "").replace(/^'/, "").trim();
+    var restoredStatus = isCrmStatusVoidedGas(curStatus)
+      ? extractOriginalStatusFromVoidedGas(curStatus)
+      : curStatus;
+    sheet.getRange(matchedRow, 19).setValue(sanitizeSheetCellValue(restoredStatus));
+
+    return createJsonOutput({
+      status: "ok",
+      mode: "restore",
+      row_index: matchedRow,
+      is_test_mode: isTestMode,
+      msg: "已成功還原該筆 CRM 案件"
     });
   } finally {
     lock.releaseLock();

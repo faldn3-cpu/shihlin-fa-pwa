@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261215_v1_5_5" />
+  <link rel="stylesheet" href="css/style.css?v=20261215_v1_5_6" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -402,6 +402,7 @@
                 <span>新增拜訪日報</span>
               </button>
               <button id="btnOpenDailyLineReport" type="button" class="fluent-btn btn-line" title="產生今日與下一工作日行程的 LINE 業務匯報文字">LINE 日報</button>
+              <button id="btnOpenCasesTrashModal" class="fluent-btn" type="button">刪除還原</button>
               <button id="btnRefreshReports" class="fluent-btn" type="button">重新整理</button>
             </div>
           </div>
@@ -472,11 +473,12 @@
                     <th style="width:90px;">聯絡人</th>
                     <th style="width:90px;">形式</th>
                     <th>洽談重點摘要</th>
+                    <th style="width:110px; text-align:center;">操作</th>
                   </tr>
                 </thead>
                 <tbody id="dailyReportsTableBody">
                   <tr>
-                    <td colspan="6" style="text-align:center; color:var(--text-tertiary); padding:20px;">資料載入中...</td>
+                    <td colspan="7" style="text-align:center; color:var(--text-tertiary); padding:20px;">資料載入中...</td>
                   </tr>
                 </tbody>
               </table>
@@ -5064,7 +5066,8 @@
             </div>
           </div>
 
-          <!-- 子卡片 1：產生新商機 (第二層 CRM 機會層) -->
+          <div id="dailyReportFunnelToggles">
+            <!-- 子卡片 1：產生新商機 (第二層 CRM 機會層) -->
           <div class="extension-card">
             <div class="extension-header" id="headerOppToggle">
               <label class="extension-checkbox-label">
@@ -5243,6 +5246,7 @@
                 </div>
               </div>
             </div>
+          </div>
           </div>
 
           <div class="daily-report-modal-actions">
@@ -5486,14 +5490,114 @@
     </div>
   </div>
 
+  <!-- 編輯進行中專案案件／CRM 商機彈出視窗 (v1.5.6) -->
+  <div id="modalEditDealCase" class="fluent-modal-overlay hidden" role="dialog" aria-modal="true"
+    aria-labelledby="editDealCaseTitle">
+    <div class="fluent-modal-dialog daily-report-modal-dialog" style="max-width:560px;">
+      <div class="fluent-modal-header">
+        <div>
+          <h3 id="editDealCaseTitle" class="fluent-modal-title">修改進行中案件</h3>
+        </div>
+        <button id="btnCloseEditDealModal" type="button" class="modal-close-btn" title="關閉視窗" aria-label="關閉視窗">X</button>
+      </div>
+      <div class="fluent-modal-body">
+        <form id="editDealCaseForm">
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label">日期</label>
+              <input id="editDealVisitDate" type="date" class="form-control" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">預估成案日／月份</label>
+              <input id="editDealEstDate" type="text" class="form-control" placeholder="例如：12月 或 2026-12-31" />
+            </div>
+            <div class="form-group" style="grid-column: 1 / -1;">
+              <label class="form-label">客戶名稱<span class="required">*</span></label>
+              <input id="editDealCustomerName" type="text" class="form-control" required />
+              <div id="editDealCustShortHint" class="cases-modal-hint">寫入雲端 CRM 時將自動取前 4 個字元</div>
+            </div>
+            <div class="form-group" style="grid-column: 1 / -1;">
+              <label class="form-label">專案名稱／用途<span class="required">*</span></label>
+              <input id="editDealProjectName" type="text" class="form-control" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">競爭品牌</label>
+              <input id="editDealCompBrand" type="text" class="form-control" placeholder="例如：日系品牌 / 三菱" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">預估金額 (萬元)</label>
+              <input id="editDealEstAmountWan" type="number" class="form-control" min="0" step="any" placeholder="0" />
+            </div>
+            <div class="form-group" style="grid-column: 1 / -1;">
+              <label class="form-label">狀況說明</label>
+              <textarea id="editDealStatusDesc" class="form-control" rows="4" placeholder="填寫目前推進狀況或備註"></textarea>
+            </div>
+          </div>
+          <div class="daily-report-modal-actions">
+            <button id="btnCancelEditDealModal" type="button" class="fluent-btn">取消</button>
+            <button id="btnSubmitEditDealCase" type="submit" class="fluent-btn primary">儲存修改</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- 日報與案件刪除二次確認對話盒 (v1.5.6) -->
+  <div id="modalConfirmCasesDelete" class="fluent-modal-overlay hidden" role="dialog" aria-modal="true"
+    aria-labelledby="confirmCasesDeleteTitle">
+    <div class="fluent-modal-dialog" style="max-width:440px;">
+      <div class="fluent-modal-header">
+        <div>
+          <h3 id="confirmCasesDeleteTitle" class="fluent-modal-title">確認刪除</h3>
+        </div>
+        <button id="btnCloseConfirmCasesDelete" type="button" class="modal-close-btn" title="關閉視窗" aria-label="關閉視窗">X</button>
+      </div>
+      <div class="fluent-modal-body">
+        <div class="cases-confirm-danger-box">
+          <div id="confirmCasesDeleteMsg" class="cases-confirm-msg">確定要刪除此紀錄嗎？</div>
+          <div id="confirmCasesDeleteSubNote" class="cases-confirm-subnote">刪除後可於「刪除還原」視窗救回。</div>
+        </div>
+        <div class="daily-report-modal-actions" style="margin-top:14px;">
+          <button id="btnCancelCasesDelete" type="button" class="fluent-btn">取消</button>
+          <button id="btnConfirmCasesDelete" type="button" class="fluent-btn danger">確認刪除</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 日報與 CRM 案件刪除還原視窗 (v1.5.6) -->
+  <div id="modalCasesTrashRestore" class="fluent-modal-overlay hidden" role="dialog" aria-modal="true"
+    aria-labelledby="modalCasesTrashTitle">
+    <div class="fluent-modal-dialog daily-report-modal-dialog" style="max-width:680px;">
+      <div class="fluent-modal-header">
+        <div>
+          <h3 id="modalCasesTrashTitle" class="fluent-modal-title">刪除還原</h3>
+        </div>
+        <button id="btnCloseCasesTrash" type="button" class="modal-close-btn" title="關閉視窗" aria-label="關閉視窗">X</button>
+      </div>
+      <div class="fluent-modal-body">
+        <div class="cases-trash-toolbar">
+          <div class="segmented-control cases-trash-tabs" role="tablist" aria-label="還原類型切換">
+            <button id="tabTrashDailyReports" type="button" class="seg-btn active" data-trash-tab="daily">已刪除日報</button>
+            <button id="tabTrashCrmCases" type="button" class="seg-btn" data-trash-tab="crm">已作廢案件</button>
+          </div>
+          <button id="btnRefreshCasesTrash" type="button" class="fluent-btn">重新整理</button>
+        </div>
+        <div id="casesTrashListBody" class="cases-trash-list">
+          <div class="cases-trash-empty">資料載入中...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261215_v1_5_5"></script>
+  <script src="js/app.js?v=20261215_v1_5_6"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261215_v1_5_5')
+        navigator.serviceWorker.register('./sw.js?v=20261215_v1_5_6')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

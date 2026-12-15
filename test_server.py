@@ -75,7 +75,7 @@ def test_api():
             sales_name="曾維崧",
             customer_id=customers_tseng[0]["id"],
             customer_name=customers_tseng[0]["name"],
-            contact_name="陳特助",
+            contact_name="測試聯絡人B",
             visit_type="實地拜訪",
             content_summary="拜訪洽談新設備案，需要士林 15HP 變頻器支援。",
             create_opportunity=True,
@@ -119,7 +119,7 @@ def test_api():
         print("\n[測試 6] 驗證手機報價草稿匣直連資料庫 API 與業務隔離...")
         draft_payload = server.QuotationDraftCreate(
             sales_name="曾維崧",
-            customer_name="贊翔實業有限公司",
+            customer_name="測試客戶B公司",
             tax_id="27866845",
             contact_name="陳小姐",
             phone="04-23358958",

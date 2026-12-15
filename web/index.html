@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261215_v1_5_6" />
+  <link rel="stylesheet" href="css/style.css?v=20261215_v1_5_7" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -736,7 +736,7 @@
                 <div class="grid-row">
                   <div class="grid-cell-label">專案名稱:</div>
                   <div class="grid-cell-content">
-                    <input type="text" id="quoteProjectName" class="pyside-input" list="quoteProjectNameSuggestions" placeholder="例如: 2026年度三菱變頻器專案"
+                    <input type="text" id="quoteProjectName" class="pyside-input" list="quoteProjectNameSuggestions" placeholder="請輸入專案或案件名稱"
                       style="flex:1;">
                     <datalist id="quoteProjectNameSuggestions"></datalist>
                   </div>
@@ -2149,7 +2149,7 @@
                   </div>
                   <div class="pyside-form-row">
                     <label>專屬單號簡稱</label>
-                    <input type="text" id="qCustQuotePrefix" class="pyside-input" placeholder="選填，如：台瓷1208（填寫後開單固定原字帶出，不加年月）">
+                    <input type="text" id="qCustQuotePrefix" class="pyside-input" placeholder="選填，請輸入客戶專屬單號前綴">
                   </div>
                   <div class="pyside-form-btn-pair" style="margin-top:4px;">
                     <button type="button" id="btnQuoteCustClear" class="btn-pyside-outline"
@@ -3149,7 +3149,7 @@
             <div class="form-group" style="margin:0;">
               <label class="form-label" style="font-weight:600; margin-bottom:4px;">業務姓名 <span
                   style="color:var(--color-danger);">*</span></label>
-              <input type="text" id="inputNewSalesName" class="form-control" placeholder="請輸入業務姓名（如：陳小明）"
+              <input type="text" id="inputNewSalesName" class="form-control" placeholder="請輸入業務姓名"
                 style="width:100%;" />
             </div>
             <div id="wrapNewSalesRegion" class="form-group" style="margin:0;">
@@ -3619,7 +3619,7 @@
           <div class="form-grid" style="margin-top:8px;">
             <div class="form-group">
               <label class="form-label" for="mgrReviewSpDocNo">核發專案單編號</label>
-              <input id="mgrReviewSpDocNo" type="text" class="form-control" placeholder="例如：SP-202612-001" />
+              <input id="mgrReviewSpDocNo" type="text" class="form-control" placeholder="請輸入專案單編號" />
             </div>
             <div class="form-group">
               <label class="form-label" for="mgrReviewSpComment">審核意見 / 結論備註</label>
@@ -4049,14 +4049,14 @@
           <div class="form-group">
             <label class="form-label" for="applyNewDriverName">新指標名稱 <span
                 style="color:var(--color-danger, #ef4444);">*</span></label>
-            <input type="text" id="applyNewDriverName" class="form-control" placeholder="例：先進設備伺服實機調機與規格制定" required />
+            <input type="text" id="applyNewDriverName" class="form-control" placeholder="請輸入新的領先指標名稱" required />
             <span class="autofill-hint">請填寫具體可衡量的業務行動</span>
           </div>
           <div style="display:flex; gap:12px;">
             <div class="form-group" style="flex:1;">
               <label class="form-label" for="applyNewTargetVal">新目標數值 <span
                   style="color:var(--color-danger, #ef4444);">*</span></label>
-              <input type="number" id="applyNewTargetVal" class="form-control" step="any" min="0" placeholder="例：4"
+              <input type="number" id="applyNewTargetVal" class="form-control" step="any" min="0" placeholder="請輸入目標數值"
                 required />
             </div>
             <div class="form-group" style="width:120px;">
@@ -4192,14 +4192,14 @@
           <div class="form-group">
             <label class="form-label" for="editDriverName">領先指標行動名稱 <span
                 style="color:var(--color-danger, #ef4444);">*</span></label>
-            <input type="text" id="editDriverName" class="form-control" placeholder="例：半導體設備伺服實機試機與規格制定" required />
+            <input type="text" id="editDriverName" class="form-control" placeholder="請輸入領先指標名稱" required />
             <span class="autofill-hint">請填寫具體可衡量的業務行動</span>
           </div>
           <div style="display: flex; gap: 12px;">
             <div class="form-group" style="flex: 1;">
               <label class="form-label" for="editTargetVal">目標數值 <span
                   style="color:var(--color-danger, #ef4444);">*</span></label>
-              <input type="number" id="editTargetVal" class="form-control" step="any" min="0" placeholder="例：4"
+              <input type="number" id="editTargetVal" class="form-control" step="any" min="0" placeholder="請輸入目標數值"
                 required />
             </div>
             <div class="form-group" style="width: 120px;">
@@ -4265,7 +4265,7 @@
         <button type="button" id="btnCloseModal" class="btn-close">&times;</button>
       </div>
       <div class="modal-body">
-        <input type="text" id="productSearch" class="search-input" placeholder="搜尋型號或品名 (如 AX5S、SE3、SS2)...">
+        <input type="text" id="productSearch" class="search-input" placeholder="請輸入型號或品名搜尋...">
         <div id="productResults" class="product-results mt-3">
           <!-- 搜尋結果 -->
         </div>
@@ -4354,10 +4354,9 @@
       </div>
       <div class="modal-body">
         <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:8px;">
-          請直接由 Excel、ERP 或客戶規格清單複製「型號」與「數量」（每行一項，例如：<code>AX5N-32MT 2</code> 或
-          <code>SS2-021 5</code>），系統將自動比對產品庫帶入經銷牌價與規格：
+          請直接由 Excel、ERP 或客戶規格清單複製「型號」與「數量」（每行一項，以空格或 Tab 分隔），系統將自動比對產品庫帶入經銷牌價與規格：
         </p>
-        <textarea id="smartBomInput" placeholder="例如：&#10;AX5N-32MT 2&#10;SS2-021-0.75K 1&#10;SC3-043-1.5K 3"
+        <textarea id="smartBomInput" placeholder="每行一筆，格式為：型號 數量"
           style="width:100%; height:160px; padding:10px; font-family:Consolas, monospace; font-size:0.88rem; border:1px solid var(--border-color); border-radius:6px; resize:vertical; background:var(--bg-input, #ffffff); color:var(--text-main);"></textarea>
         <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px;">
           <span id="bomParsedCount" style="font-size:0.85rem; color:var(--text-muted);">尚未解析</span>
@@ -5027,7 +5026,7 @@
 
             <div class="form-group">
               <label class="form-label">拜訪對象 / 聯絡人</label>
-              <input id="inputContactName" type="text" class="form-control" placeholder="例如：陳姿蓉特助" />
+              <input id="inputContactName" type="text" class="form-control" placeholder="請填寫拜訪人員姓名" />
             </div>
 
             <div class="form-group">
@@ -5162,7 +5161,7 @@
                 </div>
                 <div class="form-group">
                   <label class="form-label">預估案件總金額 (萬元)</label>
-                  <input id="inputEstScale" type="number" class="form-control" value="" placeholder="如：150" min="0"
+                  <input id="inputEstScale" type="number" class="form-control" value="" placeholder="請輸入預估金額（萬元）" min="0"
                     step="any" />
                 </div>
                 <div class="form-group">
@@ -5194,7 +5193,7 @@
               <div class="form-grid">
                 <div class="form-group" style="grid-column: span 2;">
                   <label class="form-label">專案案場名稱<span class="required">*</span></label>
-                  <input id="inputProjectName" type="text" class="form-control" placeholder="例如：製袋機 PLC 替代專案" />
+                  <input id="inputProjectName" type="text" class="form-control" placeholder="請輸入專案案場名稱" />
                 </div>
                 <div class="form-group">
                   <label class="form-label">使用業主公司名</label>
@@ -5203,7 +5202,7 @@
                 <div class="form-group">
                   <label class="form-label">使用業主產業別</label>
                   <input id="inputEndUserIndustry" type="text" class="form-control"
-                    placeholder="例如：製袋機 / 包裝機 / 半導體" />
+                    placeholder="請輸入使用業主產業別" />
                 </div>
                 <div class="form-group">
                   <label class="form-label">主要競爭品牌</label>
@@ -5217,12 +5216,12 @@
                 </div>
                 <div class="form-group">
                   <label class="form-label">競爭通路商 / 他牌機型</label>
-                  <input id="inputCompChannel" type="text" class="form-control" placeholder="例如：三菱PLC、普羅菲司人機" />
+                  <input id="inputCompChannel" type="text" class="form-control" placeholder="請輸入競爭通路商或他牌機型" />
                 </div>
                 <div class="form-group">
                   <label class="form-label">使用士林FA產品與年用量(萬)</label>
                   <div style="display:flex; gap:6px;">
-                    <input id="inputShihlinUsageProd" type="text" class="form-control" placeholder="如：士林PLC、變頻"
+                    <input id="inputShihlinUsageProd" type="text" class="form-control" placeholder="請輸入使用中之士林產品"
                       style="flex:2;" />
                     <input id="inputShihlinAnnualWan" type="number" class="form-control" placeholder="萬" min="0"
                       step="any" style="flex:1;" />
@@ -5241,7 +5240,7 @@
                 </div>
                 <div class="form-group">
                   <label class="form-label">預估案件總金額 (萬元)</label>
-                  <input id="inputEstDealAmount" type="number" class="form-control" value="" placeholder="如：150" min="0"
+                  <input id="inputEstDealAmount" type="number" class="form-control" value="" placeholder="請輸入預估總金額（萬元）" min="0"
                     step="any" />
                 </div>
               </div>
@@ -5329,7 +5328,7 @@
           </div>
           <div class="form-group">
             <label class="form-label" for="spInputFaxTo">FAX TO</label>
-            <input id="spInputFaxTo" type="text" class="form-control" placeholder="例如：自動化銷售服務部 BTL" />
+            <input id="spInputFaxTo" type="text" class="form-control" placeholder="請輸入受文單位或部門" />
           </div>
           <div class="form-group">
             <label class="form-label" for="spInputUnit">單位</label>
@@ -5357,20 +5356,20 @@
           </div>
           <div class="form-group">
             <label class="form-label" for="spInputEndUserComp">使用業主－公司名</label>
-            <input id="spInputEndUserComp" type="text" class="form-control" placeholder="如：亨運機械股份有限公司" />
+            <input id="spInputEndUserComp" type="text" class="form-control" placeholder="請輸入使用業主公司全名" />
           </div>
           <div class="form-group">
             <label class="form-label" for="spInputEndUserInd">使用業主－產業別</label>
-            <input id="spInputEndUserInd" type="text" class="form-control" placeholder="如：製袋機" />
+            <input id="spInputEndUserInd" type="text" class="form-control" placeholder="請輸入使用業主產業別" />
           </div>
 
           <div class="form-group" style="grid-column: span 2;">
             <label class="form-label" for="spInputShihlinProducts">使用士林FA產品情況－產品</label>
-            <input id="spInputShihlinProducts" type="text" class="form-control" placeholder="如：士林PLC、變頻" />
+            <input id="spInputShihlinProducts" type="text" class="form-control" placeholder="請輸入使用中之士林產品" />
           </div>
           <div class="form-group">
             <label class="form-label" for="spInputShihlinWan">士林FA年用量 (萬)</label>
-            <input id="spInputShihlinWan" type="number" class="form-control" placeholder="如：90" min="0" step="any" />
+            <input id="spInputShihlinWan" type="number" class="form-control" placeholder="請輸入年用量（萬元）" min="0" step="any" />
           </div>
           <div class="form-group">
             <label class="form-label" for="spInputApplicantSales">作成業務</label>
@@ -5379,7 +5378,7 @@
 
           <div class="form-group" style="grid-column: span 2;">
             <label class="form-label" for="spInputCompProducts">使用他牌FA產品情況－產品</label>
-            <input id="spInputCompProducts" type="text" class="form-control" placeholder="如：三菱PLC、普羅菲司人機" />
+            <input id="spInputCompProducts" type="text" class="form-control" placeholder="請輸入使用中之他牌產品" />
           </div>
           <div class="form-group">
             <label class="form-label" for="spInputCompWan">他牌FA年用量 (萬)</label>
@@ -5397,7 +5396,7 @@
           <div class="form-group" style="grid-column: 1 / -1;">
             <label class="form-label" for="spTextareaReason">申請原因說明<span class="required">*</span></label>
             <textarea id="spTextareaReason" class="form-control" rows="2"
-              placeholder="例如：亨運為製袋機設備商，PLC原使用台達PLC，以士林AX3GA、AX3SA替代，價格請依前購專案價支援。"></textarea>
+              placeholder="請簡述專案背景、替代產品與申請專案價原因"></textarea>
           </div>
         </div>
 
@@ -5509,7 +5508,7 @@
             </div>
             <div class="form-group">
               <label class="form-label">預估成案日／月份</label>
-              <input id="editDealEstDate" type="text" class="form-control" placeholder="例如：12月 或 2026-12-31" />
+              <input id="editDealEstDate" type="text" class="form-control" placeholder="請輸入預估成案月份或日期" />
             </div>
             <div class="form-group" style="grid-column: 1 / -1;">
               <label class="form-label">客戶名稱<span class="required">*</span></label>
@@ -5522,7 +5521,7 @@
             </div>
             <div class="form-group">
               <label class="form-label">競爭品牌</label>
-              <input id="editDealCompBrand" type="text" class="form-control" placeholder="例如：日系品牌 / 三菱" />
+              <input id="editDealCompBrand" type="text" class="form-control" placeholder="請輸入競爭品牌" />
             </div>
             <div class="form-group">
               <label class="form-label">預估金額 (萬元)</label>
@@ -5591,13 +5590,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261215_v1_5_6"></script>
+  <script src="js/app.js?v=20261215_v1_5_7"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261215_v1_5_6')
+        navigator.serviceWorker.register('./sw.js?v=20261215_v1_5_7')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

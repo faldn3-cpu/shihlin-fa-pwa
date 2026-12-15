@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.5.6";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-15 13:35:00";
-  const SYSTEM_APP_RELEASE_NOTES = "案件管理新增 CRM 上傳客戶名稱自動取前四字、本人日報與 CRM 進行中案件修改／刪除（日報先備份再刪列、CRM 標記作廢不刪列）以及刪除還原一鍵救回功能";
+  const SYSTEM_APP_VERSION = "v1.5.7";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-15 13:55:00";
+  const SYSTEM_APP_RELEASE_NOTES = "全面清查並去識別化專案內所有真實客戶與聯絡人舉例提示，統一改寫為純功能導向操作指引";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -8726,7 +8726,7 @@ document.addEventListener("DOMContentLoaded", () => {
         currentSales = col0;
       }
 
-      // 當前列屬於該業務員 (比對業務員姓名，例如「曾仁君」)
+      // 當前列屬於該業務員 (比對業務員姓名)
       if (currentSales.includes(salesName)) {
         const amt = parseFloat(colAmtStr.replace(/,/g, "")) || 0;
 
@@ -21677,7 +21677,7 @@ document.addEventListener("DOMContentLoaded", () => {
   function splitQuoteNoAndRev(fullQuoteNo, revNum) {
     const raw = String(fullQuoteNo || "").trim();
     if (!raw) return { baseNo: "-", revStr: "00" };
-    // 例如 "台瓷自動2611-001-Rev00" 或 "台瓷自動2611-001-02"
+    // 例如 "客戶代號2611-001-Rev00" 或 "客戶代號2611-001-02"
     const m = raw.match(/^(.*?)-(?:Rev)?(\d+)$/i);
     if (m && m[1].includes("-")) {
       return {
@@ -30267,7 +30267,36 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-15）｜CRM 上傳客戶名稱取前四字、本人日報與 CRM 案件修改／刪除及一鍵「刪除還原」</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-15）｜全專案輸入提示去識別化，移除所有真實客戶與聯絡人舉例</span>
+        <span class="help-changelog-tag">最新版本・表單提示純淨化、個資與客戶名單保護</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>清除網頁畫面與公開程式碼中之真實客戶及聯絡人舉例</strong>：先前部分表單提示框、版次履歷、註解與公開測試腳本中使用具體客戶名稱或聯絡人姓名作為輸入範例，存在對外公開客戶資訊與聯絡人之風險。<br>
+          2. <strong>全面改寫為純操作指引</strong>：將全部舉例型輸入提示改為直覺的欄位操作說明，並將公開測試腳本與文件中的客戶／聯絡人代號全面替換為抽象測試代號。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：更新 26 處表單輸入提示與說明文字為純操作指引（涵蓋客戶拜訪日報、專案售價申請單、報價單、人員新增與領先指標等表單），同步版號參數至 <code>?v=20261215_v1_5_7</code>。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.5.7</code>；脫敏程式註解與歷史履歷說明並新增本版次交接履歷。<br>
+          3. <code>test_custom_quote_prefix.py</code>、<code>test_data_access.py</code>、<code>test_server.py</code> 與 <code>已驗證功能清單.md</code>：全面將測試用客戶名稱、單號前綴與聯絡人姓名改為抽象代號。<br>
+          4. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.5.7</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>零邏輯更動與資料純淨原則</strong>：僅替換顯示給操作者看的提示文字與測試字面常數，未更動任何表單欄位編號、下拉選單值或計算邏輯；後續新增任何欄位提示皆嚴禁使用真實客戶公司、產品實務配置或個人姓名舉例。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 未來新增網頁表單之 <code>placeholder</code> 時，一律使用「請輸入／請填寫＋欄位語意」格式，避免寫入任何具體人名或公司名稱。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.5.6（2026-12-15）｜CRM 上傳客戶名稱取前四字、本人日報與 CRM 案件修改／刪除及一鍵「刪除還原」</span>
         <span class="help-changelog-tag">最新版本・CRM 四字簡稱、日報先備份後刪列、CRM 軟作廢與一鍵救回</span>
       </div>
       <div class="help-changelog-grid">
@@ -31139,7 +31168,7 @@ document.addEventListener("DOMContentLoaded", () => {
       <div class="help-changelog-grid">
         <div class="help-changelog-row">
           <div class="help-changelog-label">【修改背景與解決痛點】</div>
-          1. <strong>修正客戶專屬單號簡稱重複加上年月問題</strong>：先前系統在帶入客戶專屬簡稱（如 <code>台瓷1208</code>）後，仍於尾端強制加上報價年月 <code>YYMM</code>（變成 <code>台瓷12082612</code>），導致固定客戶代號無法依原字編碼。<br>
+          1. <strong>修正客戶專屬單號簡稱重複加上年月問題</strong>：先前系統在帶入客戶專屬簡稱（如 <code>客戶代號1208</code>）後，仍於尾端強制加上報價年月 <code>YYMM</code>（變成 <code>客戶代號12082612</code>），導致固定客戶代號無法依原字編碼。<br>
           2. <strong>採行選項 2 雙端一致規則</strong>：客戶一旦填寫專屬單號簡稱，開單時即 100% 原字作為完整固定前綴；未填寫專屬簡稱的客戶，才維持「簡稱前 4 字＋報價年月」規則。
         </div>
         <div class="help-changelog-row">

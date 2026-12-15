@@ -81,22 +81,22 @@ def run_all_tests():
         report_id = data_access.save_daily_report({
             "report_date": "2026-10-20",
             "sales_name": "曾維崧",
-            "customer_name": "贊翔實業有限公司",
-            "contact_name": "陳姿蓉特助",
+            "customer_name": "測試客戶B公司",
+            "contact_name": "測試聯絡人B",
             "visit_type": "實地拜訪",
             "content_summary": "拜訪洽談本季出貨目標，客戶表達有新產線變頻器升級需求。"
         })
         assert report_id > 0, "日報寫入失敗"
         reports = data_access.get_daily_reports(sales_name="曾維崧")
         assert len(reports) == 1, "日報查詢筆數不符合"
-        assert reports[0]["customer_name"] == "贊翔實業有限公司"
+        assert reports[0]["customer_name"] == "測試客戶B公司"
         print(f"  [OK] 業務日報寫入成功 (編號 ID={report_id})，資料精準回讀！")
 
         # 3. 驗證商機 (CRM) 轉 Deal 案件
         print("\n[測試 3] 驗證商機 (CRM) 轉成 Deal 專案案件...")
         opp_id = data_access.save_crm_opportunity({
             "daily_report_id": report_id,
-            "customer_name": "贊翔實業有限公司",
+            "customer_name": "測試客戶B公司",
             "industry_type": "自動化設備產業",
             "product_series": "士林品",
             "est_quarter": "Q4",
@@ -108,7 +108,7 @@ def run_all_tests():
 
         deal_id = data_access.save_deal_case({
             "opportunity_id": opp_id,
-            "customer_name": "贊翔實業有限公司",
+            "customer_name": "測試客戶B公司",
             "project_name": "新竹產線變頻器升級案",
             "project_type": "專案特價",
             "comp_brand": "台達",
@@ -126,14 +126,14 @@ def run_all_tests():
         # 4. 驗證三段式報價單編號與 Append-Only (修改另存新版，舊單不覆蓋)
         print("\n[測試 4] 驗證報價單 Append-Only 鐵律 (修改產生新版次，禁止覆蓋舊資料)...")
         header_data_v0 = {
-            "prefix": "贊翔2610",
+            "prefix": "測試B2610",
             "deal_id": deal_id,
             "sales_name": "曾維崧",
             "quote_date": "2026-10-20",
-            "valid_date": "2026-11-19",
-            "customer_name": "贊翔實業有限公司",
+            "valid_date": "2027-11-19",
+            "customer_name": "測試客戶B公司",
             "tax_id": "87654321",
-            "contact_name": "陳姿蓉特助",
+            "contact_name": "測試聯絡人B",
             "project_name": "新竹產線變頻器升級案",
             "project_type": "專案特價",
             "subtotal": 141000.0,
@@ -156,7 +156,7 @@ def run_all_tests():
         ]
 
         quote_no_v0 = data_access.save_quotation(header_data_v0, items_data_v0)
-        assert quote_no_v0 == "贊翔2610-001-00", f"單號格式不符合預期: {quote_no_v0}"
+        assert quote_no_v0 == "測試B2610-001-00", f"單號格式不符合預期: {quote_no_v0}"
         print(f"  [OK] 初版報價單儲存成功：單號為【{quote_no_v0}】")
 
         header_data_v1 = header_data_v0.copy()
@@ -176,11 +176,11 @@ def run_all_tests():
             }
         ]
         quote_no_v1 = data_access.save_quotation(header_data_v1, items_data_v1)
-        assert quote_no_v1 == "贊翔2610-001-01", f"新版次單號不符合預期: {quote_no_v1}"
+        assert quote_no_v1 == "測試B2610-001-01", f"新版次單號不符合預期: {quote_no_v1}"
         print(f"  [OK] 次版報價單另存成功：單號自動升級為【{quote_no_v1}】")
 
-        old_quote = data_access.get_quotation("贊翔2610-001-00")
-        new_quote = data_access.get_quotation("贊翔2610-001-01")
+        old_quote = data_access.get_quotation("測試B2610-001-00")
+        new_quote = data_access.get_quotation("測試B2610-001-01")
         assert old_quote is not None, "舊版報價單遭到抹除！違反 Append-Only 鐵律！"
         assert new_quote is not None, "新版報價單未成功讀出"
         assert old_quote["grand_total"] == 148050.0, "舊版報價金額被改動！"
@@ -189,17 +189,17 @@ def run_all_tests():
 
         # 5. 驗證垃圾桶軟刪除與一鍵復原
         print("\n[測試 5] 驗證垃圾桶機制 (軟刪除與復原)...")
-        data_access.soft_delete_quotation("贊翔2610-001-01")
+        data_access.soft_delete_quotation("測試B2610-001-01")
         active_list = data_access.list_quotations(include_deleted=False, sales_name="曾維崧")
         trash_list = data_access.list_quotations(include_deleted=True, sales_name="曾維崧")
-        assert any(q["quote_no"] == "贊翔2610-001-00" for q in active_list)
-        assert not any(q["quote_no"] == "贊翔2610-001-01" for q in active_list)
-        assert any(q["quote_no"] == "贊翔2610-001-01" for q in trash_list)
+        assert any(q["quote_no"] == "測試B2610-001-00" for q in active_list)
+        assert not any(q["quote_no"] == "測試B2610-001-01" for q in active_list)
+        assert any(q["quote_no"] == "測試B2610-001-01" for q in trash_list)
         print("  [OK] 軟刪除成功：單號移入垃圾桶，正常清單已隱藏。")
 
-        data_access.restore_quotation("贊翔2610-001-01")
+        data_access.restore_quotation("測試B2610-001-01")
         active_list_after = data_access.list_quotations(include_deleted=False, sales_name="曾維崧")
-        assert any(q["quote_no"] == "贊翔2610-001-01" for q in active_list_after)
+        assert any(q["quote_no"] == "測試B2610-001-01" for q in active_list_after)
         print("  [OK] 一鍵復原成功：單號順利移回正常報價管理清單。")
 
         # 6. 驗證專案售價申請單
@@ -207,7 +207,7 @@ def run_all_tests():
         app_id = data_access.save_special_price_application({
             "deal_id": deal_id,
             "quotation_id": new_quote["id"],
-            "quote_no": "贊翔2610-001-01",
+            "quote_no": "測試B2610-001-01",
             "applicant_sales": "曾維崧",
             "apply_reason": "台達報價8,500搶單，為保住年約客戶，建議以85折專案價承做。",
             "comp_price_info": "台達經銷商能麒出價單價約8,500元未稅",
@@ -299,7 +299,7 @@ def run_all_tests():
 
         draft_id = data_access.save_quotation_draft({
             "sales_name": "曾維崧",
-            "customer_name": "贊翔實業有限公司",
+            "customer_name": "測試客戶B公司",
             "subtotal": 28200.0,
             "items": [{"model_no": "SE3-023-11K", "qty": 2, "final_price": 14100}]
         })

@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261215_v1_5_7" />
+  <link rel="stylesheet" href="css/style.css?v=20261215_v1_5_8" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -4996,13 +4996,18 @@
             </div>
 
             <div class="form-group" style="grid-column: span 2;">
-              <label class="form-label">客戶公司名稱<span class="required">*</span></label>
-              <select id="selectCustomer" class="form-control">
+              <label class="form-label" for="inputDailyCustomerSearch">客戶公司名稱<span class="required">*</span></label>
+              <div class="pyside-model-combo-wrap daily-customer-combo-wrap" id="dailyCustomerComboWrap">
+                <input id="inputDailyCustomerSearch" type="text" class="cell-delivery-input" autocomplete="off"
+                  placeholder="請輸入關鍵字篩選既有客戶，或直接輸入新客戶名稱" />
+                <button type="button" id="btnDailyCustomerComboArrow" class="pyside-model-combo-arrow"
+                  style="background:none; border:none; pointer-events:auto; cursor:pointer;"
+                  title="展開客戶清單" aria-label="展開客戶清單">▼</button>
+              </div>
+              <select id="selectCustomer" class="form-control hidden" aria-hidden="true" tabindex="-1">
                 <option value="">-- 請選擇既有客戶 --</option>
               </select>
-              <input id="inputManualCustomerName" type="text" class="form-control" style="margin-top:6px;"
-                placeholder="若不在上方名單，請直接輸入客戶名稱" />
-              <span id="customerAutofillHint" class="autofill-hint hidden">已帶入客戶資料</span>
+              <span id="customerAutofillHint" class="autofill-hint hidden">已帶入既有客戶資料</span>
             </div>
 
             <div class="form-group">
@@ -5589,14 +5594,45 @@
     </div>
   </div>
 
+  <!-- 新客戶名稱送出前確認視窗 (v1.5.8) -->
+  <div id="modalConfirmNewDailyCustomer" class="fluent-modal-overlay daily-new-cust-modal-overlay hidden" role="dialog"
+    aria-modal="true" aria-labelledby="confirmNewDailyCustTitle">
+    <div class="fluent-modal-dialog daily-report-modal-dialog" style="max-width:460px;">
+      <div class="fluent-modal-header">
+        <div>
+          <h3 id="confirmNewDailyCustTitle" class="fluent-modal-title">確認使用新客戶名稱</h3>
+        </div>
+        <button id="btnCloseConfirmNewDailyCust" type="button" class="modal-close-btn" title="關閉視窗"
+          aria-label="關閉視窗">X</button>
+      </div>
+      <div class="fluent-modal-body">
+        <div class="cases-confirm-warn-box">
+          <div id="confirmNewDailyCustMsg" class="cases-confirm-msg">確定要以此新客戶名稱儲存嗎？</div>
+          <div id="confirmNewDailyCustSubNote" class="cases-confirm-subnote">請確認沒有打錯字；若原本為既有客戶，建議點「返回檢查」並從下拉清單挑選。此操作僅記錄於日報與商機，不會更動客戶主檔。</div>
+        </div>
+        <div class="daily-report-modal-actions" style="margin-top:14px;">
+          <button id="btnCancelConfirmNewDailyCust" type="button" class="fluent-btn">返回檢查</button>
+          <button id="btnAcceptConfirmNewDailyCust" type="button" class="fluent-btn primary">確認作為新客戶儲存</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 日報與 CRM 背景上傳狀態浮動列 (v1.5.8) -->
+  <div id="casesCloudUploadBanner" class="cases-cloud-upload-banner hidden" role="status" aria-live="polite">
+    <div id="casesCloudUploadTitle" class="cases-cloud-upload-title"></div>
+    <div id="casesCloudUploadDetail" class="cases-cloud-upload-detail"></div>
+    <div id="casesCloudUploadActions" class="cases-cloud-upload-actions hidden"></div>
+  </div>
+
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261215_v1_5_7"></script>
+  <script src="js/app.js?v=20261215_v1_5_8"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261215_v1_5_7')
+        navigator.serviceWorker.register('./sw.js?v=20261215_v1_5_8')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

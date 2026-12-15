@@ -22,6 +22,7 @@ json_vault_viewer.py
 .vscode/
 .idea/
 *.swp
+jsconfig.json
 
 # 紀錄檔
 *.log

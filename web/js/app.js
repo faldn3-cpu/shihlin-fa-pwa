@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.5.3";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-15 09:50:00";
-  const SYSTEM_APP_RELEASE_NOTES = "重整案件管理主管檢視列版面、升級全員當日明細為業務快篩與分組折疊捲動檢視、精簡進行中專案案件欄位並鎖定非本人操作連動，同時新增預設當月之日期區間篩選";
+  const SYSTEM_APP_VERSION = "v1.5.4";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-15 10:00:00";
+  const SYSTEM_APP_RELEASE_NOTES = "將案件管理之主管檢視對象切換列與月曆月份／統計列整合為單一橫排工具列，節省版面高度並同步支援月曆與條列模式";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -9320,6 +9320,8 @@ document.addEventListener("DOMContentLoaded", () => {
   let dailyCalViewMonth = initTodayDateObj.getMonth() + 1;
   let dailyCalSelectedDate = formatYmdDashLocal(initTodayDateObj);
 
+  const dailyReportUnifiedToolbar = document.getElementById("dailyReportUnifiedToolbar");
+  const dailyCalNavGroup = document.getElementById("dailyCalNavGroup");
   const casesManagerScopeBar = document.getElementById("casesManagerScopeBar");
   const selectCasesViewScope = document.getElementById("selectCasesViewScope");
   const btnCasesScopeSelf = document.getElementById("btnCasesScopeSelf");
@@ -9496,12 +9498,30 @@ document.addEventListener("DOMContentLoaded", () => {
     return curSales;
   }
 
+  function syncDailyReportUnifiedToolbarVisibility() {
+    const isCalMode = !dailyReportCalendarView || !dailyReportCalendarView.classList.contains("hidden");
+    const isMgrAllowed = canUseCasesManagerScope();
+    if (dailyCalNavGroup) {
+      dailyCalNavGroup.classList.toggle("hidden", !isCalMode);
+    }
+    if (dailyCalMonthSummary) {
+      dailyCalMonthSummary.classList.toggle("hidden", !isCalMode);
+    }
+    if (casesScopeStatusBadge) {
+      casesScopeStatusBadge.classList.toggle("hidden", !isMgrAllowed);
+    }
+    if (dailyReportUnifiedToolbar) {
+      dailyReportUnifiedToolbar.classList.toggle("hidden", !isCalMode && !isMgrAllowed);
+    }
+  }
+
   function renderCasesManagerScopeBar() {
     if (!casesManagerScopeBar) return;
     const isAllowed = canUseCasesManagerScope();
     if (!isAllowed) {
       casesViewScope = "";
       casesManagerScopeBar.classList.add("hidden");
+      syncDailyReportUnifiedToolbarVisibility();
       return;
     }
     casesManagerScopeBar.classList.remove("hidden");
@@ -9533,6 +9553,7 @@ document.addEventListener("DOMContentLoaded", () => {
         casesScopeStatusBadge.textContent = `目前檢視：${effScope || "自己"}`;
       }
     }
+    syncDailyReportUnifiedToolbarVisibility();
   }
 
   async function setCasesViewScope(nextScope, options = {}) {
@@ -9659,6 +9680,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (btnDailyViewList) btnDailyViewList.classList.toggle("active", safeMode === "list");
     if (dailyReportCalendarView) dailyReportCalendarView.classList.toggle("hidden", safeMode !== "calendar");
     if (dailyReportListView) dailyReportListView.classList.toggle("hidden", safeMode !== "list");
+    syncDailyReportUnifiedToolbarVisibility();
   }
 
   function buildSingleDailyDetailCardHtml(r) {
@@ -29308,7 +29330,36 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-15）｜案件管理版面精簡、全員分組折疊明細、專案日期篩選（預設當月）與非本人操作鎖定</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-15）｜將檢視對象與月曆工具列合併為單行排版，消除多餘高度佔位</span>
+        <span class="help-changelog-tag">最新版本・單列整合工具列、無縫對齊月曆導覽與本月統計</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>消除檢視對象單獨成行造成的垂直空間浪費</strong>：將主管「檢視對象（自己／全員＋業務名單）」併入月曆導覽按鈕右側與「本月共 X 筆拜訪」左側之間的同一橫排工具列中，右側同步顯示「目前檢視：XXX」，讓整張日報卡片版面緊湊工整。<br>
+          2. <strong>兼顧條列清單與一般業務視角</strong>：切換至「條列清單」時自動隱藏月份按鈕與本月統計，主管仍可保留檢視對象切換；一般業務切換至條列清單時整條工具列自動隱藏不留空白。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：整合 <code>#casesManagerScopeBar</code>、<code>#dailyCalNavGroup</code>、<code>#casesScopeStatusBadge</code> 與 <code>#dailyCalMonthSummary</code> 至共用的 <code>#dailyReportUnifiedToolbar</code> 單列工具列；更新快取參數至 <code>?v=20261215_v1_5_4</code>。<br>
+          2. <code>web/css/style.css</code>：新增 <code>.daily-report-unified-toolbar</code>、<code>.daily-toolbar-left-cluster</code>、<code>.daily-toolbar-right-cluster</code> 與 <code>.cases-inline-scope-group</code> 單行對齊與小螢幕自動折行樣式。<br>
+          3. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.5.4</code>；新增 <code>syncDailyReportUnifiedToolbarVisibility</code> 統一管理月曆／條列與主管／一般業務之顯示切換，並於 <code>renderCasesManagerScopeBar</code> 與 <code>setDailyReportViewMode</code> 掛鉤執行。<br>
+          4. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.5.4</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>一般業務全面隱藏狀態標籤</strong>：<code>syncDailyReportUnifiedToolbarVisibility</code> 同步控制 <code>#casesManagerScopeBar</code> 與 <code>#casesScopeStatusBadge</code>，一般業務完全不會看到任何主管檢視標籤。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 若日後需在工具列新增控制項，請維持 <code>#dailyReportUnifiedToolbar</code> 內的左右群組結構並透過 <code>syncDailyReportUnifiedToolbarVisibility()</code> 統一控管各模式之顯示隱藏。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.5.3（2026-12-15）｜案件管理版面精簡、全員分組折疊明細、專案日期篩選（預設當月）與非本人操作鎖定</span>
         <span class="help-changelog-tag">最新版本・版面工整、防拉長捲動、防卡頓與跨業務防呆鎖定</span>
       </div>
       <div class="help-changelog-grid">

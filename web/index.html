@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261215_v1_5_3" />
+  <link rel="stylesheet" href="css/style.css?v=20261215_v1_5_4" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -406,32 +406,32 @@
             </div>
           </div>
 
-          <!-- 主管專屬：內嵌式檢視對象單列工具條（預設自己，一般業務自動隱藏） -->
-          <div id="casesManagerScopeBar" class="cases-inline-scope-bar hidden">
-            <div class="cases-scope-bar-left">
-              <span class="cases-scope-label">檢視對象</span>
-              <div class="segmented-control cases-scope-quick-toggle" role="group" aria-label="案件管理檢視切換">
-                <button id="btnCasesScopeSelf" type="button" class="seg-btn active">自己</button>
-                <button id="btnCasesScopeAll" type="button" class="seg-btn">全員</button>
-              </div>
-              <select id="selectCasesViewScope" class="form-control cases-scope-select" aria-label="選擇檢視業務名單"></select>
-            </div>
-            <div class="cases-scope-bar-right">
-              <span id="casesScopeStatusBadge" class="status-pill">目前檢視：自己</span>
-            </div>
-          </div>
-
-          <!-- 視圖一：微軟商務月曆檢視 -->
-          <div id="dailyReportCalendarView">
-            <div class="daily-cal-toolbar">
-              <div class="daily-cal-nav-group">
+          <!-- 單列整合工具列：左（月曆切換＋主管檢視對象）＋ 右（目前檢視狀態＋本月統計） -->
+          <div id="dailyReportUnifiedToolbar" class="daily-cal-toolbar daily-report-unified-toolbar">
+            <div class="daily-toolbar-left-cluster">
+              <div id="dailyCalNavGroup" class="daily-cal-nav-group">
                 <button id="btnDailyCalPrevMonth" type="button" class="fluent-btn daily-cal-nav-btn" aria-label="上個月">上個月</button>
                 <div id="dailyCalMonthLabel" class="daily-cal-month-label">--</div>
                 <button id="btnDailyCalNextMonth" type="button" class="fluent-btn daily-cal-nav-btn" aria-label="下個月">下個月</button>
                 <button id="btnDailyCalToday" type="button" class="fluent-btn daily-cal-nav-btn">今天</button>
               </div>
+              <div id="casesManagerScopeBar" class="cases-inline-scope-group hidden">
+                <span class="cases-scope-label">檢視對象</span>
+                <div class="segmented-control cases-scope-quick-toggle" role="group" aria-label="案件管理檢視切換">
+                  <button id="btnCasesScopeSelf" type="button" class="seg-btn active">自己</button>
+                  <button id="btnCasesScopeAll" type="button" class="seg-btn">全員</button>
+                </div>
+                <select id="selectCasesViewScope" class="form-control cases-scope-select" aria-label="選擇檢視業務名單"></select>
+              </div>
+            </div>
+            <div class="daily-toolbar-right-cluster">
+              <span id="casesScopeStatusBadge" class="status-pill hidden">目前檢視：自己</span>
               <div id="dailyCalMonthSummary" class="daily-cal-month-summary">本月共 0 筆拜訪 ｜ 0 天</div>
             </div>
+          </div>
+
+          <!-- 視圖一：微軟商務月曆檢視 -->
+          <div id="dailyReportCalendarView">
 
             <div class="daily-cal-layout">
               <div class="daily-cal-grid-wrap">
@@ -5487,13 +5487,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261215_v1_5_3"></script>
+  <script src="js/app.js?v=20261215_v1_5_4"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261215_v1_5_3')
+        navigator.serviceWorker.register('./sw.js?v=20261215_v1_5_4')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

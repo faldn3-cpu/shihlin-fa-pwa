@@ -1,5 +1,5 @@
 // 士林電機 FA 業務戰情與報價系統 - Service Worker
-const CACHE_NAME = 'shihlin-fa-pwa-v1.5.3';
+const CACHE_NAME = 'shihlin-fa-pwa-v1.5.4';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',

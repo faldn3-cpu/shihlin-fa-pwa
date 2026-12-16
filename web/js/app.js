@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.5.11";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-16 09:45:00";
-  const SYSTEM_APP_RELEASE_NOTES = "日報編輯開放補勾 CRM 商機與進行中案件並加入防重複提醒、背景上傳佇列持久化防鎖屏洗白、iPhone 觸控與防放大優化，並修復雲端試算表日期格式與刪除備份分頁相容問題";
+  const SYSTEM_APP_VERSION = "v1.5.12";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-16 10:05:00";
+  const SYSTEM_APP_RELEASE_NOTES = "日報表單行動方案與產業別選項完全對齊舊系統，並移除建立進行中專案案件卡片中與 CRM 商機重複之 4 個欄位改採單一來源共用";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -11544,10 +11544,6 @@ document.addEventListener("DOMContentLoaded", () => {
     checkCreateDeal.addEventListener("change", (e) => {
       if (e.target.checked) {
         bodyDealToggle.classList.add("expanded");
-        const futureDate = new Date();
-        futureDate.setDate(futureDate.getDate() + 30);
-        const estDealDateEl = document.getElementById("inputEstDealDate");
-        if (estDealDateEl) estDealDateEl.value = formatYmdDashLocal(futureDate);
       } else {
         bodyDealToggle.classList.remove("expanded");
       }
@@ -12079,7 +12075,7 @@ document.addEventListener("DOMContentLoaded", () => {
       setEditSelectOrInput("inputIndustry", editRecord.industry_type);
       setEditSelectOrInput("inputProductSeries", editRecord.product_series);
       setEditSelectOrInput("inputEstQuarter", editRecord.expected_month || editRecord.est_quarter);
-      setEditSelectOrInput("inputCrmCompBrand", editRecord.comp_brand);
+      setEditSelectOrInput("selectCrmCompBrand", editRecord.comp_brand);
       if (Number(editRecord.estimated_amount_wan) > 0) {
         setEditSelectOrInput("inputEstScale", String(editRecord.estimated_amount_wan));
       }
@@ -13962,13 +13958,13 @@ document.addEventListener("DOMContentLoaded", () => {
         project_name: document.getElementById("inputProjectName")?.value.trim(),
         end_user_name: document.getElementById("inputEndUserName")?.value.trim() || "",
         end_user_industry: document.getElementById("inputEndUserIndustry")?.value.trim() || "",
-        comp_brand_deal: document.getElementById("inputCompBrand")?.value,
-        comp_channel_deal: document.getElementById("inputCompChannel")?.value.trim(),
+        comp_brand_deal: crmCompBrandVal,
+        comp_channel_deal: crmCompChannelVal === "無" ? "" : crmCompChannelVal,
         shihlin_usage_prod: document.getElementById("inputShihlinUsageProd")?.value.trim() || "",
         shihlin_annual_wan: shihlinWanRaw !== "" ? (parseFloat(shihlinWanRaw) || 0) : "",
         comp_annual_wan: compWanRaw !== "" ? (parseFloat(compWanRaw) || 0) : "",
-        est_deal_date: document.getElementById("inputEstDealDate")?.value,
-        est_amount: parseWanInputToYuan(document.getElementById("inputEstDealAmount")?.value)
+        est_deal_date: estQuarterVal,
+        est_amount: parseWanInputToYuan(estScaleWan)
       };
 
       if (payload.create_deal && !payload.project_name) {
@@ -32360,8 +32356,36 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-16）｜修復共用日報表寫入相容與備份隔離、開放日報編輯補勾 CRM、背景佇列持久化與 iPhone 易用性優化</span>
-        <span class="help-changelog-tag">最新版本・跨系統試算表零衝突、斷線不丟失與 iOS 優化</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-16）｜日報行動方案與產業別選項完全對齊舊系統，並移除專案案件重複欄位</span>
+        <span class="help-changelog-tag">最新版本・跨系統選項一致、消除重複輸入負擔</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>欄位名稱與下拉選項對齊舊 OGSM 系統</strong>：先前日報彈窗寫作「拜訪形式」且有 7 個選項，「產業類別」也有簡短文字與額外名稱差異；本次改為與舊系統完全一致的「行動方案」（僅「出差到客戶端拜訪」與「電話聯繫 &amp; 報價事宜 &amp; 其他」2 項）與「產業別」（6 項完整字樣），確保多系統共用試算表時選項 100% 吻合。<br>
+          2. <strong>移除建立進行中專案案件卡片中之重複欄位</strong>：「同時建立進行中專案案件」原本與上方 CRM 商機重複填寫主要競爭品牌、競爭通路、預計產出／成案時間與預估金額；本次精簡移除這 4 個重複欄位並直接共用 CRM 卡片輸入值。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：於 <code>#modalDailyReportForm</code> 將「拜訪形式」正名為「行動方案」（精簡為 2 選項）、「產業類別」正名為「產業別」（對齊 6 選項完整字串）；於 <code>#bodyDealToggle</code> 移除 <code>#inputCompBrand</code>、<code>#inputCompChannel</code>、<code>#inputEstDealDate</code>、<code>#inputEstDealAmount</code> 等 4 個重複欄位；更新資源版號為 <code>?v=20261216_v1_5_12</code>。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.5.12</code>；調整 <code>checkCreateDeal</code> 展開事件、修正 <code>openDailyReportModal</code> 編輯回填 <code>selectCrmCompBrand</code>，並於 <code>dailyReportForm</code> 送出組裝 <code>payload</code> 時讓專案案件之品牌、通路、預計日期與金額共用 CRM 單一來源；新增本版次交接履歷。<br>
+          3. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.5.12</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>歷史紀錄向下相容</strong>：編輯過往儲存舊字樣（例如「實地拜訪」）之日報時，<code>openDailyReportModal</code> 仍會自動臨時補入該選項避免欄位空白遺失；<code>cloud_gateway.gs</code> 後端寫入機制維持不變無須重部署。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 建立專案案件的競爭品牌、競爭通路、預計開立／產出時間與預估金額已改與上方 CRM 區塊 <code>#selectCrmCompBrand</code>、<code>#selectCrmCompChannel</code>、<code>#inputEstQuarter</code>、<code>#inputEstScale</code> 共用，日後若需調整請於 CRM 區塊統一維護。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.5.11（2026-12-16）｜修復共用日報表寫入相容與備份隔離、開放日報編輯補勾 CRM、背景佇列持久化與 iPhone 易用性優化</span>
+        <span class="help-changelog-tag">跨系統試算表零衝突、斷線不丟失與 iOS 優化</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

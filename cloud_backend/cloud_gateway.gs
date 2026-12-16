@@ -3735,9 +3735,12 @@ function handleSaveOgsmDailyReport(auth, req) {
     var isTestMode = isOgsmTestModeEnabled(props);
     var opened = openConfiguredSpreadsheetByPropOrName(props, "REPORT_SHEET_ID", REPORT_DEFAULT_FILENAME);
     var sheet = findOgsmUserSheet(opened.ss, targetSales, isTestMode, true);
-    ensureOgsmSheetHeaders(sheet);
+    if (sheet.getLastRow() === 0) {
+      ensureOgsmSheetHeaders(sheet);
+    }
 
-    var lastRow = sheet.getLastRow();
+    var rowMeta = findLastValidOgsmDataRowGas_(sheet);
+    var lastRow = rowMeta.lastValidRow;
     if (lastRow > 1) {
       var checkCount = Math.min(10, lastRow - 1);
       var recentRows = sheet.getRange(lastRow - checkCount + 1, 1, checkCount, 8).getValues();
@@ -3748,7 +3751,7 @@ function handleSaveOgsmDailyReport(auth, req) {
         var rrCust = String(rr[3] || "").replace(/^'/, "").trim();
         var rrCont = String(rr[5] || "").replace(/^'/, "").trim();
         var rrRes = String(rr[6] || "").replace(/^'/, "").trim();
-        var rrTimeMs = rr[7] instanceof Date ? rr[7].getTime() : new Date(String(rr[7] || "").replace(/-/g, "/")).getTime();
+        var rrTimeMs = rr[7] instanceof Date ? rr[7].getTime() : new Date(String(rr[7] || "").replace(/^'/, "").replace(/-/g, "/")).getTime();
         if (rrDate === reportDate && rrCust === customerName && rrCont === contentSummary && rrRes === actualResult) {
           if (!isNaN(rrTimeMs) && Math.abs(nowMs - rrTimeMs) <= 60000) {
             return createJsonOutput({
@@ -3766,17 +3769,18 @@ function handleSaveOgsmDailyReport(auth, req) {
 
     var weekday = getTwWeekdayLabelGas(reportDate);
     var updatedAt = Utilities.formatDate(new Date(), "Asia/Taipei", "yyyy-MM-dd HH:mm:ss");
-    var itemIndex = Math.max(1, lastRow);
+    var itemIndex = rowMeta.nextItemNo;
+    var targetRow = Math.max(2, lastRow + 1);
 
     var newRow = [
       itemIndex,
-      reportDate,
+      toOgsmPlainTextStringGas_(reportDate),
       weekday,
       sanitizeSheetCellValue(customerName),
       sanitizeSheetCellValue(clientType),
       sanitizeSheetCellValue(contentSummary),
       sanitizeSheetCellValue(actualResult),
-      updatedAt,
+      toOgsmPlainTextStringGas_(updatedAt),
       sanitizeSheetCellValue(clientOwner),
       sanitizeSheetCellValue(industryType),
       sanitizeSheetCellValue(channel),
@@ -3784,19 +3788,19 @@ function handleSaveOgsmDailyReport(auth, req) {
       sanitizeSheetCellValue(actionPlan),
       sanitizeSheetCellValue(isLostRetrieved),
       sanitizeSheetCellValue(productSeries),
-      sanitizeSheetCellValue(expectedMonth),
+      expectedMonth ? toOgsmPlainTextStringGas_(expectedMonth) : "",
       sanitizeSheetCellValue(compBrand),
       amtWan,
       sanitizeSheetCellValue(dependencies),
       ""
     ];
 
-    sheet.appendRow(newRow);
+    writeOgsmRowCompatibleGas_(sheet, targetRow, newRow);
 
     return createJsonOutput({
       status: "ok",
       deduplicated: false,
-      row_index: sheet.getLastRow(),
+      row_index: targetRow,
       sheet_name: sheet.getName(),
       is_test_mode: isTestMode,
       updated_at: updatedAt,
@@ -3825,17 +3829,45 @@ function extractOriginalStatusFromVoidedGas(rawStatus) {
   return s.slice(idx + 5).trim();
 }
 
-function ensureOgsmTrashBackupSheetGas_(ss, isTestMode) {
-  var sheetName = isTestMode ? "測試_日報刪除備份" : "日報刪除備份";
-  var sheet = ss.getSheetByName(sheetName);
-  if (!sheet) {
-    sheet = ss.insertSheet(sheetName);
-    var headers = ["刪除時間", "操作業務", "原分頁名稱", "原列號", "還原狀態"].concat(OGSM_SHEET_HEADERS);
-    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-    sheet.setFrozenRows(1);
-    try { sheet.hideSheet(); } catch (e) {}
+function toOgsmPlainTextStringGas_(val) {
+  var s = String(val === null || val === undefined ? "" : val).replace(/^'+/, "").trim();
+  if (!s) return "";
+  return "'" + s;
+}
+
+function findLastValidOgsmDataRowGas_(sheet) {
+  if (!sheet) return { lastValidRow: 0, nextItemNo: 1 };
+  var maxRow = sheet.getLastRow();
+  if (maxRow < 1) return { lastValidRow: 0, nextItemNo: 1 };
+  var vals = sheet.getRange(1, 1, maxRow, 4).getValues();
+  var lastValidRow = 1;
+  for (var r = vals.length - 1; r >= 1; r--) {
+    var bStr = formatTwYmdDashGas(vals[r][1]) || String(vals[r][1] || "").replace(/^'+/, "").trim();
+    var dStr = String(vals[r][3] || "").replace(/^'+/, "").trim();
+    if (bStr || dStr) {
+      lastValidRow = r + 1;
+      break;
+    }
   }
-  return sheet;
+  var nextItemNo = 1;
+  if (lastValidRow >= 2) {
+    var prevNo = parseInt(String(vals[lastValidRow - 1][0] || "").replace(/^'+/, "").trim(), 10);
+    nextItemNo = (!isNaN(prevNo) && isFinite(prevNo) && prevNo > 0) ? (prevNo + 1) : lastValidRow;
+  }
+  return { lastValidRow: lastValidRow, nextItemNo: nextItemNo };
+}
+
+function getOgsmTrashDriveFileNameGas_(salesName, isTestMode) {
+  var cleanSales = String(salesName || "").replace(/[\\/:*?"<>|\s]+/g, "_").trim();
+  return (isTestMode ? "ogsm_trash_test_" : "ogsm_trash_") + cleanSales + ".json";
+}
+
+function writeOgsmRowCompatibleGas_(sheet, targetRow, row20) {
+  if (!sheet || targetRow < 1) return;
+  var existingCols = sheet.getLastColumn();
+  var writeLen = existingCols >= 8 ? Math.min(row20.length, existingCols) : row20.length;
+  var sliced = row20.slice(0, writeLen);
+  sheet.getRange(targetRow, 1, 1, writeLen).setValues([sliced]);
 }
 
 function findMatchingOgsmRowGas_(sheet, expectedRowIndex, origDate, origCust, origUpdatedAt) {
@@ -4235,7 +4267,10 @@ function handleUpdateOgsmDailyReport(auth, req) {
       });
     }
 
-    var existing = sheet.getRange(matchedRow, 1, 1, 20).getValues()[0];
+    var readCols = Math.min(20, Math.max(8, sheet.getLastColumn()));
+    var existingRaw = sheet.getRange(matchedRow, 1, 1, readCols).getValues()[0];
+    var existing = existingRaw.slice(0, 20);
+    while (existing.length < 20) existing.push("");
     var weekday = getTwWeekdayLabelGas(reportDate);
     var updatedAt = Utilities.formatDate(new Date(), "Asia/Taipei", "yyyy-MM-dd HH:mm:ss");
     var clientType = String(req.client_type || "").trim();
@@ -4260,13 +4295,13 @@ function handleUpdateOgsmDailyReport(auth, req) {
 
     var updatedRow = [
       existing[0] || (matchedRow - 1),
-      reportDate,
+      toOgsmPlainTextStringGas_(reportDate),
       weekday,
       sanitizeSheetCellValue(customerName),
       sanitizeSheetCellValue(clientType),
       sanitizeSheetCellValue(contentSummary),
       sanitizeSheetCellValue(actualResult),
-      updatedAt,
+      toOgsmPlainTextStringGas_(updatedAt),
       sanitizeSheetCellValue(clientOwner),
       sanitizeSheetCellValue(industryType),
       sanitizeSheetCellValue(channel),
@@ -4274,14 +4309,14 @@ function handleUpdateOgsmDailyReport(auth, req) {
       sanitizeSheetCellValue(actionPlan),
       sanitizeSheetCellValue(isLostRetrieved),
       sanitizeSheetCellValue(productSeries),
-      sanitizeSheetCellValue(expectedMonth),
+      expectedMonth ? toOgsmPlainTextStringGas_(expectedMonth) : "",
       sanitizeSheetCellValue(compBrand),
       amtWan,
       sanitizeSheetCellValue(dependencies),
       existing[19] || ""
     ];
 
-    sheet.getRange(matchedRow, 1, 1, 20).setValues([updatedRow]);
+    writeOgsmRowCompatibleGas_(sheet, matchedRow, updatedRow);
 
     return createJsonOutput({
       status: "ok",
@@ -4298,7 +4333,7 @@ function handleUpdateOgsmDailyReport(auth, req) {
 }
 
 /**
- * 刪除個人《業務日報表_資料庫》指定列（先備份寫入隱藏分頁「日報刪除備份」，再刪除原列）
+ * 刪除個人《業務日報表_資料庫》指定列（改備份至本系統 Google 硬碟個人 JSON 隔離檔，絕不污染共用日報活頁簿）
  */
 function handleDeleteOgsmDailyReport(auth, req) {
   var reqSales = String((req && req.target_sales) || "").trim();
@@ -4339,26 +4374,39 @@ function handleDeleteOgsmDailyReport(auth, req) {
       });
     }
 
-    var rowValues = sheet.getRange(matchedRow, 1, 1, 20).getValues()[0];
-    var backupSheet = ensureOgsmTrashBackupSheetGas_(opened.ss, isTestMode);
+    var readCols = Math.min(20, Math.max(8, sheet.getLastColumn()));
+    var rowRaw = sheet.getRange(matchedRow, 1, 1, readCols).getValues()[0];
+    var normRow20 = rowRaw.slice(0, 20);
+    while (normRow20.length < 20) normRow20.push("");
     var deletedAt = Utilities.formatDate(new Date(), "Asia/Taipei", "yyyy-MM-dd HH:mm:ss");
-    var normRow20 = rowValues.slice(0, 20);
-    normRow20[1] = formatTwYmdDashGas(normRow20[1]) || String(normRow20[1] || "");
-    normRow20[7] = formatTwDateTimeGas(normRow20[7]) || String(normRow20[7] || "");
+    normRow20[1] = formatTwYmdDashGas(normRow20[1]) || String(normRow20[1] || "").replace(/^'+/, "");
+    normRow20[7] = formatTwDateTimeGas(normRow20[7]) || String(normRow20[7] || "").replace(/^'+/, "");
     for (var ci = 0; ci < 20; ci++) {
       if (typeof normRow20[ci] === "string") {
-        normRow20[ci] = sanitizeSheetCellValue(normRow20[ci].replace(/^'/, ""));
+        normRow20[ci] = normRow20[ci].replace(/^'+/, "");
       }
     }
 
-    var backupRow = [
-      deletedAt,
-      sanitizeSheetCellValue(targetSales),
-      sanitizeSheetCellValue(sheet.getName()),
-      matchedRow,
-      "未還原"
-    ].concat(normRow20);
-    backupSheet.appendRow(backupRow);
+    var folders = ensureCloudFolderStructure();
+    var trashFileName = getOgsmTrashDriveFileNameGas_(targetSales, isTestMode);
+    var trashList = readJsonFileInFolder(folders.salesFolder, trashFileName, []);
+    if (!Array.isArray(trashList)) trashList = [];
+
+    var trashId = "ogsm_" + new Date().getTime() + "_" + matchedRow;
+    trashList.unshift({
+      trash_id: trashId,
+      deleted_at: deletedAt,
+      sales_name: targetSales,
+      source_sheet: sheet.getName(),
+      orig_row_index: matchedRow,
+      restored: false,
+      restored_at: "",
+      row20: normRow20
+    });
+    if (trashList.length > 200) {
+      trashList = trashList.slice(0, 200);
+    }
+    writeJsonFileInFolder(folders.salesFolder, trashFileName, trashList);
 
     sheet.deleteRow(matchedRow);
 
@@ -4366,7 +4414,8 @@ function handleDeleteOgsmDailyReport(auth, req) {
       status: "ok",
       mode: "delete",
       row_index: matchedRow,
-      backup_sheet: backupSheet.getName(),
+      trash_id: trashId,
+      backup_location: trashFileName,
       deleted_at: deletedAt,
       is_test_mode: isTestMode,
       msg: "已備份並刪除該筆雲端日報（可隨時於刪除還原救回）"
@@ -4377,50 +4426,89 @@ function handleDeleteOgsmDailyReport(auth, req) {
 }
 
 /**
- * 查詢「日報刪除備份」中屬於登入者本人的可還原日報清單
+ * 查詢屬於登入者本人的可還原日報清單（優先讀取雲端硬碟個人 JSON 備份，並唯讀向下相容舊備份分頁）
  */
 function handleGetDeletedOgsmDailyReports(auth, req) {
   var props = PropertiesService.getScriptProperties();
   var isTestMode = isOgsmTestModeEnabled(props);
-  var opened = openConfiguredSpreadsheetByPropOrName(props, "REPORT_SHEET_ID", REPORT_DEFAULT_FILENAME);
-  var sheetName = isTestMode ? "測試_日報刪除備份" : "日報刪除備份";
-  var backupSheet = opened.ss.getSheetByName(sheetName);
-  if (!backupSheet || backupSheet.getLastRow() < 2) {
-    return createJsonOutput({ status: "ok", is_test_mode: isTestMode, count: 0, records: [] });
+  var records = [];
+
+  var folders = ensureCloudFolderStructure();
+  var trashFileName = getOgsmTrashDriveFileNameGas_(auth.salesName, isTestMode);
+  var driveList = readJsonFileInFolder(folders.salesFolder, trashFileName, []);
+  if (Array.isArray(driveList)) {
+    for (var di = 0; di < driveList.length; di++) {
+      var item = driveList[di];
+      if (!item || item.restored) continue;
+      var row20 = Array.isArray(item.row20) ? item.row20 : [];
+      var dYmd = formatTwYmdDashGas(row20[1]);
+      var dCust = String(row20[3] || "").replace(/^'+/, "").trim();
+      if (!dYmd && !dCust) continue;
+      records.push({
+        source: "google_ogsm_trash_drive",
+        trash_id: String(item.trash_id || ""),
+        trash_row_index: 0,
+        deleted_at: String(item.deleted_at || "").trim(),
+        sales_name: auth.salesName,
+        source_sheet: String(item.source_sheet || "").trim(),
+        orig_row_index: Number(item.orig_row_index) || 0,
+        report_date: dYmd,
+        weekday: String(row20[2] || "").replace(/^'+/, "").trim(),
+        customer_name: dCust,
+        client_type: String(row20[4] || "").replace(/^'+/, "").trim(),
+        content_summary: String(row20[5] || "").replace(/^'+/, "").trim(),
+        actual_result: String(row20[6] || "").replace(/^'+/, "").trim(),
+        updated_at: formatTwDateTimeGas(row20[7]),
+        visit_type: String(row20[12] || "").replace(/^'+/, "").trim() || "實地拜訪",
+        product_series: String(row20[14] || "").replace(/^'+/, "").trim(),
+        expected_month: String(row20[15] || "").replace(/^'+/, "").trim()
+      });
+      if (records.length >= 100) break;
+    }
   }
 
-  var data = backupSheet.getDataRange().getValues();
-  var records = [];
-  for (var r = data.length - 1; r >= 1; r--) {
-    var row = data[r];
-    var owner = String(row[1] || "").replace(/^'/, "").trim();
-    var restoreState = String(row[4] || "").replace(/^'/, "").trim();
-    if (owner !== auth.salesName) continue;
-    if (restoreState.indexOf("已還原") === 0) continue;
+  // 唯讀向下相容：若先前曾建立舊版試算表隱藏備份分頁且尚未清除，一併讀出供還原，絕不新建
+  if (records.length < 100) {
+    try {
+      var opened = openConfiguredSpreadsheetByPropOrName(props, "REPORT_SHEET_ID", REPORT_DEFAULT_FILENAME);
+      var legacySheetName = isTestMode ? "測試_日報刪除備份" : "日報刪除備份";
+      var backupSheet = opened.ss.getSheetByName(legacySheetName);
+      if (backupSheet && backupSheet.getLastRow() >= 2) {
+        var data = backupSheet.getDataRange().getValues();
+        for (var r = data.length - 1; r >= 1; r--) {
+          var row = data[r];
+          var owner = String(row[1] || "").replace(/^'+/, "").trim();
+          var restoreState = String(row[4] || "").replace(/^'+/, "").trim();
+          if (owner !== auth.salesName) continue;
+          if (restoreState.indexOf("已還原") === 0) continue;
 
-    var ymd = formatTwYmdDashGas(row[6]);
-    var cust = String(row[8] || "").replace(/^'/, "").trim();
-    if (!ymd && !cust) continue;
+          var ymd = formatTwYmdDashGas(row[6]);
+          var cust = String(row[8] || "").replace(/^'+/, "").trim();
+          if (!ymd && !cust) continue;
 
-    records.push({
-      source: "google_ogsm_trash",
-      trash_row_index: r + 1,
-      deleted_at: formatTwDateTimeGas(row[0]),
-      sales_name: auth.salesName,
-      source_sheet: String(row[2] || "").replace(/^'/, "").trim(),
-      orig_row_index: Number(row[3]) || 0,
-      report_date: ymd,
-      weekday: String(row[7] || "").replace(/^'/, "").trim(),
-      customer_name: cust,
-      client_type: String(row[9] || "").replace(/^'/, "").trim(),
-      content_summary: String(row[10] || "").replace(/^'/, "").trim(),
-      actual_result: String(row[11] || "").replace(/^'/, "").trim(),
-      updated_at: formatTwDateTimeGas(row[12]),
-      visit_type: String(row[17] || "").replace(/^'/, "").trim() || "實地拜訪",
-      product_series: String(row[19] || "").replace(/^'/, "").trim(),
-      expected_month: String(row[20] || "").replace(/^'/, "").trim()
-    });
-    if (records.length >= 100) break;
+          records.push({
+            source: "google_ogsm_trash",
+            trash_id: "",
+            trash_row_index: r + 1,
+            deleted_at: formatTwDateTimeGas(row[0]),
+            sales_name: auth.salesName,
+            source_sheet: String(row[2] || "").replace(/^'+/, "").trim(),
+            orig_row_index: Number(row[3]) || 0,
+            report_date: ymd,
+            weekday: String(row[7] || "").replace(/^'+/, "").trim(),
+            customer_name: cust,
+            client_type: String(row[9] || "").replace(/^'+/, "").trim(),
+            content_summary: String(row[10] || "").replace(/^'+/, "").trim(),
+            actual_result: String(row[11] || "").replace(/^'+/, "").trim(),
+            updated_at: formatTwDateTimeGas(row[12]),
+            visit_type: String(row[17] || "").replace(/^'+/, "").trim() || "實地拜訪",
+            product_series: String(row[19] || "").replace(/^'+/, "").trim(),
+            expected_month: String(row[20] || "").replace(/^'+/, "").trim()
+          });
+          if (records.length >= 100) break;
+        }
+      }
+    } catch (legacyErr) {}
   }
 
   return createJsonOutput({
@@ -4432,14 +4520,15 @@ function handleGetDeletedOgsmDailyReports(auth, req) {
 }
 
 /**
- * 從「日報刪除備份」一鍵還原該筆日報回個人《業務日報表_資料庫》
+ * 一鍵還原已刪除之本人日報回個人《業務日報表_資料庫》（支援雲端硬碟 JSON 與舊備份分頁）
  */
 function handleRestoreOgsmDailyReport(auth, req) {
+  var trashId = String((req && req.trash_id) || "").trim();
   var trashRowIndex = parseInt((req && req.trash_row_index) || "0", 10) || 0;
   var origDate = formatTwYmdDashGas((req && req.report_date) || "");
   var origCust = String((req && req.customer_name) || "").trim();
-  if (trashRowIndex < 2) {
-    return createJsonOutput({ status: "error", code: 400, msg: "無效的還原列編號。" });
+  if (!trashId && trashRowIndex < 2) {
+    return createJsonOutput({ status: "error", code: 400, msg: "無效的還原識別參數。" });
   }
 
   var lock = LockService.getScriptLock();
@@ -4451,6 +4540,67 @@ function handleRestoreOgsmDailyReport(auth, req) {
     var props = PropertiesService.getScriptProperties();
     var isTestMode = isOgsmTestModeEnabled(props);
     var opened = openConfiguredSpreadsheetByPropOrName(props, "REPORT_SHEET_ID", REPORT_DEFAULT_FILENAME);
+    var nowStr = Utilities.formatDate(new Date(), "Asia/Taipei", "yyyy-MM-dd HH:mm:ss");
+
+    if (trashId) {
+      var folders = ensureCloudFolderStructure();
+      var trashFileName = getOgsmTrashDriveFileNameGas_(auth.salesName, isTestMode);
+      var trashList = readJsonFileInFolder(folders.salesFolder, trashFileName, []);
+      if (!Array.isArray(trashList)) trashList = [];
+
+      var foundIdx = -1;
+      for (var ti = 0; ti < trashList.length; ti++) {
+        if (trashList[ti] && String(trashList[ti].trash_id || "") === trashId) {
+          foundIdx = ti;
+          break;
+        }
+      }
+      if (foundIdx === -1) {
+        return createJsonOutput({ status: "error", code: 404, msg: "找不到該筆雲端硬碟備份紀錄。" });
+      }
+      var targetItem = trashList[foundIdx];
+      if (targetItem.restored) {
+        return createJsonOutput({ status: "ok", already_restored: true, msg: "該筆日報先前已還原。" });
+      }
+
+      var rawRow20 = Array.isArray(targetItem.row20) ? targetItem.row20.slice(0, 20) : [];
+      while (rawRow20.length < 20) rawRow20.push("");
+      var bDateDrive = formatTwYmdDashGas(rawRow20[1]) || origDate;
+      var userSheetDrive = findOgsmUserSheet(opened.ss, auth.salesName, isTestMode, true);
+      if (userSheetDrive.getLastRow() === 0) {
+        ensureOgsmSheetHeaders(userSheetDrive);
+      }
+      var driveRowMeta = findLastValidOgsmDataRowGas_(userSheetDrive);
+      var driveTargetRow = Math.max(2, driveRowMeta.lastValidRow + 1);
+      rawRow20[0] = driveRowMeta.nextItemNo;
+      rawRow20[1] = toOgsmPlainTextStringGas_(bDateDrive);
+      rawRow20[2] = String(rawRow20[2] || "").replace(/^'+/, "").trim() || getTwWeekdayLabelGas(bDateDrive);
+      rawRow20[7] = toOgsmPlainTextStringGas_(nowStr);
+      for (var dci = 3; dci < 20; dci++) {
+        if (dci === 7 || dci === 17) continue;
+        if (dci === 15) {
+          var dExp = String(rawRow20[15] || "").replace(/^'+/, "").trim();
+          rawRow20[15] = dExp ? toOgsmPlainTextStringGas_(dExp) : "";
+          continue;
+        }
+        rawRow20[dci] = sanitizeSheetCellValue(String(rawRow20[dci] || "").replace(/^'+/, ""));
+      }
+      writeOgsmRowCompatibleGas_(userSheetDrive, driveTargetRow, rawRow20);
+
+      targetItem.restored = true;
+      targetItem.restored_at = nowStr;
+      writeJsonFileInFolder(folders.salesFolder, trashFileName, trashList);
+
+      return createJsonOutput({
+        status: "ok",
+        mode: "restore",
+        restored_row_index: driveTargetRow,
+        sheet_name: userSheetDrive.getName(),
+        is_test_mode: isTestMode,
+        msg: "已成功還原該筆日報至您的雲端日報表"
+      });
+    }
+
     var sheetName = isTestMode ? "測試_日報刪除備份" : "日報刪除備份";
     var backupSheet = opened.ss.getSheetByName(sheetName);
     if (!backupSheet || trashRowIndex > backupSheet.getLastRow()) {
@@ -4458,10 +4608,10 @@ function handleRestoreOgsmDailyReport(auth, req) {
     }
 
     var backupRow = backupSheet.getRange(trashRowIndex, 1, 1, 25).getValues()[0];
-    var owner = String(backupRow[1] || "").replace(/^'/, "").trim();
-    var restoreState = String(backupRow[4] || "").replace(/^'/, "").trim();
+    var owner = String(backupRow[1] || "").replace(/^'+/, "").trim();
+    var restoreState = String(backupRow[4] || "").replace(/^'+/, "").trim();
     var bDate = formatTwYmdDashGas(backupRow[6]);
-    var bCust = String(backupRow[8] || "").replace(/^'/, "").trim();
+    var bCust = String(backupRow[8] || "").replace(/^'+/, "").trim();
 
     if (owner !== auth.salesName) {
       return createJsonOutput({ status: "error", code: 403, msg: "[權限拒絕] 僅限還原自己的日報備份紀錄。" });
@@ -4474,25 +4624,33 @@ function handleRestoreOgsmDailyReport(auth, req) {
     }
 
     var userSheet = findOgsmUserSheet(opened.ss, auth.salesName, isTestMode, true);
-    ensureOgsmSheetHeaders(userSheet);
+    if (userSheet.getLastRow() === 0) {
+      ensureOgsmSheetHeaders(userSheet);
+    }
+    var rowMeta = findLastValidOgsmDataRowGas_(userSheet);
+    var targetRow = Math.max(2, rowMeta.lastValidRow + 1);
     var restoredCols = backupRow.slice(5, 25);
-    restoredCols[0] = Math.max(1, userSheet.getLastRow());
-    restoredCols[1] = bDate || formatTwYmdDashGas(restoredCols[1]);
-    restoredCols[2] = String(restoredCols[2] || "").replace(/^'/, "").trim() || getTwWeekdayLabelGas(restoredCols[1]);
-    restoredCols[7] = Utilities.formatDate(new Date(), "Asia/Taipei", "yyyy-MM-dd HH:mm:ss");
+    restoredCols[0] = rowMeta.nextItemNo;
+    restoredCols[1] = toOgsmPlainTextStringGas_(bDate || formatTwYmdDashGas(restoredCols[1]));
+    restoredCols[2] = String(restoredCols[2] || "").replace(/^'+/, "").trim() || getTwWeekdayLabelGas(bDate);
+    restoredCols[7] = toOgsmPlainTextStringGas_(nowStr);
     for (var ci = 3; ci < 20; ci++) {
       if (ci === 7 || ci === 17) continue;
-      restoredCols[ci] = sanitizeSheetCellValue(String(restoredCols[ci] || "").replace(/^'/, ""));
+      if (ci === 15) {
+        var expM = String(restoredCols[15] || "").replace(/^'+/, "").trim();
+        restoredCols[15] = expM ? toOgsmPlainTextStringGas_(expM) : "";
+        continue;
+      }
+      restoredCols[ci] = sanitizeSheetCellValue(String(restoredCols[ci] || "").replace(/^'+/, ""));
     }
-    userSheet.appendRow(restoredCols);
+    writeOgsmRowCompatibleGas_(userSheet, targetRow, restoredCols);
 
-    var nowStr = Utilities.formatDate(new Date(), "Asia/Taipei", "yyyy-MM-dd HH:mm:ss");
     backupSheet.getRange(trashRowIndex, 5).setValue("已還原 " + nowStr);
 
     return createJsonOutput({
       status: "ok",
       mode: "restore",
-      restored_row_index: userSheet.getLastRow(),
+      restored_row_index: targetRow,
       sheet_name: userSheet.getName(),
       is_test_mode: isTestMode,
       msg: "已成功還原該筆日報至您的雲端日報表"

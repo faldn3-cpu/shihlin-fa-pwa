@@ -17495,3 +17495,77 @@ html[data-theme="dark"] .global-cloud-sync-banner,
     bottom: 184px;
   }
 }
+
+/* 日報編輯模式補勾 CRM／案件提示框 (v1.5.11) */
+.daily-edit-funnel-hint {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  border: 1px solid rgba(0, 103, 192, 0.28);
+  background: rgba(0, 103, 192, 0.06);
+  color: var(--text-primary, #1f2328);
+}
+
+.daily-edit-funnel-hint.hidden {
+  display: none !important;
+}
+
+.daily-edit-funnel-hint.is-warn {
+  border-color: rgba(217, 119, 6, 0.42);
+  background: rgba(245, 158, 11, 0.1);
+  color: #92400e;
+  font-weight: 600;
+}
+
+html[data-theme="dark"] .daily-edit-funnel-hint,
+[data-theme="dark"] .daily-edit-funnel-hint {
+  border-color: rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.1);
+  color: var(--text-primary, #f3f4f6);
+}
+
+html[data-theme="dark"] .daily-edit-funnel-hint.is-warn,
+[data-theme="dark"] .daily-edit-funnel-hint.is-warn {
+  border-color: rgba(251, 191, 36, 0.42);
+  background: rgba(245, 158, 11, 0.15);
+  color: #fcd34d;
+}
+
+/* Apple iPhone（iOS Safari / PWA）優先防自動放大與安全區觸控優化 (v1.5.11) */
+@media (max-width: 767px) {
+  .form-control,
+  .daily-customer-combo-wrap input,
+  .daily-report-modal-dialog input[type="text"],
+  .daily-report-modal-dialog input[type="number"],
+  .daily-report-modal-dialog input[type="date"],
+  .daily-report-modal-dialog input[type="email"],
+  .daily-report-modal-dialog input[type="tel"],
+  .daily-report-modal-dialog select,
+  .daily-report-modal-dialog textarea {
+    font-size: 16px !important;
+  }
+
+  .fluent-modal-dialog,
+  .daily-report-modal-dialog {
+    max-height: calc(100vh - 20px);
+    max-height: calc(100dvh - 20px);
+  }
+
+  .fluent-modal-body {
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .daily-report-modal-actions {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .pyside-completer-item {
+    min-height: 44px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+}

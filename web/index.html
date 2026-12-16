@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261215_v1_5_10" />
+  <link rel="stylesheet" href="css/style.css?v=20261215_v1_5_11" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -5021,7 +5021,7 @@
                 <option value="(D-A) 經銷A級">(D-A) 經銷A級</option>
                 <option value="(D-B) 經銷B級">(D-B) 經銷B級</option>
                 <option value="(D-C) 經銷C級">(D-C) 經銷C級</option>
-                <option value="其他">其他</option>
+                <option value="(O) 其它">(O) 其它</option>
               </select>
             </div>
 
@@ -5072,6 +5072,7 @@
           </div>
 
           <div id="dailyReportFunnelToggles">
+            <div id="dailyEditFunnelHint" class="daily-edit-funnel-hint hidden"></div>
             <!-- 子卡片 1：產生新商機 (第二層 CRM 機會層) -->
           <div class="extension-card">
             <div class="extension-header" id="headerOppToggle">
@@ -5634,13 +5635,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261215_v1_5_10"></script>
+  <script src="js/app.js?v=20261215_v1_5_11"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261215_v1_5_10')
+        navigator.serviceWorker.register('./sw.js?v=20261215_v1_5_11')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

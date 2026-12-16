@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.5.10";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-15 17:10:00";
-  const SYSTEM_APP_RELEASE_NOTES = "建立全系統雲端背景自動重試（3次）、失敗常駐警示與隨時手動上傳總控中心，徹底修復報價單捨入位數與未上傳資料重整洗白問題";
+  const SYSTEM_APP_VERSION = "v1.5.11";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-16 09:45:00";
+  const SYSTEM_APP_RELEASE_NOTES = "日報編輯開放補勾 CRM 商機與進行中案件並加入防重複提醒、背景上傳佇列持久化防鎖屏洗白、iPhone 觸控與防放大優化，並修復雲端試算表日期格式與刪除備份分頁相容問題";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -2652,16 +2652,82 @@ document.addEventListener("DOMContentLoaded", () => {
         const arr = Array.isArray(store.daily_reports_by_sales[sName]) ? store.daily_reports_by_sales[sName] : [];
         const idx = arr.findIndex(x => Number(x?.id) === repId);
         if (idx === -1) return jsonResponse({ detail: "找不到本人日報紀錄" }, 404);
+        const nowStamp = new Date().toISOString().slice(0, 19).replace("T", " ");
+        const { create_opportunity: wantsOpp, create_deal: wantsDeal, ...patchFields } = bodyObj || {};
         const updated = {
           ...arr[idx],
-          ...(bodyObj || {}),
+          ...patchFields,
           id: arr[idx].id,
           sales_name: sName
         };
         arr[idx] = updated;
         store.daily_reports_by_sales[sName] = arr;
+
+        let oppId = null;
+        if (wantsOpp) {
+          if (!store.opportunities_by_sales) store.opportunities_by_sales = {};
+          if (!Array.isArray(store.opportunities_by_sales[sName])) store.opportunities_by_sales[sName] = [];
+          const existingOpp = store.opportunities_by_sales[sName].find(o => Number(o?.daily_report_id) === repId);
+          if (existingOpp) {
+            oppId = existingOpp.id;
+          } else {
+            const allOpps = Object.values(store.opportunities_by_sales).flat();
+            const newOpp = {
+              id: computeNextId(allOpps),
+              daily_report_id: repId,
+              sales_name: sName,
+              customer_id: updated.customer_id || null,
+              customer_name: String(updated.customer_name || "").trim(),
+              industry_type: String(patchFields.industry_type || "").trim(),
+              product_series: String(patchFields.product_series || "").trim(),
+              est_quarter: String(patchFields.est_quarter || "").trim(),
+              est_scale: Math.max(0, Number(patchFields.est_scale) || 0),
+              status: wantsDeal ? "已轉案件" : "挖掘中",
+              created_at: nowStamp
+            };
+            store.opportunities_by_sales[sName].unshift(newOpp);
+            oppId = newOpp.id;
+          }
+        }
+
+        let dealId = null;
+        if (wantsDeal) {
+          if (!store.deals_by_sales) store.deals_by_sales = {};
+          if (!Array.isArray(store.deals_by_sales[sName])) store.deals_by_sales[sName] = [];
+          const existingDeal = store.deals_by_sales[sName].find(
+            d => Number(d?.daily_report_id) === repId || (oppId && Number(d?.opportunity_id) === Number(oppId))
+          );
+          if (existingDeal) {
+            dealId = existingDeal.id;
+          } else {
+            const allDeals = Object.values(store.deals_by_sales).flat();
+            const newDeal = {
+              id: computeNextId(allDeals),
+              daily_report_id: repId,
+              opportunity_id: oppId,
+              sales_name: sName,
+              customer_id: updated.customer_id || null,
+              customer_name: String(updated.customer_name || "").trim(),
+              project_name: String(patchFields.project_name || "").trim(),
+              end_user_name: String(patchFields.end_user_name || "").trim(),
+              end_user_industry: String(patchFields.end_user_industry || patchFields.industry_type || "").trim(),
+              comp_brand: String(patchFields.comp_brand_deal || "").trim(),
+              comp_channel: String(patchFields.comp_channel_deal || "").trim(),
+              shihlin_usage_prod: String(patchFields.shihlin_usage_prod || "").trim(),
+              shihlin_annual_wan: patchFields.shihlin_annual_wan !== "" && patchFields.shihlin_annual_wan !== undefined ? Number(patchFields.shihlin_annual_wan) : "",
+              comp_annual_wan: patchFields.comp_annual_wan !== "" && patchFields.comp_annual_wan !== undefined ? Number(patchFields.comp_annual_wan) : "",
+              est_deal_date: String(patchFields.est_deal_date || "").trim(),
+              est_amount: Math.max(0, Number(patchFields.est_amount) || 0),
+              stage: "報價推進中",
+              created_at: nowStamp
+            };
+            store.deals_by_sales[sName].unshift(newDeal);
+            dealId = newDeal.id;
+          }
+        }
+
         persistLocalDelta(store);
-        return jsonResponse({ status: "success", report: updated });
+        return jsonResponse({ status: "success", report: updated, opportunity_id: oppId, deal_id: dealId });
       }
 
       if (/^\/api\/daily-reports\/(\d+)$/.test(pathname) && upperMethod === "DELETE") {
@@ -5564,14 +5630,36 @@ document.addEventListener("DOMContentLoaded", () => {
           const sum = String(r.content_summary || "").trim();
           return `${dt}||${cust}||${sum}`;
         };
+
+        // 保護本機尚未完成雲端背景上傳之新增／修改紀錄，絕不被舊雲端資料洗白
+        const pendingLocalRowSet = new Set();
+        const pendingLocalIdSet = new Set();
+        const crmSyncedByRow = new Set();
+        localArr.forEach(it => {
+          if (!it) return;
+          const crIdx = Number(it.cloud_row_index) || 0;
+          const lid = Number(it.id) || 0;
+          if (it.crm_synced && crIdx > 0) crmSyncedByRow.add(crIdx);
+          if (it._pending_cloud_sync === true) {
+            if (crIdx > 0) pendingLocalRowSet.add(crIdx);
+            if (lid > 0) pendingLocalIdSet.add(lid);
+          }
+        });
+
         const cloudSigs = new Set();
-        const normalizedCloud = cloudArr.map((c, idx) => {
+        const normalizedCloud = [];
+        cloudArr.forEach((c, idx) => {
           const sig = makeSig(c);
           if (sig) cloudSigs.add(sig);
-          return {
-            id: c.id || (100000 + (Number(c.cloud_row_index) || (idx + 1))),
+          const rowIdxNum = Number(c.cloud_row_index) || 0;
+          const normId = c.id || (100000 + (rowIdxNum || (idx + 1)));
+          if ((rowIdxNum > 0 && pendingLocalRowSet.has(rowIdxNum)) || (normId > 0 && pendingLocalIdSet.has(Number(normId)))) {
+            return;
+          }
+          normalizedCloud.push({
+            id: normId,
             source: "google_ogsm_sheet",
-            cloud_row_index: Number(c.cloud_row_index) || 0,
+            cloud_row_index: rowIdxNum,
             sales_name: sName,
             report_date: String(c.report_date || "").trim(),
             weekday: String(c.weekday || "").trim(),
@@ -5592,11 +5680,13 @@ document.addEventListener("DOMContentLoaded", () => {
             comp_brand: String(c.comp_brand || "").trim(),
             estimated_amount_wan: Number(c.estimated_amount_wan) || 0,
             dependencies: String(c.dependencies || "").trim(),
-            action_suggestion: String(c.action_suggestion || "").trim()
-          };
+            action_suggestion: String(c.action_suggestion || "").trim(),
+            crm_synced: Boolean(rowIdxNum > 0 && crmSyncedByRow.has(rowIdxNum))
+          });
         });
         const localOnlyUnsynced = localArr.filter(item => {
           if (!item) return false;
+          if (item._pending_cloud_sync === true) return true;
           if (item.source === "google_ogsm_sheet") return false;
           const sig = makeSig(item);
           return sig ? !cloudSigs.has(sig) : true;
@@ -10272,15 +10362,37 @@ document.addEventListener("DOMContentLoaded", () => {
     }).join("");
 
     listEl.querySelectorAll(".pyside-completer-item").forEach(el => {
-      el.addEventListener("mousedown", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
+      let touchStartY = null;
+      let touchMoved = false;
+      const chooseItem = () => {
         const idx = parseInt(el.getAttribute("data-daily-cust-idx"), 10);
         const chosen = dailyCustomerCompleterState.results[idx];
         if (chosen) {
           applyDailyCustomerSelection(chosen);
         }
         closeDailyCustomerCompleter();
+      };
+      el.addEventListener("touchstart", (e) => {
+        touchMoved = false;
+        touchStartY = e.touches && e.touches[0] ? e.touches[0].clientY : null;
+      }, { passive: true });
+      el.addEventListener("touchmove", (e) => {
+        if (touchStartY !== null && e.touches && e.touches[0]) {
+          if (Math.abs(e.touches[0].clientY - touchStartY) > 10) {
+            touchMoved = true;
+          }
+        }
+      }, { passive: true });
+      el.addEventListener("touchend", (e) => {
+        if (touchMoved) return;
+        e.preventDefault();
+        e.stopPropagation();
+        chooseItem();
+      });
+      el.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        chooseItem();
       });
     });
 
@@ -10480,9 +10592,13 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   if (btnDailyCustomerComboArrow) {
-    btnDailyCustomerComboArrow.addEventListener("mousedown", (e) => {
+    let lastArrowToggleTs = 0;
+    const toggleArrowDropdown = (e) => {
       e.preventDefault();
       e.stopPropagation();
+      const nowTs = Date.now();
+      if (nowTs - lastArrowToggleTs < 250) return;
+      lastArrowToggleTs = nowTs;
       if (dailyCustomerCompleterState.isOpen) {
         closeDailyCustomerCompleter();
         return;
@@ -10492,7 +10608,9 @@ document.addEventListener("DOMContentLoaded", () => {
         inputDailyCustomerSearch.focus({ preventScroll: true });
       }
       openDailyCustomerCompleter({ showAll: true });
-    });
+    };
+    btnDailyCustomerComboArrow.addEventListener("touchend", toggleArrowDropdown);
+    btnDailyCustomerComboArrow.addEventListener("mousedown", toggleArrowDropdown);
   }
 
   document.addEventListener("mousedown", (e) => {
@@ -10565,8 +10683,9 @@ document.addEventListener("DOMContentLoaded", () => {
   let dailyCalSelectedDate = formatYmdDashLocal(initTodayDateObj);
 
   // --------------------------------------------------------------------------
-  // 日報與 CRM 背景安全排隊上傳引擎（本機秒存 ＋ 先進先出序列同步 ＋ 重試／還原）(v1.5.8)
+  // 日報與 CRM 背景安全排隊上傳引擎（持久化至本機 ＋ 先進先出序列同步 ＋ 重試／還原）(v1.5.11)
   // --------------------------------------------------------------------------
+  const CASES_UPLOAD_QUEUE_STORAGE_KEY = "shihlin_cases_cloud_upload_queue_v1";
   const casesCloudUploadBanner = document.getElementById("casesCloudUploadBanner");
   const casesCloudUploadTitle = document.getElementById("casesCloudUploadTitle");
   const casesCloudUploadDetail = document.getElementById("casesCloudUploadDetail");
@@ -10581,28 +10700,270 @@ document.addEventListener("DOMContentLoaded", () => {
     return (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
   }
 
+  function getCasesOwnerPendingTasks(owner) {
+    if (!owner) return [];
+    const list = [];
+    if (casesCloudUploadActiveTask && casesCloudUploadActiveTask.ownerSales === owner) {
+      list.push(casesCloudUploadActiveTask);
+    }
+    casesCloudUploadQueue.forEach(t => {
+      if (t && t.ownerSales === owner) list.push(t);
+    });
+    return list;
+  }
+
+  function getCasesOwnerFailedTasks(owner) {
+    if (!owner) return [];
+    return casesCloudUploadFailed.filter(t => t && t.ownerSales === owner);
+  }
+
+  function persistCasesCloudUploadState() {
+    try {
+      const pendingSpecs = [];
+      if (casesCloudUploadActiveTask && casesCloudUploadActiveTask.spec) {
+        pendingSpecs.push(casesCloudUploadActiveTask.spec);
+      }
+      casesCloudUploadQueue.forEach(t => {
+        if (t && t.spec) pendingSpecs.push(t.spec);
+      });
+      const failedSpecs = casesCloudUploadFailed
+        .filter(f => f && f.spec)
+        .map(f => ({ spec: f.spec, errorMsg: String(f.errorMsg || "") }));
+      if (pendingSpecs.length === 0 && failedSpecs.length === 0) {
+        localStorage.removeItem(CASES_UPLOAD_QUEUE_STORAGE_KEY);
+      } else {
+        localStorage.setItem(CASES_UPLOAD_QUEUE_STORAGE_KEY, JSON.stringify({
+          pending: pendingSpecs,
+          failed: failedSpecs
+        }));
+      }
+    } catch (err) {
+      console.warn("[背景上傳佇列持久化失敗]", err?.message || err);
+    }
+  }
+
+  function hydrateCasesUploadTaskFromSpec(spec) {
+    if (!spec || typeof spec !== "object" || !spec.kind) return null;
+    const ownerSales = String(spec.ownerSales || "").trim();
+    if (!ownerSales) return null;
+
+    if (spec.kind === "save_ogsm") {
+      return {
+        specId: String(spec.specId || ""),
+        ownerSales,
+        recordKey: String(spec.recordKey || ""),
+        label: String(spec.label || "上傳日報"),
+        spec,
+        run: () => window.__shihlinDataGateway.saveOgsmDailyReport(spec.gatewayPayload || {}),
+        onSuccess: async (ogsmSaveRes) => {
+          const lrid = Number(spec.localReportId) || 0;
+          if (lrid > 0) {
+            await fetch(`/api/daily-reports/${encodeURIComponent(lrid)}`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                source: "google_ogsm_sheet",
+                cloud_row_index: ogsmSaveRes.row_index || 0,
+                updated_at: ogsmSaveRes.updated_at || "",
+                _pending_cloud_sync: false
+              })
+            }).catch(() => {});
+          }
+          if (getEffectiveCasesViewScope() === ownerSales) {
+            await loadDailyReports();
+          }
+        },
+        rollbackFn: null
+      };
+    }
+
+    if (spec.kind === "update_ogsm") {
+      const lrid = Number(spec.localReportId) || 0;
+      return {
+        specId: String(spec.specId || ""),
+        ownerSales,
+        recordKey: String(spec.recordKey || ""),
+        label: String(spec.label || "更新日報"),
+        spec,
+        run: () => window.__shihlinDataGateway.updateOgsmDailyReport(spec.gatewayPayload || {}),
+        onSuccess: async (updRes) => {
+          if (lrid > 0) {
+            await fetch(`/api/daily-reports/${encodeURIComponent(lrid)}`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                updated_at: updRes.updated_at || spec.fallbackUpdatedAt || "",
+                cloud_row_index: updRes.row_index || spec.fallbackRowIndex || 0,
+                _pending_cloud_sync: false
+              })
+            }).catch(() => {});
+          }
+          if (getEffectiveCasesViewScope() === ownerSales) {
+            await loadDailyReports();
+          }
+        },
+        rollbackFn: (lrid > 0 && spec.beforeLocalPatch) ? async () => {
+          await fetch(`/api/daily-reports/${encodeURIComponent(lrid)}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              ...spec.beforeLocalPatch,
+              _pending_cloud_sync: false
+            })
+          });
+          await loadDailyReports();
+        } : null
+      };
+    }
+
+    if (spec.kind === "sync_crm") {
+      const lrid = Number(spec.localReportId) || 0;
+      return {
+        specId: String(spec.specId || ""),
+        ownerSales,
+        recordKey: String(spec.recordKey || ""),
+        label: String(spec.label || "上傳 CRM 商機"),
+        spec,
+        run: () => window.__shihlinDataGateway.syncOgsmToCrm(spec.gatewayPayload || {}),
+        onSuccess: async () => {
+          if (lrid > 0) {
+            await fetch(`/api/daily-reports/${encodeURIComponent(lrid)}`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ crm_synced: true })
+            }).catch(() => {});
+          }
+          await syncCloudCrmCases(ownerSales, { silent: true });
+        },
+        rollbackFn: null
+      };
+    }
+
+    if (spec.kind === "update_crm") {
+      const targetRowIdx = Number(spec.gatewayPayload?.row_index) || 0;
+      return {
+        specId: String(spec.specId || ""),
+        ownerSales,
+        recordKey: String(spec.recordKey || ""),
+        label: String(spec.label || "更新 CRM 案件"),
+        spec,
+        run: () => window.__shihlinDataGateway.updateCrmCase(spec.gatewayPayload || {}),
+        onSuccess: async (res) => {
+          await window.__shihlinDataGateway.updateLocalCrmCase(ownerSales, res.row_index || targetRowIdx, {
+            ...(spec.localAfterPatch || {}),
+            customer_name: res.customer_name || spec.localAfterPatch?.customer_name || "",
+            visit_date: res.visit_date || spec.localAfterPatch?.visit_date || ""
+          });
+          if (getEffectiveCasesViewScope() === ownerSales) {
+            await loadDeals();
+          }
+        },
+        rollbackFn: spec.beforeLocalPatch ? async () => {
+          await window.__shihlinDataGateway.updateLocalCrmCase(ownerSales, targetRowIdx, spec.beforeLocalPatch);
+          await loadDeals();
+        } : null
+      };
+    }
+
+    return null;
+  }
+
+  function restorePersistedCasesCloudUploadTasks({ autoRun = true } = {}) {
+    try {
+      const raw = localStorage.getItem(CASES_UPLOAD_QUEUE_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const existingIds = new Set();
+        if (casesCloudUploadActiveTask?.specId) existingIds.add(casesCloudUploadActiveTask.specId);
+        casesCloudUploadQueue.forEach(t => { if (t?.specId) existingIds.add(t.specId); });
+        casesCloudUploadFailed.forEach(f => { if (f?.specId) existingIds.add(f.specId); });
+
+        if (Array.isArray(parsed?.pending)) {
+          parsed.pending.forEach(spec => {
+            if (!spec || (spec.specId && existingIds.has(String(spec.specId)))) return;
+            const hydrated = hydrateCasesUploadTaskFromSpec(spec);
+            if (hydrated) {
+              casesCloudUploadTaskSeq += 1;
+              hydrated.taskId = casesCloudUploadTaskSeq;
+              casesCloudUploadQueue.push(hydrated);
+              if (hydrated.specId) existingIds.add(hydrated.specId);
+            }
+          });
+        }
+        if (Array.isArray(parsed?.failed)) {
+          parsed.failed.forEach(item => {
+            const spec = item?.spec;
+            if (!spec || (spec.specId && existingIds.has(String(spec.specId)))) return;
+            const hydrated = hydrateCasesUploadTaskFromSpec(spec);
+            if (hydrated) {
+              casesCloudUploadTaskSeq += 1;
+              hydrated.taskId = casesCloudUploadTaskSeq;
+              casesCloudUploadFailed.push({
+                ...hydrated,
+                errorMsg: String(item.errorMsg || "先前回傳未完成")
+              });
+              if (hydrated.specId) existingIds.add(hydrated.specId);
+            }
+          });
+        }
+      }
+    } catch (err) {
+      console.warn("[還原待上傳佇列異常]", err?.message || err);
+    }
+
+    renderCasesCloudUploadBanner();
+    const curOwner = getCurrentActiveSalesOwner();
+    const gwCfg = window.__shihlinDataGateway?.getConfig ? window.__shihlinDataGateway.getConfig() : null;
+    const token = getStoredGoogleAccessToken();
+    if (
+      autoRun &&
+      curOwner &&
+      gwCfg && gwCfg.mode === "cloud_drive" && gwCfg.url && token &&
+      casesCloudUploadQueue.some(t => t && t.ownerSales === curOwner)
+    ) {
+      return processCasesCloudUploadQueue();
+    }
+    return Promise.resolve();
+  }
+
   function isCasesRecordUploading(recordKey) {
     if (!recordKey) return false;
-    if (casesCloudUploadActiveTask && casesCloudUploadActiveTask.recordKey === recordKey) return true;
-    return casesCloudUploadQueue.some(t => t && t.recordKey === recordKey);
+    const curOwner = getCurrentActiveSalesOwner();
+    if (casesCloudUploadActiveTask && casesCloudUploadActiveTask.ownerSales === curOwner && casesCloudUploadActiveTask.recordKey === recordKey) {
+      return true;
+    }
+    return casesCloudUploadQueue.some(t => t && t.ownerSales === curOwner && t.recordKey === recordKey);
   }
 
   function hasPendingOrFailedCasesUploads() {
-    return Boolean(casesCloudUploadActiveTask) || casesCloudUploadQueue.length > 0 || casesCloudUploadFailed.length > 0;
+    const curOwner = getCurrentActiveSalesOwner();
+    if (!curOwner) return false;
+    return getCasesOwnerPendingTasks(curOwner).length > 0 || getCasesOwnerFailedTasks(curOwner).length > 0;
   }
 
-  window.__shihlinGetCasesSyncSummary = () => ({
-    pendingCount: (casesCloudUploadActiveTask ? 1 : 0) + casesCloudUploadQueue.length,
-    failedCount: casesCloudUploadFailed.length
-  });
+  window.__shihlinGetCasesSyncSummary = () => {
+    const curOwner = getCurrentActiveSalesOwner();
+    return {
+      pendingCount: getCasesOwnerPendingTasks(curOwner).length,
+      failedCount: getCasesOwnerFailedTasks(curOwner).length
+    };
+  };
 
   window.__shihlinRetryFailedCasesUploads = async () => {
-    if (casesCloudUploadFailed.length === 0) return;
-    const toRetry = casesCloudUploadFailed.splice(0, casesCloudUploadFailed.length);
+    const curOwner = getCurrentActiveSalesOwner();
+    if (!curOwner) return;
+    const toRetry = [];
+    for (let i = casesCloudUploadFailed.length - 1; i >= 0; i -= 1) {
+      if (casesCloudUploadFailed[i]?.ownerSales === curOwner) {
+        toRetry.unshift(casesCloudUploadFailed.splice(i, 1)[0]);
+      }
+    }
+    if (toRetry.length === 0) return;
     toRetry.forEach(item => {
       const { errorMsg, retryAttempt, ...rest } = item;
       casesCloudUploadQueue.push(rest);
     });
+    persistCasesCloudUploadState();
     renderCasesCloudUploadBanner();
     await processCasesCloudUploadQueue();
   };
@@ -10625,18 +10986,21 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     const curOwner = getCurrentActiveSalesOwner();
-    const pendingCount = (casesCloudUploadActiveTask ? 1 : 0) + casesCloudUploadQueue.length;
+    const myPending = getCasesOwnerPendingTasks(curOwner);
+    const pendingCount = myPending.length;
     casesCloudUploadBanner.classList.remove("is-uploading", "is-success", "is-error");
 
-    if (pendingCount > 0) {
-      const isOwnedByCurrent = curOwner && casesCloudUploadActiveTask && casesCloudUploadActiveTask.ownerSales === curOwner;
-      const retryBadge = casesCloudUploadActiveTask && casesCloudUploadActiveTask.retryAttempt > 0
-        ? `（自動重試 ${casesCloudUploadActiveTask.retryAttempt}/3）`
+    if (pendingCount > 0 && curOwner) {
+      const activeOwn = casesCloudUploadActiveTask && casesCloudUploadActiveTask.ownerSales === curOwner
+        ? casesCloudUploadActiveTask
+        : myPending[0];
+      const retryBadge = activeOwn && activeOwn.retryAttempt > 0
+        ? `（自動重試 ${activeOwn.retryAttempt}/3）`
         : "";
       casesCloudUploadBanner.classList.add("is-uploading");
       casesCloudUploadTitle.textContent = `正在背景上傳雲端資料（剩餘 ${pendingCount} 項）`;
-      casesCloudUploadDetail.textContent = isOwnedByCurrent
-        ? `${casesCloudUploadActiveTask.label}${retryBadge}，您可繼續操作其他項目`
+      casesCloudUploadDetail.textContent = activeOwn
+        ? `${activeOwn.label}${retryBadge}，您可繼續操作其他項目`
         : `背景上傳佇列處理中${retryBadge}，請勿立即關閉瀏覽器`;
       casesCloudUploadActions.innerHTML = "";
       casesCloudUploadActions.classList.add("hidden");
@@ -10647,7 +11011,7 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
-    const myFailed = curOwner ? casesCloudUploadFailed.filter(t => t && t.ownerSales === curOwner) : [];
+    const myFailed = getCasesOwnerFailedTasks(curOwner);
     if (myFailed.length > 0) {
       const lastFail = myFailed[myFailed.length - 1];
       const hasRollback = myFailed.some(t => typeof t.rollbackFn === "function");
@@ -10661,18 +11025,7 @@ document.addEventListener("DOMContentLoaded", () => {
       btnRetry.className = "btn-case-mini";
       btnRetry.textContent = "一鍵重試";
       btnRetry.addEventListener("click", () => {
-        const toRetry = [];
-        for (let i = casesCloudUploadFailed.length - 1; i >= 0; i -= 1) {
-          if (casesCloudUploadFailed[i]?.ownerSales === curOwner) {
-            toRetry.unshift(casesCloudUploadFailed.splice(i, 1)[0]);
-          }
-        }
-        toRetry.forEach(item => {
-          const { errorMsg, ...rest } = item;
-          casesCloudUploadQueue.push(rest);
-        });
-        renderCasesCloudUploadBanner();
-        processCasesCloudUploadQueue();
+        window.__shihlinRetryFailedCasesUploads();
       });
       casesCloudUploadActions.appendChild(btnRetry);
 
@@ -10690,6 +11043,7 @@ document.addEventListener("DOMContentLoaded", () => {
               rollbackItems.push(casesCloudUploadFailed.splice(i, 1)[0]);
             }
           }
+          persistCasesCloudUploadState();
           for (const it of rollbackItems) {
             try {
               await it.rollbackFn();
@@ -10713,6 +11067,7 @@ document.addEventListener("DOMContentLoaded", () => {
             casesCloudUploadFailed.splice(i, 1);
           }
         }
+        persistCasesCloudUploadState();
         renderCasesCloudUploadBanner();
       });
       casesCloudUploadActions.appendChild(btnDismiss);
@@ -10733,7 +11088,7 @@ document.addEventListener("DOMContentLoaded", () => {
       casesCloudUploadActions.classList.add("hidden");
       casesCloudUploadBanner.classList.remove("hidden");
       casesCloudUploadHideTimer = setTimeout(() => {
-        if (casesCloudUploadBanner && !casesCloudUploadActiveTask && casesCloudUploadQueue.length === 0) {
+        if (casesCloudUploadBanner && getCasesOwnerPendingTasks(getCurrentActiveSalesOwner()).length === 0) {
           casesCloudUploadBanner.classList.add("hidden");
         }
       }, 3500);
@@ -10755,10 +11110,18 @@ document.addEventListener("DOMContentLoaded", () => {
     if (casesCloudUploadActiveTask) return;
     const casesRetryDelays = [2000, 4000, 8000];
     let processedAnySuccess = false;
-    while (casesCloudUploadQueue.length > 0) {
-      const task = casesCloudUploadQueue.shift();
-      if (!task || typeof task.run !== "function") continue;
+    while (true) {
+      const curOwner = getCurrentActiveSalesOwner();
+      if (!curOwner) break;
+      const nextIdx = casesCloudUploadQueue.findIndex(t => t && t.ownerSales === curOwner);
+      if (nextIdx === -1) break;
+      const task = casesCloudUploadQueue.splice(nextIdx, 1)[0];
+      if (!task || typeof task.run !== "function") {
+        persistCasesCloudUploadState();
+        continue;
+      }
       casesCloudUploadActiveTask = { ...task, retryAttempt: 0 };
+      persistCasesCloudUploadState();
       renderCasesCloudUploadBanner();
       try {
         let res = null;
@@ -10795,7 +11158,7 @@ document.addEventListener("DOMContentLoaded", () => {
       } catch (err) {
         const rawMsg = String(err?.message || err || "未知錯誤");
         const friendlyMsg = rawMsg.indexOf("不支援的雲端操作指令") !== -1
-          ? "雲端守門員尚未更新至 v1.5.6，請先重新部署 cloud_gateway.gs"
+          ? "雲端守門員尚未更新至最新相容版本，請先重新部署 cloud_gateway.gs"
           : rawMsg;
         console.warn("[背景雲端同步失敗]", task.label, friendlyMsg);
         casesCloudUploadFailed.push({
@@ -10804,6 +11167,7 @@ document.addEventListener("DOMContentLoaded", () => {
         });
       } finally {
         casesCloudUploadActiveTask = null;
+        persistCasesCloudUploadState();
         renderCasesCloudUploadBanner();
         if (typeof window.__shihlinRenderGlobalCloudSyncUI === "function") {
           window.__shihlinRenderGlobalCloudSyncUI();
@@ -10811,7 +11175,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
     const curOwner = getCurrentActiveSalesOwner();
-    const myFailedNow = curOwner ? casesCloudUploadFailed.filter(t => t && t.ownerSales === curOwner) : [];
+    const myFailedNow = getCasesOwnerFailedTasks(curOwner);
     if (processedAnySuccess && myFailedNow.length === 0) {
       renderCasesCloudUploadBanner({ showSuccess: true });
     } else {
@@ -10822,6 +11186,23 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  function enqueueCasesCloudUploadSpec(spec) {
+    if (!spec || typeof spec !== "object" || !spec.kind) return;
+    casesCloudUploadTaskSeq += 1;
+    const finalSpec = {
+      ...spec,
+      ownerSales: String(spec.ownerSales || getCurrentActiveSalesOwner()).trim(),
+      specId: spec.specId || `cases_${Date.now()}_${casesCloudUploadTaskSeq}`
+    };
+    const hydrated = hydrateCasesUploadTaskFromSpec(finalSpec);
+    if (!hydrated) return;
+    hydrated.taskId = casesCloudUploadTaskSeq;
+    casesCloudUploadQueue.push(hydrated);
+    persistCasesCloudUploadState();
+    renderCasesCloudUploadBanner();
+    processCasesCloudUploadQueue();
+  }
+
   function enqueueCasesCloudUploadTask(task) {
     if (!task || typeof task.run !== "function") return;
     casesCloudUploadTaskSeq += 1;
@@ -10830,13 +11211,19 @@ document.addEventListener("DOMContentLoaded", () => {
       ownerSales: String(task.ownerSales || getCurrentActiveSalesOwner()).trim(),
       recordKey: String(task.recordKey || "").trim(),
       label: String(task.label || "雲端同步作業").trim(),
+      spec: task.spec || null,
       run: task.run,
       onSuccess: task.onSuccess || null,
       rollbackFn: task.rollbackFn || null
     });
+    persistCasesCloudUploadState();
     renderCasesCloudUploadBanner();
     processCasesCloudUploadQueue();
   }
+
+  setTimeout(() => {
+    restorePersistedCasesCloudUploadTasks({ autoRun: true });
+  }, 600);
 
   const dailyReportUnifiedToolbar = document.getElementById("dailyReportUnifiedToolbar");
   const dailyCalNavGroup = document.getElementById("dailyCalNavGroup");
@@ -11492,6 +11879,97 @@ document.addEventListener("DOMContentLoaded", () => {
     dailyCalGrid.innerHTML = cellsHtml.join("");
   }
 
+  function detectExistingCrmOrDealForReport(rec) {
+    if (!rec) return { hasCrm: false, hasDeal: false, any: false };
+    const rSales = String(rec.sales_name || "").trim();
+    const rYmd = normalizeDailyReportYmd(rec.report_date || "");
+    const rCustFull = String(rec.customer_name || "").trim();
+    const rCustShort = formatCrmShortCustomerName(rCustFull);
+    const rId = Number(rec.id) || 0;
+
+    const hasCrm = Boolean(rec.crm_synced) || (crmCasesCache || []).some(c => {
+      if (!c) return false;
+      const cSales = String(c.sales_name || c.client_owner || "").trim();
+      if (rSales && cSales && cSales !== rSales) return false;
+      const cYmd = normalizeDailyReportYmd(c.visit_date || String(c.created_at || "").slice(0, 10));
+      if (rYmd && cYmd && cYmd !== rYmd) return false;
+      const cCustShort = formatCrmShortCustomerName(c.customer_name || "");
+      return Boolean(rCustShort && cCustShort && cCustShort === rCustShort);
+    });
+
+    const hasDeal = (dealsCache || []).some(d => {
+      if (!d) return false;
+      if (rId > 0 && Number(d.daily_report_id) === rId) return true;
+      const dSales = String(d.sales_name || "").trim();
+      if (rSales && dSales && dSales !== rSales) return false;
+      const dYmd = normalizeDailyReportYmd(String(d.created_at || "").slice(0, 10));
+      const dCust = String(d.customer_name || "").trim();
+      return Boolean(rYmd && dYmd === rYmd && dCust && rCustFull && (dCust === rCustFull || formatCrmShortCustomerName(dCust) === rCustShort));
+    });
+
+    return { hasCrm, hasDeal, any: hasCrm || hasDeal };
+  }
+
+  function confirmDailyEditDuplicateCrm(customerName, reportDate) {
+    const modalEl = document.getElementById("modalConfirmNewDailyCustomer");
+    const titleEl = document.getElementById("confirmNewDailyCustTitle");
+    const msgEl = document.getElementById("confirmNewDailyCustMsg");
+    const subEl = document.getElementById("confirmNewDailyCustSubNote");
+    const btnClose = document.getElementById("btnCloseConfirmNewDailyCust");
+    const btnCancel = document.getElementById("btnCancelConfirmNewDailyCust");
+    const btnAccept = document.getElementById("btnAcceptConfirmNewDailyCust");
+    if (!modalEl || !btnAccept || !btnCancel) {
+      return Promise.resolve(true);
+    }
+    const origTitle = titleEl ? titleEl.textContent : "確認使用新客戶名稱";
+    const origSub = subEl ? subEl.textContent : "";
+    const origCancel = btnCancel.textContent;
+    const origAccept = btnAccept.textContent;
+
+    if (titleEl) titleEl.textContent = "提醒：可能已存在商機或案件";
+    if (msgEl) {
+      msgEl.textContent = `系統偵測「${reportDate || ""} ${customerName || ""}」可能已建立過 CRM 商機或進行中案件，確定還要重複補建並上傳嗎？`;
+    }
+    if (subEl) {
+      subEl.textContent = "若之前已經按過上傳，請點「返回取消」以免在 CRM 總表重複建列；若確定先前忘記按上傳，請點「仍要補建並上傳」。";
+    }
+    btnCancel.textContent = "返回取消";
+    btnAccept.textContent = "仍要補建並上傳";
+    modalEl.classList.remove("hidden");
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (accepted) => {
+        if (settled) return;
+        settled = true;
+        modalEl.classList.add("hidden");
+        if (titleEl) titleEl.textContent = origTitle;
+        if (subEl) subEl.textContent = origSub;
+        btnCancel.textContent = origCancel;
+        btnAccept.textContent = origAccept;
+        btnAccept.removeEventListener("click", onAccept);
+        btnCancel.removeEventListener("click", onCancel);
+        if (btnClose) btnClose.removeEventListener("click", onCancel);
+        modalEl.removeEventListener("click", onBackdrop);
+        document.removeEventListener("keydown", onKeydown);
+        resolve(accepted);
+      };
+      const onAccept = () => finish(true);
+      const onCancel = () => finish(false);
+      const onBackdrop = (e) => {
+        if (e.target === modalEl) finish(false);
+      };
+      const onKeydown = (e) => {
+        if (e.key === "Escape") finish(false);
+      };
+      btnAccept.addEventListener("click", onAccept);
+      btnCancel.addEventListener("click", onCancel);
+      if (btnClose) btnClose.addEventListener("click", onCancel);
+      modalEl.addEventListener("click", onBackdrop);
+      document.addEventListener("keydown", onKeydown);
+    });
+  }
+
   // 重置日報填寫表單並帶入指定日期與當前業務身分
   function resetDailyReportFormState(presetDate = "") {
     editingDailyReportCtx = null;
@@ -11517,6 +11995,12 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     const funnelWrap = document.getElementById("dailyReportFunnelToggles");
     if (funnelWrap) funnelWrap.classList.remove("hidden");
+    const editFunnelHintEl = document.getElementById("dailyEditFunnelHint");
+    if (editFunnelHintEl) {
+      editFunnelHintEl.textContent = "";
+      editFunnelHintEl.classList.add("hidden");
+      editFunnelHintEl.classList.remove("is-warn");
+    }
     const resetBtnEl = document.getElementById("btnResetForm");
     if (resetBtnEl) resetBtnEl.classList.remove("hidden");
     if (inputTaxId) inputTaxId.value = "";
@@ -11562,7 +12046,45 @@ document.addEventListener("DOMContentLoaded", () => {
       const submitBtnEl = document.getElementById("btnSubmitDailyReport");
       if (submitBtnEl) submitBtnEl.textContent = "儲存修改";
       const funnelWrap = document.getElementById("dailyReportFunnelToggles");
-      if (funnelWrap) funnelWrap.classList.add("hidden");
+      if (funnelWrap) funnelWrap.classList.remove("hidden");
+      const editFunnelHintEl = document.getElementById("dailyEditFunnelHint");
+      if (editFunnelHintEl) {
+        const dupInfo = detectExistingCrmOrDealForReport(editRecord);
+        if (dupInfo.any) {
+          editFunnelHintEl.textContent = "[注意] 系統偵測此日期與客戶可能已存在 CRM 商機或進行中案件；若僅修改日報內容，請勿重複勾選下方項目。";
+          editFunnelHintEl.classList.add("is-warn");
+        } else {
+          editFunnelHintEl.textContent = "若當初忘記勾選，可直接於下方補勾「同步至 CRM 表單」或「建立進行中專案案件」，按「儲存修改」後將一併補傳。";
+          editFunnelHintEl.classList.remove("is-warn");
+        }
+        editFunnelHintEl.classList.remove("hidden");
+      }
+      const setEditSelectOrInput = (elId, rawVal) => {
+        const el = document.getElementById(elId);
+        const v = String(rawVal ?? "").trim();
+        if (!el || !v) return;
+        if (el.tagName === "SELECT") {
+          const hasOpt = Array.from(el.options).some(o => o.value === v);
+          if (!hasOpt) {
+            const opt = document.createElement("option");
+            opt.value = v;
+            opt.textContent = v;
+            el.appendChild(opt);
+          }
+        }
+        el.value = v;
+      };
+      setEditSelectOrInput("selectCrmChannel", editRecord.channel);
+      setEditSelectOrInput("selectCrmCompChannel", editRecord.comp_channel);
+      setEditSelectOrInput("inputIndustry", editRecord.industry_type);
+      setEditSelectOrInput("inputProductSeries", editRecord.product_series);
+      setEditSelectOrInput("inputEstQuarter", editRecord.expected_month || editRecord.est_quarter);
+      setEditSelectOrInput("inputCrmCompBrand", editRecord.comp_brand);
+      if (Number(editRecord.estimated_amount_wan) > 0) {
+        setEditSelectOrInput("inputEstScale", String(editRecord.estimated_amount_wan));
+      }
+      setEditSelectOrInput("inputCrmDependencies", editRecord.dependencies);
+      setEditSelectOrInput("inputCrmLostRecovery", editRecord.is_lost_retrieved);
       const resetBtnEl = document.getElementById("btnResetForm");
       if (resetBtnEl) resetBtnEl.classList.add("hidden");
       if (inputSalesName) {
@@ -11946,6 +12468,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!curSales) return;
     isSyncingExternalSheets = true;
     try {
+      await restorePersistedCasesCloudUploadTasks({ autoRun: true });
       await Promise.all([
         syncCloudInventoryNow({ forceRefresh: false, silent: true }),
         syncCloudOgsmDailyReports(curSales, { silent: true }),
@@ -12971,11 +13494,12 @@ document.addEventListener("DOMContentLoaded", () => {
           closeEditDealModal();
           await loadDeals();
           showAuthToast("已更新畫面，正在背景同步雲端 CRM 案件...");
-          enqueueCasesCloudUploadTask({
+          enqueueCasesCloudUploadSpec({
+            kind: "update_crm",
             ownerSales: curSales,
             recordKey: `crm:${Number(beforeSnap.row_index) || 0}`,
             label: `更新 CRM 案件：${shortCust} - ${projName}`,
-            run: () => window.__shihlinDataGateway.updateCrmCase({
+            gatewayPayload: {
               row_index: beforeSnap.row_index,
               orig_customer_name: beforeSnap.customer_name,
               orig_created_at: beforeSnap.created_at || "",
@@ -12986,34 +13510,26 @@ document.addEventListener("DOMContentLoaded", () => {
               est_amount_wan: estWan,
               comp_brand: compBrand,
               status_description: statusDesc
-            }),
-            onSuccess: async (res) => {
-              await window.__shihlinDataGateway.updateLocalCrmCase(curSales, res.row_index || beforeSnap.row_index, {
-                customer_name: res.customer_name || shortCust,
-                visit_date: res.visit_date || visitDate || beforeSnap.visit_date,
-                project_name: projName,
-                expected_month: estDate,
-                est_amount_wan: estWan,
-                est_amount: Math.round(estWan * 10000),
-                comp_brand: compBrand,
-                status_description: statusDesc
-              });
-              if (getEffectiveCasesViewScope() === curSales) {
-                await loadDeals();
-              }
             },
-            rollbackFn: async () => {
-              await window.__shihlinDataGateway.updateLocalCrmCase(curSales, beforeSnap.row_index, {
-                customer_name: beforeSnap.customer_name,
-                visit_date: beforeSnap.visit_date,
-                project_name: beforeSnap.project_name,
-                expected_month: beforeSnap.expected_month,
-                est_amount_wan: beforeSnap.est_amount_wan,
-                est_amount: beforeSnap.est_amount,
-                comp_brand: beforeSnap.comp_brand,
-                status_description: beforeSnap.status_description
-              });
-              await loadDeals();
+            localAfterPatch: {
+              customer_name: shortCust,
+              visit_date: visitDate || beforeSnap.visit_date,
+              project_name: projName,
+              expected_month: estDate,
+              est_amount_wan: estWan,
+              est_amount: Math.round(estWan * 10000),
+              comp_brand: compBrand,
+              status_description: statusDesc
+            },
+            beforeLocalPatch: {
+              customer_name: beforeSnap.customer_name,
+              visit_date: beforeSnap.visit_date,
+              project_name: beforeSnap.project_name,
+              expected_month: beforeSnap.expected_month,
+              est_amount_wan: beforeSnap.est_amount_wan,
+              est_amount: beforeSnap.est_amount,
+              comp_brand: beforeSnap.comp_brand,
+              status_description: beforeSnap.status_description
             }
           });
           return;
@@ -13253,7 +13769,8 @@ document.addEventListener("DOMContentLoaded", () => {
             try {
               if (it.trash_origin === "cloud") {
                 const rRes = await window.__shihlinDataGateway.restoreOgsmDailyReport({
-                  trash_row_index: it.trash_row_index,
+                  trash_id: it.trash_id || "",
+                  trash_row_index: it.trash_row_index || 0,
                   report_date: it.report_date,
                   customer_name: it.customer_name
                 });
@@ -13459,6 +13976,20 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
 
+      if (editingDailyReportCtx && (payload.create_opportunity || payload.create_deal)) {
+        const dupInfo = detectExistingCrmOrDealForReport({
+          ...editingDailyReportCtx,
+          report_date: payload.report_date || editingDailyReportCtx.report_date,
+          customer_name: payload.customer_name || editingDailyReportCtx.customer_name
+        });
+        if (dupInfo.any) {
+          const confirmedDup = await confirmDailyEditDuplicateCrm(payload.customer_name, payload.report_date);
+          if (!confirmedDup) {
+            return;
+          }
+        }
+      }
+
       const submitBtn = document.getElementById("btnSubmitDailyReport");
       const origBtnHtml = submitBtn ? submitBtn.innerHTML : "";
       isSubmittingDailyReport = true;
@@ -13477,24 +14008,53 @@ document.addEventListener("DOMContentLoaded", () => {
           const isCloudReport = beforeSnap.source === "google_ogsm_sheet";
           const gwCfg = window.__shihlinDataGateway ? window.__shihlinDataGateway.getConfig() : null;
           const token = getStoredGoogleAccessToken();
-          if (isCloudReport && (!gwCfg || gwCfg.mode !== "cloud_drive" || !gwCfg.url || !token)) {
-            throw new Error("修改雲端日報需先登入 Google 帳號並啟用雲端模式");
+          const isCloudReady = Boolean(gwCfg && gwCfg.mode === "cloud_drive" && gwCfg.url && token);
+          if ((isCloudReport || payload.create_opportunity) && !isCloudReady) {
+            throw new Error("修改或補傳雲端日報／CRM 需先登入 Google 帳號並啟用雲端模式");
+          }
+
+          const putBody = {
+            report_date: payload.report_date,
+            customer_id: payload.customer_id,
+            customer_name: payload.customer_name,
+            client_type: payload.client_type,
+            contact_name: payload.contact_name,
+            visit_type: payload.visit_type,
+            action_plan: payload.action_plan,
+            content_summary: payload.content_summary,
+            actual_result: payload.actual_result,
+            _pending_cloud_sync: isCloudReport
+          };
+          if (payload.create_opportunity || payload.create_deal) {
+            putBody.create_opportunity = payload.create_opportunity;
+            putBody.industry_type = payload.industry_type;
+            putBody.product_series = payload.product_series;
+            putBody.est_quarter = payload.est_quarter;
+            putBody.expected_month = payload.expected_month;
+            putBody.est_scale = payload.est_scale;
+            putBody.estimated_amount_wan = payload.estimated_amount_wan;
+            putBody.channel = payload.channel;
+            putBody.comp_channel = payload.comp_channel;
+            putBody.comp_brand = payload.comp_brand;
+            putBody.dependencies = payload.dependencies;
+            putBody.is_lost_retrieved = payload.is_lost_retrieved;
+            putBody.create_deal = payload.create_deal;
+            putBody.project_name = payload.project_name;
+            putBody.end_user_name = payload.end_user_name;
+            putBody.end_user_industry = payload.end_user_industry;
+            putBody.comp_brand_deal = payload.comp_brand_deal;
+            putBody.comp_channel_deal = payload.comp_channel_deal;
+            putBody.shihlin_usage_prod = payload.shihlin_usage_prod;
+            putBody.shihlin_annual_wan = payload.shihlin_annual_wan;
+            putBody.comp_annual_wan = payload.comp_annual_wan;
+            putBody.est_deal_date = payload.est_deal_date;
+            putBody.est_amount = payload.est_amount;
           }
 
           const putResp = await fetch(`/api/daily-reports/${encodeURIComponent(beforeSnap.id)}`, {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              report_date: payload.report_date,
-              customer_id: payload.customer_id,
-              customer_name: payload.customer_name,
-              client_type: payload.client_type,
-              contact_name: payload.contact_name,
-              visit_type: payload.visit_type,
-              action_plan: payload.action_plan,
-              content_summary: payload.content_summary,
-              actual_result: payload.actual_result
-            })
+            body: JSON.stringify(putBody)
           });
           if (!putResp.ok) {
             throw new Error("更新本機日報失敗");
@@ -13511,14 +14071,22 @@ document.addEventListener("DOMContentLoaded", () => {
           closeDailyReportModal();
           resetDailyReportFormState(savedYmd || formatYmdDashLocal(new Date()));
           await loadDailyReports();
+          if (payload.create_deal || payload.create_opportunity) {
+            await loadDeals();
+          }
 
-          if (isCloudReport) {
-            const taskOwner = String(payload.sales_name || getCurrentActiveSalesOwner()).trim();
-            enqueueCasesCloudUploadTask({
+          const taskOwner = String(payload.sales_name || getCurrentActiveSalesOwner()).trim();
+          const localRepIdNum = Number(beforeSnap.id) || 0;
+          if (isCloudReport && isCloudReady) {
+            enqueueCasesCloudUploadSpec({
+              kind: "update_ogsm",
               ownerSales: taskOwner,
-              recordKey: `daily:${Number(beforeSnap.id) || 0}`,
+              localReportId: localRepIdNum,
+              recordKey: `daily:${localRepIdNum}`,
               label: `更新日報：${payload.report_date} ${payload.customer_name}`,
-              run: () => window.__shihlinDataGateway.updateOgsmDailyReport({
+              fallbackUpdatedAt: beforeSnap.updated_at || "",
+              fallbackRowIndex: beforeSnap.cloud_row_index || 0,
+              gatewayPayload: {
                 target_sales: payload.sales_name,
                 cloud_row_index: beforeSnap.cloud_row_index || 0,
                 orig_report_date: beforeSnap.report_date,
@@ -13530,53 +14098,87 @@ document.addEventListener("DOMContentLoaded", () => {
                 visit_type: payload.visit_type,
                 action_plan: payload.action_plan,
                 content_summary: payload.content_summary,
-                actual_result: payload.actual_result
-              }),
-              onSuccess: async (updRes) => {
-                await fetch(`/api/daily-reports/${encodeURIComponent(beforeSnap.id)}`, {
-                  method: "PUT",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    updated_at: updRes.updated_at || beforeSnap.updated_at || "",
-                    cloud_row_index: updRes.row_index || beforeSnap.cloud_row_index || 0
-                  })
-                }).catch(() => {});
-                if (getEffectiveCasesViewScope() === taskOwner) {
-                  await loadDailyReports();
-                }
+                actual_result: payload.actual_result,
+                industry_type: payload.industry_type,
+                channel: payload.channel,
+                comp_channel: payload.comp_channel,
+                is_lost_retrieved: payload.is_lost_retrieved,
+                product_series: payload.product_series,
+                expected_month: payload.expected_month,
+                comp_brand: payload.comp_brand,
+                estimated_amount_wan: payload.estimated_amount_wan,
+                dependencies: payload.dependencies
               },
-              rollbackFn: async () => {
-                await fetch(`/api/daily-reports/${encodeURIComponent(beforeSnap.id)}`, {
-                  method: "PUT",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    report_date: beforeSnap.report_date,
-                    customer_id: beforeSnap.customer_id || null,
-                    customer_name: beforeSnap.customer_name,
-                    client_type: beforeSnap.client_type || "",
-                    contact_name: beforeSnap.contact_name || "",
-                    visit_type: beforeSnap.visit_type || beforeSnap.action_plan || "",
-                    action_plan: beforeSnap.action_plan || beforeSnap.visit_type || "",
-                    content_summary: beforeSnap.content_summary || "",
-                    actual_result: beforeSnap.actual_result || "",
-                    updated_at: beforeSnap.updated_at || "",
-                    cloud_row_index: beforeSnap.cloud_row_index || 0
-                  })
-                });
-                await loadDailyReports();
+              beforeLocalPatch: {
+                report_date: beforeSnap.report_date,
+                customer_id: beforeSnap.customer_id || null,
+                customer_name: beforeSnap.customer_name,
+                client_type: beforeSnap.client_type || "",
+                contact_name: beforeSnap.contact_name || "",
+                visit_type: beforeSnap.visit_type || beforeSnap.action_plan || "",
+                action_plan: beforeSnap.action_plan || beforeSnap.visit_type || "",
+                content_summary: beforeSnap.content_summary || "",
+                actual_result: beforeSnap.actual_result || "",
+                updated_at: beforeSnap.updated_at || "",
+                cloud_row_index: beforeSnap.cloud_row_index || 0
               }
             });
+          }
+
+          if (payload.create_opportunity && isCloudReady) {
+            const crmShortName = formatCrmShortCustomerName(payload.customer_name);
+            enqueueCasesCloudUploadSpec({
+              kind: "sync_crm",
+              ownerSales: taskOwner,
+              localReportId: localRepIdNum,
+              recordKey: `crm_edit:${localRepIdNum || Date.now()}`,
+              label: `補傳 CRM 商機：${crmShortName}`,
+              gatewayPayload: {
+                target_sales: payload.sales_name,
+                visit_date: payload.report_date,
+                customer_name: crmShortName,
+                client_owner: payload.sales_name,
+                channel: payload.channel,
+                comp_channel: payload.comp_channel,
+                action_plan: payload.action_plan,
+                client_nature: payload.client_type,
+                is_lost_retrieved: payload.is_lost_retrieved,
+                industry_type: payload.industry_type,
+                promoted_products: payload.product_series,
+                purpose_or_project: payload.project_name || payload.content_summary,
+                expected_month: payload.expected_month,
+                estimated_amount_wan: payload.estimated_amount_wan,
+                dependencies: payload.dependencies,
+                status_description: payload.actual_result,
+                comp_brand: payload.comp_brand,
+                is_kpi_case: payload.create_deal ? "是" : "否"
+              }
+            });
+          }
+
+          if (isCloudReport && payload.create_opportunity) {
+            showAuthToast("已更新畫面，正在背景同步日報並補傳 CRM 表單...");
+          } else if (isCloudReport) {
             showAuthToast("已更新畫面，正在背景同步雲端日報...");
+          } else if (payload.create_opportunity && isCloudReady) {
+            showAuthToast("已更新畫面，正在背景補傳 CRM 表單...");
           } else {
             showAuthToast("已更新客戶拜訪日報");
           }
           return;
         }
 
+        const gwCfg = window.__shihlinDataGateway ? window.__shihlinDataGateway.getConfig() : null;
+        const token = getStoredGoogleAccessToken();
+        const isCloudReady = Boolean(gwCfg && gwCfg.mode === "cloud_drive" && gwCfg.url && token);
+
         const resp = await fetch("/api/daily-reports", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload)
+          body: JSON.stringify({
+            ...payload,
+            _pending_cloud_sync: isCloudReady
+          })
         });
         const res = await resp.json();
 
@@ -13599,15 +14201,15 @@ document.addEventListener("DOMContentLoaded", () => {
         await loadDailyReports();
         await loadDeals();
 
-        const gwCfg = window.__shihlinDataGateway ? window.__shihlinDataGateway.getConfig() : null;
-        const token = getStoredGoogleAccessToken();
-        if (gwCfg && gwCfg.mode === "cloud_drive" && gwCfg.url && token) {
+        if (isCloudReady) {
           const taskOwner = String(payload.sales_name || getCurrentActiveSalesOwner()).trim();
-          enqueueCasesCloudUploadTask({
+          enqueueCasesCloudUploadSpec({
+            kind: "save_ogsm",
             ownerSales: taskOwner,
+            localReportId: localReportId,
             recordKey: localReportId > 0 ? `daily:${localReportId}` : "",
             label: `上傳日報：${payload.report_date} ${payload.customer_name}`,
-            run: () => window.__shihlinDataGateway.saveOgsmDailyReport({
+            gatewayPayload: {
               target_sales: payload.sales_name,
               report_date: payload.report_date,
               customer_name: payload.customer_name,
@@ -13625,32 +14227,18 @@ document.addEventListener("DOMContentLoaded", () => {
               comp_brand: payload.comp_brand,
               estimated_amount_wan: payload.estimated_amount_wan,
               dependencies: payload.dependencies
-            }),
-            onSuccess: async (ogsmSaveRes) => {
-              if (localReportId > 0) {
-                await fetch(`/api/daily-reports/${encodeURIComponent(localReportId)}`, {
-                  method: "PUT",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    source: "google_ogsm_sheet",
-                    cloud_row_index: ogsmSaveRes.row_index || 0,
-                    updated_at: ogsmSaveRes.updated_at || ""
-                  })
-                }).catch(() => {});
-              }
-              if (getEffectiveCasesViewScope() === taskOwner) {
-                await loadDailyReports();
-              }
             }
           });
 
           if (payload.create_opportunity) {
             const crmShortName = formatCrmShortCustomerName(payload.customer_name);
-            enqueueCasesCloudUploadTask({
+            enqueueCasesCloudUploadSpec({
+              kind: "sync_crm",
               ownerSales: taskOwner,
+              localReportId: localReportId,
               recordKey: `crm_new:${localReportId || Date.now()}`,
               label: `上傳 CRM 商機：${crmShortName}`,
-              run: () => window.__shihlinDataGateway.syncOgsmToCrm({
+              gatewayPayload: {
                 target_sales: payload.sales_name,
                 visit_date: payload.report_date,
                 customer_name: crmShortName,
@@ -13669,9 +14257,6 @@ document.addEventListener("DOMContentLoaded", () => {
                 status_description: payload.actual_result,
                 comp_brand: payload.comp_brand,
                 is_kpi_case: payload.create_deal ? "是" : "否"
-              }),
-              onSuccess: async () => {
-                await syncCloudCrmCases(taskOwner, { silent: true });
               }
             });
           }
@@ -31775,8 +32360,42 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-15）｜建立全系統雲端背景自動重試與手動上傳總控中心，徹底修復報價單捨入位數與未上傳資料洗白問題</span>
-        <span class="help-changelog-tag">最新版本・全系統背景可靠上傳、防洗白與參數保存</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-16）｜修復共用日報表寫入相容與備份隔離、開放日報編輯補勾 CRM、背景佇列持久化與 iPhone 易用性優化</span>
+        <span class="help-changelog-tag">最新版本・跨系統試算表零衝突、斷線不丟失與 iOS 優化</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>根治共用《業務日報表_資料庫》日期格式與隱藏分頁衝突</strong>：先前 <code>cloud_gateway.gs</code> 直接以無前導符號寫入 B 欄日期／H 欄時間（被 Google 試算表自動轉成 Date 物件）且呼叫 <code>appendRow</code> 易留空列、擴充標題欄並在活頁簿內建立隱藏 <code>日報刪除備份</code> 分頁，導致外部 <code>OGSM-SYSTEM</code> / <code>quotation-pwa</code> 讀取異常並在空白狀態存檔時清空原分頁。<br>
+          2. <strong>解決背景上傳在手機鎖屏／重整後中斷遺失</strong>：先前日報／CRM 上傳佇列僅存於記憶體且雲端合併會覆蓋本機未同步雲端日報；本次改為持久化存進 <code>localStorage</code>（嚴格按業務身分隔離）與 <code>_pending_cloud_sync</code> 防洗白保護。<br>
+          3. <strong>日報編輯開放補勾 CRM 商機與進行中案件</strong>：解決新增時忘記勾選 CRM／案件後，重新編輯卻看不到勾選欄的問題；同時加入同日同客戶重複偵測提醒與二次確認防呆。<br>
+          4. <strong>Apple iPhone（iOS Safari / PWA）優先優化</strong>：修正手機輸入框小於 16px 導致點選自動放大、彈窗高度被底部工具列遮擋及搜尋選單觸控滑動誤判問題。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>cloud_backend/cloud_gateway.gs</code>：新增 <code>toOgsmPlainTextStringGas_</code>、<code>findLastValidOgsmDataRowGas_</code>、<code>getOgsmTrashDriveFileNameGas_</code>、<code>writeOgsmRowCompatibleGas_</code>；重構 <code>handleSaveOgsmDailyReport</code>、<code>handleUpdateOgsmDailyReport</code>、<code>handleDeleteOgsmDailyReport</code>、<code>handleGetDeletedOgsmDailyReports</code> 與 <code>handleRestoreOgsmDailyReport</code>，日期／時間僅以標準 <code>'</code> 轉義存為純文字字串（不更動既有儲存格 <code>NumberFormat</code> 亦不改寫既有第 1 列標題欄數），並將刪除備份遷移至雲端硬碟個人隔離 JSON 檔。<br>
+          2. <code>GEMINI.md</code>：新增【共用 OGSM 試算表相容鐵則】與【Apple iPhone（iOS Safari / PWA）優先相容與易用性鐵則】。<br>
+          3. <code>web/index.html</code> &amp; <code>web/css/style.css</code>：對齊客戶分類 <code>(O) 其它</code>、新增 <code>#dailyEditFunnelHint</code> 重複警示區，並加入手機版 16px 字級、<code>100dvh</code> 與 <code>safe-area-inset-bottom</code> 樣式；資源參數更新至 <code>?v=20261215_v1_5_11</code>。<br>
+          4. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.5.11</code>；擴充本機 <code>PUT /api/daily-reports/:id</code> 補建商機／案件能力；強化 <code>mergeCloudOgsmReports</code> 防洗白；重構背景上傳佇列加入 <code>persistCasesCloudUploadState</code>、<code>hydrateCasesUploadTaskFromSpec</code> 與 <code>restorePersistedCasesCloudUploadTasks</code>；新增 <code>detectExistingCrmOrDealForReport</code> 與 <code>confirmDailyEditDuplicateCrm</code>；優化搜尋清單 <code>touchstart/touchmove/touchend</code> 觸控防誤觸。<br>
+          5. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.5.11</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>三系統共用試算表零污染</strong>：維持既有儲存格預設格式不硬設 <code>@</code>、不更動既有表頭欄數、不在《業務日報表_資料庫》新增隱藏分頁，且新增與還原皆緊貼有效末列寫入。<br>
+          2. <strong>持久化待傳佇列跨帳號隔離</strong>：<code>localStorage</code> 中保留之待上傳／失敗任務均強制檢查 <code>ownerSales === curOwner</code>，切換帳號時絕不顯示或誤傳他人任務。<br>
+          3. <strong>編輯補勾防重複把關</strong>：編輯視窗永遠預設不勾選 CRM 與案件，若偵測同日同客戶已有紀錄先顯示黃色警語，仍勾選送出時再跳出二次確認視窗。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 發布本版時必須同步將最新 <code>cloud_backend/cloud_gateway.gs</code> 貼回 Google Apps Script 並部署新版本；並檢查《業務日報表_資料庫》內若尚有舊版遺留之隱藏工作表「日報刪除備份」可手動刪除（系統仍保留唯讀相容不會報錯）。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.5.10（2026-12-15）｜建立全系統雲端背景自動重試與手動上傳總控中心，徹底修復報價單捨入位數與未上傳資料洗白問題</span>
+        <span class="help-changelog-tag">全系統背景可靠上傳、防洗白與參數保存</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

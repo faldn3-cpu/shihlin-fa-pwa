@@ -2025,10 +2025,56 @@ textarea.form-control {
 /* ==========================================================================
    領先指標 (驅動目標) 視覺化折疊抽屜與漸進式色彩進度條
    ========================================================================== */
-/* 附圖一紅框處：單一立體按鍵 (北區目標 ⮂ 個人目標) */
+/* 附圖一紅框處：單一立體按鍵 (北區目標 ⮂ 個人目標) ＋ 主管業務切換 */
 .scope-btn-wrapper {
   display: flex;
   align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.home-manager-sales-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.home-manager-sales-wrap.hidden {
+  display: none !important;
+}
+
+.home-manager-sales-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.home-manager-sales-select {
+  min-width: 118px;
+  max-width: 100%;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  border: 1px solid var(--border-medium, var(--border-light));
+  background: var(--bg-card);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.home-manager-sales-select:focus {
+  outline: none;
+  border-color: var(--color-accent, #0078d4);
+  box-shadow: 0 0 0 2px rgba(0, 120, 212, 0.2);
+}
+
+html[data-theme="dark"] .home-manager-sales-select,
+[data-theme="dark"] .home-manager-sales-select {
+  background: #2b2b2b;
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.22);
 }
 
 .scope-toggle-btn {
@@ -2182,6 +2228,11 @@ textarea.form-control {
 
 /* 個人/營運區總業績卡片永久隱藏（頂部摘要卡片已完整呈現總業績、目標與完成率，去除重複資訊） */
 #cardHeroPersonal {
+  display: none !important;
+}
+
+/* 切換至領先指標模式時，自動收合「士林品合計」卡片 */
+#cardHeroShihlinTotal.collapsed {
   display: none !important;
 }
 
@@ -17536,6 +17587,7 @@ html[data-theme="dark"] .daily-edit-funnel-hint.is-warn,
 /* Apple iPhone（iOS Safari / PWA）優先防自動放大與安全區觸控優化 (v1.5.11) */
 @media (max-width: 767px) {
   .form-control,
+  .home-manager-sales-select,
   .daily-customer-combo-wrap input,
   .daily-report-modal-dialog input[type="text"],
   .daily-report-modal-dialog input[type="number"],

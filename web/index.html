@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261216_v1_5_12" />
+  <link rel="stylesheet" href="css/style.css?v=20261216_v1_5_13" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -197,8 +197,12 @@
               </div>
             </div>
 
-            <!-- 附圖一紅框處：單一立體切換按鈕 (北區目標 ⮂ 個人目標) -->
+            <!-- 附圖一紅框處：單一立體切換按鈕 (北區目標 ⮂ 個人目標) ＋ 主管切換業務選單 -->
             <div class="scope-btn-wrapper" id="scopeSwitchContainer">
+              <div id="homeManagerSalesWrap" class="home-manager-sales-wrap hidden">
+                <label for="selectHomeInspectSales" class="home-manager-sales-label">檢視業務</label>
+                <select id="selectHomeInspectSales" class="home-manager-sales-select" aria-label="主管切換檢視業務業績"></select>
+              </div>
               <button type="button" class="scope-toggle-btn scope-mode-region" id="btnToggleScope" data-scope="region"
                 title="點擊切換目標視角 (北區/個人)">
                 <span class="scope-btn-dot"></span>
@@ -316,6 +320,26 @@
               <!-- 領先指標區塊 (折疊成果目標後，在此完整呈現) -->
               <div class="kpi-driver-body" id="drawerDriverPLC">
                 <!-- JS 動態渲染領先指標 -->
+              </div>
+            </div>
+
+            <!-- 卡片 5：士林品合計（士林伺服＋士林變頻器＋士林PLC 合計與合計達成率） -->
+            <div class="kpi-hero-card" id="cardHeroShihlinTotal">
+              <div class="kpi-card-header">
+                <span class="kpi-card-title">士林品合計</span>
+                <span id="kpiTrafficShihlinTotal" class="traffic-light-badge danger">0%</span>
+              </div>
+              <div class="kpi-outcome-body" id="outcomeBodyShihlinTotal">
+                <div class="kpi-val-row">
+                  <div id="kpiValShihlinTotal" class="kpi-big-num">0</div>
+                  <span class="kpi-unit">萬元</span>
+                </div>
+                <div class="kpi-detail-row" id="kpiDetailShihlinTotal">
+                  <span>目標：0 萬</span> <span>｜</span> <span>實績：0 萬</span> <span>｜</span> <span>差距：0 萬</span>
+                </div>
+                <div class="fluent-progress-bg">
+                  <div id="kpiBarShihlinTotal" class="fluent-progress-bar bar-danger" style="width: 0%;"></div>
+                </div>
               </div>
             </div>
 
@@ -5605,13 +5629,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261216_v1_5_12"></script>
+  <script src="js/app.js?v=20261216_v1_5_13"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261216_v1_5_12')
+        navigator.serviceWorker.register('./sw.js?v=20261216_v1_5_13')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

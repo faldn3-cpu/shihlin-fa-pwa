@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.5.12";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-16 10:05:00";
-  const SYSTEM_APP_RELEASE_NOTES = "日報表單行動方案與產業別選項完全對齊舊系統，並移除建立進行中專案案件卡片中與 CRM 商機重複之 4 個欄位改採單一來源共用";
+  const SYSTEM_APP_VERSION = "v1.5.13";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-16 17:45:00";
+  const SYSTEM_APP_RELEASE_NOTES = "修正首頁個人視角無目標數字時誤帶入區域目標問題並修正差距顯示、新增主管首頁切換業務業績檢視選單，並於最右側新增士林品合計與合計達成率卡片";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -6293,6 +6293,11 @@ document.addEventListener("DOMContentLoaded", () => {
     if (typeof renderCasesManagerScopeBar === "function") {
       renderCasesManagerScopeBar();
     }
+
+    // 7. 同步首頁主管「檢視業務」下拉選單權限（非主管強制隱藏並清空唯讀檢視對象）
+    if (typeof renderHomeManagerSalesSelector === "function") {
+      renderHomeManagerSalesSelector();
+    }
   }
 
   function openDrawer() {
@@ -8555,25 +8560,115 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // 戰情看板檢視視角狀態
   let currentScoreboardScope = null; // "region" (北區/營運區目標) 或 "personal" (個人目標)
+  let homeInspectSales = ""; // 主管於首頁唯讀切換檢視之業務姓名（空字串代表未指定特定業務）
   let lastParsedMetrics = null;
   let isDriverViewActive = false; // 是否折疊成果目標並僅檢視領先指標
 
+  function canUseHomeManagerSalesSwitch() {
+    return canAccessAdminConsole() || isSalesManager(getRealLoggedInSalesName());
+  }
+
+  function getHomeInspectableSalesList() {
+    if (!canUseHomeManagerSalesSwitch()) return [];
+    const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+    const regionScope = getActiveUserRegionScope();
+    const scoped = getOrderedSalespersonsByRegion(regionScope);
+    const baseList = scoped.length > 0 ? scoped.slice() : getOrderedSalespersons().slice();
+    if (curSales && !baseList.some(s => s && s.name === curSales)) {
+      baseList.unshift({ name: curSales, region: regionScope });
+    }
+    return baseList.filter(s => s && s.name);
+  }
+
+  function getEffectiveHomeInspectSales() {
+    if (!canUseHomeManagerSalesSwitch()) {
+      homeInspectSales = "";
+      return "";
+    }
+    const clean = String(homeInspectSales || "").trim();
+    if (!clean) return "";
+    const list = getHomeInspectableSalesList();
+    if (list.some(s => s.name === clean)) {
+      return clean;
+    }
+    homeInspectSales = "";
+    return "";
+  }
+
+  function renderHomeManagerSalesSelector() {
+    const wrap = document.getElementById("homeManagerSalesWrap");
+    const selectEl = document.getElementById("selectHomeInspectSales");
+    if (!wrap || !selectEl) return;
+
+    if (!canUseHomeManagerSalesSwitch()) {
+      homeInspectSales = "";
+      wrap.classList.add("hidden");
+      selectEl.innerHTML = "";
+      return;
+    }
+
+    wrap.classList.remove("hidden");
+    const curRegion = getCurrentRegion();
+    const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+    const members = getHomeInspectableSalesList();
+    const options = [`<option value="__REGION__">${escapeHtml(curRegion)}整體</option>`];
+    members.forEach(m => {
+      const safeName = escapeHtml(m.name);
+      options.push(`<option value="${safeName}">${safeName}</option>`);
+    });
+    selectEl.innerHTML = options.join("");
+
+    const inspected = getEffectiveHomeInspectSales();
+    if (currentScoreboardScope === "personal") {
+      if (inspected) {
+        selectEl.value = inspected;
+      } else if (curSales && members.some(m => m.name === curSales)) {
+        selectEl.value = curSales;
+      } else {
+        selectEl.value = "__REGION__";
+      }
+    } else {
+      selectEl.value = "__REGION__";
+    }
+  }
+
+  function formatScoreboardAmount(num, decimals = 0) {
+    const n = Number(num);
+    if (!Number.isFinite(n)) return decimals > 0 ? (0).toFixed(decimals) : "0";
+    if (decimals > 0) {
+      return n.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+    }
+    return Math.round(n).toLocaleString("en-US");
+  }
+
   // 渲染首頁目標與戰況看板 (統一連動「業績數據資料庫」雙表格真實解析數據；未匯入時如實歸零)
   function renderHomeDashboard(specificSales) {
-    const activeSales = specificSales || localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "";
+    const activeSales = specificSales !== undefined
+      ? String(specificSales || "").trim()
+      : (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+
+    if (specificSales !== undefined) {
+      homeInspectSales = "";
+    }
+
+    // 依主管身分自動給定預設：主管預設營運區目標 ("region")，其他人預設個人目標 ("personal")
+    if (!currentScoreboardScope || specificSales !== undefined) {
+      currentScoreboardScope = isSalesManager(activeSales) ? "region" : "personal";
+    }
+
+    const inspectedSales = getEffectiveHomeInspectSales();
+    const targetLookupSales = (currentScoreboardScope === "personal" && inspectedSales) ? inspectedSales : activeSales;
+
     const currentGrid = (typeof tablePastedTargets !== "undefined" && tablePastedTargets && Array.isArray(tablePastedTargets._gridMatrix) && tablePastedTargets._gridMatrix.length > 0)
       ? tablePastedTargets._gridMatrix
       : [];
     const currentShipments = (typeof tablePastedShipments !== "undefined" && tablePastedShipments && Array.isArray(tablePastedShipments._gridMatrix) && tablePastedShipments._gridMatrix.length > 0)
       ? tablePastedShipments._gridMatrix
       : [];
-    const metrics = parseTargetsGridToMetrics(currentGrid, currentShipments, activeSales);
+    const metrics = parseTargetsGridToMetrics(currentGrid, currentShipments, targetLookupSales);
     lastParsedMetrics = metrics;
 
-    // 依主管身分自動給定預設：主管預設營運區目標 ("region")，其他人預設個人目標 ("personal")
-    if (!currentScoreboardScope || specificSales) {
-      currentScoreboardScope = isSalesManager(activeSales) ? "region" : "personal";
-    }
+    renderHomeManagerSalesSelector();
     updateScopeSwitchUI(currentScoreboardScope);
     applyScoreboardMetrics(metrics, currentScoreboardScope);
   }
@@ -9629,6 +9724,13 @@ document.addEventListener("DOMContentLoaded", () => {
       personalLeb: "0.00",
       personalLnh: "0.00",
       personalPlc: "0.00",
+      personalLebTarget: "0",
+      personalLnhTarget: "0",
+      personalPlcTarget: "0",
+      personalShihlinTotal: "0.00",
+      personalShihlinTotalTarget: "0",
+      personalShihlinTotalRate: "0%",
+      personalShihlinTotalRateNum: 0,
 
       lebTarget: "0",
       lebActual: "0",
@@ -9649,16 +9751,28 @@ document.addEventListener("DOMContentLoaded", () => {
       plcDiff: "0",
       plcRate: "0%",
       plcRateNum: 0,
-      plcDiffText: "尚未設定目標"
+      plcDiffText: "尚未設定目標",
+
+      shihlinTotalTarget: "0",
+      shihlinTotalActual: "0",
+      shihlinTotalDiff: "0",
+      shihlinTotalRate: "0%",
+      shihlinTotalRateNum: 0
+    };
+
+    const parseNumSafe = (v) => {
+      const n = parseFloat(String(v || "").replace(/[,%\s]/g, ""));
+      return Number.isFinite(n) ? n : 0;
     };
 
     if (!matrix || !Array.isArray(matrix) || matrix.length === 0) {
-      if (shipmentsMatrix && Array.isArray(shipmentsMatrix) && shipmentsMatrix.length > 0) {
+      if (shipmentsMatrix && Array.isArray(shipmentsMatrix) && shipmentsMatrix.length > 0 && targetSales) {
         try {
           const personalShipments = calculateSalespersonProductShipments(shipmentsMatrix, targetSales);
           metrics.personalLeb = personalShipments.leb.toFixed(2);
           metrics.personalLnh = personalShipments.lnh.toFixed(2);
           metrics.personalPlc = personalShipments.plc.toFixed(2);
+          metrics.personalShihlinTotal = (personalShipments.leb + personalShipments.lnh + personalShipments.plc).toFixed(2);
         } catch (e) {}
       }
       return metrics;
@@ -9764,63 +9878,77 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       }
 
-      // 6. 自製品三大項目 (LEB, LNH, PLC) - 北區/營運區戰況
+      // 6. 自製品三大項目 (LEB, LNH, PLC) 與「士林品合計」- 北區/營運區戰況
+      const resolveProdRowMetrics = (row) => {
+        const target = (colChallengeTarget >= 0 && getCellStr(row[colChallengeTarget])) || "0";
+        const actual = (colActual >= 0 && getCellStr(row[colActual])) || "0";
+        const rawDiff = (colDiff >= 0 && getCellStr(row[colDiff])) || "";
+        const rawRate = (colRate >= 0 && getCellStr(row[colRate])) || "";
+        const targetNum = parseNumSafe(target);
+        const actualNum = parseNumSafe(actual);
+
+        let diffNum = parseNumSafe(rawDiff);
+        if (!rawDiff || (diffNum === 0 && actualNum !== targetNum)) {
+          diffNum = actualNum - targetNum;
+        }
+        const diff = String(Math.round(diffNum));
+
+        let rateStr = rawRate ? (rawRate.includes("%") ? rawRate : `${rawRate}%`) : "0%";
+        let rateNum = parseNumSafe(rateStr);
+        if ((!rawRate || rateNum === 0) && targetNum > 0 && actualNum > 0) {
+          rateNum = Math.round((actualNum / targetNum) * 100);
+          rateStr = `${rateNum}%`;
+        }
+        const diffText = diffNum > 0 ? `超標 ${Math.round(diffNum)} 萬` : `差距 ${Math.abs(Math.round(diffNum))} 萬`;
+        return { target, actual, diff, rateStr, rateNum, diffText };
+      };
+
       for (let r = (totalRowIdx > 0 ? totalRowIdx : 0); r < matrix.length; r++) {
         const row = matrix[r];
         const rowStr = row.map(getCellStr).join(" ");
 
         if (rowStr.includes("LEB")) {
-          const target = (colChallengeTarget >= 0 && getCellStr(row[colChallengeTarget])) || "0";
-          const actual = (colActual >= 0 && getCellStr(row[colActual])) || "0";
-          const diff = (colDiff >= 0 && getCellStr(row[colDiff])) || "0";
-          const rate = (colRate >= 0 && getCellStr(row[colRate])) || "0%";
-          metrics.lebTarget = target;
-          metrics.lebActual = actual;
-          metrics.lebRate = rate.includes("%") ? rate : `${rate}%`;
-          metrics.lebRateNum = parseFloat(rate.replace(/%/g, "")) || 0;
-          const dNum = parseFloat(diff.replace(/,/g, "")) || 0;
-          metrics.lebDiffText = dNum >= 0 ? `超標 ${diff} 萬` : `差距 ${Math.abs(dNum)} 萬`;
+          const m = resolveProdRowMetrics(row);
+          metrics.lebTarget = m.target;
+          metrics.lebActual = m.actual;
+          metrics.lebDiff = m.diff;
+          metrics.lebRate = m.rateStr;
+          metrics.lebRateNum = m.rateNum;
+          metrics.lebDiffText = m.diffText;
         } else if (rowStr.includes("LNH")) {
-          const target = (colChallengeTarget >= 0 && getCellStr(row[colChallengeTarget])) || "0";
-          const actual = (colActual >= 0 && getCellStr(row[colActual])) || "0";
-          const diff = (colDiff >= 0 && getCellStr(row[colDiff])) || "0";
-          const rate = (colRate >= 0 && getCellStr(row[colRate])) || "0%";
-          metrics.lnhTarget = target;
-          metrics.lnhActual = actual;
-          metrics.lnhRate = rate.includes("%") ? rate : `${rate}%`;
-          metrics.lnhRateNum = parseFloat(rate.replace(/%/g, "")) || 0;
-          const dNum = parseFloat(diff.replace(/,/g, "")) || 0;
-          metrics.lnhDiffText = dNum >= 0 ? `超標 ${diff} 萬` : `差距 ${Math.abs(dNum)} 萬`;
+          const m = resolveProdRowMetrics(row);
+          metrics.lnhTarget = m.target;
+          metrics.lnhActual = m.actual;
+          metrics.lnhDiff = m.diff;
+          metrics.lnhRate = m.rateStr;
+          metrics.lnhRateNum = m.rateNum;
+          metrics.lnhDiffText = m.diffText;
         } else if (rowStr.includes("LPN") || rowStr.includes("PLC")) {
-          const target = (colChallengeTarget >= 0 && getCellStr(row[colChallengeTarget])) || "0";
-          const actual = (colActual >= 0 && getCellStr(row[colActual])) || "0";
-          const diff = (colDiff >= 0 && getCellStr(row[colDiff])) || "0";
-          const rate = (colRate >= 0 && getCellStr(row[colRate])) || "0%";
-          metrics.plcTarget = target;
-          metrics.plcActual = actual;
-          metrics.plcRate = rate.includes("%") ? rate : `${rate}%`;
-          metrics.plcRateNum = parseFloat(rate.replace(/%/g, "")) || 0;
-          const dNum = parseFloat(diff.replace(/,/g, "")) || 0;
-          metrics.plcDiffText = dNum >= 0 ? `超標 ${diff} 萬` : `差距 ${Math.abs(dNum)} 萬`;
+          const m = resolveProdRowMetrics(row);
+          metrics.plcTarget = m.target;
+          metrics.plcActual = m.actual;
+          metrics.plcDiff = m.diff;
+          metrics.plcRate = m.rateStr;
+          metrics.plcRateNum = m.rateNum;
+          metrics.plcDiffText = m.diffText;
         }
       }
 
-      // 7. 依據選定的業務員 (targetSales) 動態提取個人業績或主管營運區業績
-      if (isManager) {
-        // 主管模式：卡片 1 直接以「營運區營收戰報」為主視角
-        metrics.salesName = targetSales || "";
-        metrics.salesTarget = metrics.totalTarget;
-        metrics.salesActual = metrics.totalActual;
-        metrics.salesDiff = metrics.totalDiff;
-        metrics.salesRate = metrics.totalRate;
-        metrics.salesRateNum = metrics.totalRateNum;
-        metrics.salesDiffText = metrics.diffText;
-        // 自製品三大卡片直接顯示營運區實績
-        metrics.personalLeb = metrics.lebActual;
-        metrics.personalLnh = metrics.lnhActual;
-        metrics.personalPlc = metrics.plcActual;
-      } else {
-        // 一般業務員模式 (如葉仁豪、曾仁君、邱文輝等)：在總表中搜尋該業務員
+      // 計算區域「士林品合計」（士林伺服＋士林變頻器＋士林PLC 合計與合計達成率）
+      const regionShihlinTargetNum = parseNumSafe(metrics.lebTarget) + parseNumSafe(metrics.lnhTarget) + parseNumSafe(metrics.plcTarget);
+      const regionShihlinActualNum = parseNumSafe(metrics.lebActual) + parseNumSafe(metrics.lnhActual) + parseNumSafe(metrics.plcActual);
+      const regionShihlinDiffNum = regionShihlinActualNum - regionShihlinTargetNum;
+      const regionShihlinRateNum = regionShihlinTargetNum > 0
+        ? Math.round((regionShihlinActualNum / regionShihlinTargetNum) * 100)
+        : 0;
+      metrics.shihlinTotalTarget = formatScoreboardAmount(regionShihlinTargetNum, 0);
+      metrics.shihlinTotalActual = formatScoreboardAmount(regionShihlinActualNum, 0);
+      metrics.shihlinTotalDiff = String(Math.round(regionShihlinDiffNum));
+      metrics.shihlinTotalRateNum = regionShihlinRateNum;
+      metrics.shihlinTotalRate = `${regionShihlinRateNum}%`;
+
+      // 7. 依據選定的業務員 (targetSales) 動態提取個人業績（無數據時一律如實歸零，絕不套用區域目標充數）
+      if (targetSales) {
         let foundSales = false;
         for (let r = (headerRowIdx >= 0 ? headerRowIdx + 1 : 0); r < (totalRowIdx > 0 ? totalRowIdx : matrix.length); r++) {
           const row = matrix[r];
@@ -9842,16 +9970,19 @@ document.addEventListener("DOMContentLoaded", () => {
               metrics.salesDiff = getCellStr(row[colDiff]);
             }
 
-            const sT = parseFloat((metrics.salesTarget || "0").replace(/,/g, ""));
-            const sA = parseFloat((metrics.salesActual || "0").replace(/,/g, ""));
+            const sT = parseFloat((metrics.salesTarget || "0").replace(/,/g, "")) || 0;
+            const sA = parseFloat((metrics.salesActual || "0").replace(/,/g, "")) || 0;
             if (sT > 0) {
               if (!metrics.salesRate || metrics.salesRate === "0%") {
                 const rVal = ((sA / sT) * 100).toFixed(1);
                 metrics.salesRate = `${rVal}%`;
                 metrics.salesRateNum = parseFloat(rVal) || 0;
               }
-              const diff = metrics.salesDiff ? parseFloat(metrics.salesDiff.replace(/,/g, "")) : (sA - sT);
-              metrics.salesDiffText = diff >= 0 ? `超標 ${Math.round(diff)} 萬元` : `尚差 ${Math.abs(Math.round(diff))} 萬元`;
+              const diff = (colDiff >= 0 && metrics.salesDiff && (parseFloat(metrics.salesDiff.replace(/,/g, "")) !== 0 || sA === sT))
+                ? parseFloat(metrics.salesDiff.replace(/,/g, ""))
+                : (sA - sT);
+              metrics.salesDiff = String(Math.round(diff));
+              metrics.salesDiffText = diff > 0 ? `超標 ${Math.round(diff)} 萬元` : `差距 ${Math.abs(Math.round(diff))} 萬元`;
             }
             break;
           }
@@ -9861,17 +9992,19 @@ document.addEventListener("DOMContentLoaded", () => {
           metrics.salesName = targetSales;
           metrics.salesTarget = "0";
           metrics.salesActual = "0";
+          metrics.salesDiff = "0";
           metrics.salesRate = "0%";
           metrics.salesRateNum = 0;
           metrics.salesDiffText = "尚無個人目標數據";
         }
 
         // 依業務員真實計算右表自製品個人出貨明細 (若右表無該員紀錄則真實回傳 0.00 萬)
-        if (shipmentsMatrix) {
+        if (shipmentsMatrix && Array.isArray(shipmentsMatrix) && shipmentsMatrix.length > 0) {
           const personalShipments = calculateSalespersonProductShipments(shipmentsMatrix, targetSales);
           metrics.personalLeb = personalShipments.leb.toFixed(2);
           metrics.personalLnh = personalShipments.lnh.toFixed(2);
           metrics.personalPlc = personalShipments.plc.toFixed(2);
+          metrics.personalShihlinTotal = (personalShipments.leb + personalShipments.lnh + personalShipments.plc).toFixed(2);
         }
       }
     } catch (err) {
@@ -9896,6 +10029,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const flowRateVal = document.getElementById("flowRateVal");
 
     const curRegion = getCurrentRegion();
+    const activeLoginSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+    const inspectedSales = getEffectiveHomeInspectSales();
 
     if (isRegion) {
       if (labelMainTarget) labelMainTarget.innerText = `本月${curRegion}目標：`;
@@ -9909,7 +10044,8 @@ document.addEventListener("DOMContentLoaded", () => {
         flowRateVal.innerText = metrics.totalRate || "0%";
       }
     } else {
-      if (labelMainTarget) labelMainTarget.innerText = "本月個人目標：";
+      const inspectLabelSuffix = (inspectedSales && inspectedSales !== activeLoginSales) ? `（${inspectedSales}）` : "";
+      if (labelMainTarget) labelMainTarget.innerText = `本月個人目標${inspectLabelSuffix}：`;
       if (labelMainActual) labelMainActual.innerText = "個人實績：";
       if (flowTargetVal) flowTargetVal.innerText = `${metrics.salesTarget || "0"}萬`;
       if (flowActualVal) flowActualVal.innerText = `${metrics.salesActual || "0"}萬`;
@@ -9987,8 +10123,8 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       if (kpiDetailLEB) {
         const diffNum = parseFloat((metrics.lebDiff || "0").replace(/,/g, "")) || 0;
-        const diffLabel = diffNum >= 0 ? "超標" : "差距";
-        kpiDetailLEB.innerHTML = `<span>${curRegion}目標：${metrics.lebTarget || "0"} 萬</span> <span>｜</span> <span>${curRegion}實績：${metrics.lebActual || "0"} 萬</span> <span>｜</span> <span>${diffLabel}：${Math.abs(Math.round(diffNum))} 萬</span>`;
+        const diffLabel = diffNum > 0 ? "超標" : "差距";
+        kpiDetailLEB.innerHTML = `<span>${curRegion}目標：${metrics.lebTarget || "0"} 萬</span> <span>｜</span> <span>${curRegion}實績：${metrics.lebActual || "0"} 萬</span> <span>｜</span> <span>${diffLabel}：${Math.abs(Math.round(diffNum)).toLocaleString()} 萬</span>`;
       }
       if (kpiBarLEB) {
         kpiBarLEB.className = `fluent-progress-bar ${lightLEB.barClass}`;
@@ -9996,17 +10132,20 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     } else {
       if (kpiValLEB) kpiValLEB.innerText = metrics.personalLeb || "0.00";
-      const pVal = parseFloat(metrics.personalLeb || "0");
+      const pVal = parseFloat(metrics.personalLeb || "0") || 0;
+      const pTarget = parseFloat(String(metrics.personalLebTarget || "0").replace(/,/g, "")) || 0;
+      const pRate = pTarget > 0 ? Math.round((pVal / pTarget) * 100) : 0;
       if (kpiTrafficLEB) {
         // 個人視角下隱藏右上標籤，保持畫面乾淨不干擾
         kpiTrafficLEB.style.display = "none";
       }
       if (kpiDetailLEB) {
-        kpiDetailLEB.innerHTML = `<span>個人出貨：<strong>${metrics.personalLeb || "0.00"}</strong> 萬</span> <span>｜</span> <span>${curRegion}挑戰目標：${metrics.lebTarget || "0"} 萬</span>`;
+        kpiDetailLEB.innerHTML = `<span>個人出貨：<strong>${metrics.personalLeb || "0.00"}</strong> 萬</span> <span>｜</span> <span>個人目標：${metrics.personalLebTarget || "0"} 萬</span>`;
       }
       if (kpiBarLEB) {
-        kpiBarLEB.className = `fluent-progress-bar bar-success`;
-        kpiBarLEB.style.width = pVal > 0 ? `${Math.min(100, Math.round((pVal / 100) * 100))}%` : "0%";
+        const pLight = getTrafficLight(pRate);
+        kpiBarLEB.className = `fluent-progress-bar ${pTarget > 0 ? pLight.barClass : "bar-danger"}`;
+        kpiBarLEB.style.width = pTarget > 0 ? `${Math.min(100, Math.max(0, pRate))}%` : "0%";
       }
     }
 
@@ -10027,8 +10166,8 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       if (kpiDetailLNH) {
         const diffNum = parseFloat((metrics.lnhDiff || "0").replace(/,/g, "")) || 0;
-        const diffLabel = diffNum >= 0 ? "超標" : "差距";
-        kpiDetailLNH.innerHTML = `<span>${curRegion}目標：${metrics.lnhTarget || "0"} 萬</span> <span>｜</span> <span>${curRegion}實績：${metrics.lnhActual || "0"} 萬</span> <span>｜</span> <span>${diffLabel}：${Math.abs(diffNum)} 萬</span>`;
+        const diffLabel = diffNum > 0 ? "超標" : "差距";
+        kpiDetailLNH.innerHTML = `<span>${curRegion}目標：${metrics.lnhTarget || "0"} 萬</span> <span>｜</span> <span>${curRegion}實績：${metrics.lnhActual || "0"} 萬</span> <span>｜</span> <span>${diffLabel}：${Math.abs(Math.round(diffNum)).toLocaleString()} 萬</span>`;
       }
       if (kpiBarLNH) {
         kpiBarLNH.className = `fluent-progress-bar ${lightLNH.barClass}`;
@@ -10036,17 +10175,20 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     } else {
       if (kpiValLNH) kpiValLNH.innerText = metrics.personalLnh || "0.00";
-      const pVal = parseFloat(metrics.personalLnh || "0");
+      const pVal = parseFloat(metrics.personalLnh || "0") || 0;
+      const pTarget = parseFloat(String(metrics.personalLnhTarget || "0").replace(/,/g, "")) || 0;
+      const pRate = pTarget > 0 ? Math.round((pVal / pTarget) * 100) : 0;
       if (kpiTrafficLNH) {
         // 個人視角下隱藏右上標籤，保持畫面乾淨不干擾
         kpiTrafficLNH.style.display = "none";
       }
       if (kpiDetailLNH) {
-        kpiDetailLNH.innerHTML = `<span>個人出貨：<strong>${metrics.personalLnh || "0.00"}</strong> 萬</span> <span>｜</span> <span>${curRegion}挑戰目標：${metrics.lnhTarget || "0"} 萬</span>`;
+        kpiDetailLNH.innerHTML = `<span>個人出貨：<strong>${metrics.personalLnh || "0.00"}</strong> 萬</span> <span>｜</span> <span>個人目標：${metrics.personalLnhTarget || "0"} 萬</span>`;
       }
       if (kpiBarLNH) {
-        kpiBarLNH.className = `fluent-progress-bar bar-success`;
-        kpiBarLNH.style.width = pVal > 0 ? `${Math.min(100, Math.round((pVal / 100) * 100))}%` : "0%";
+        const pLight = getTrafficLight(pRate);
+        kpiBarLNH.className = `fluent-progress-bar ${pTarget > 0 ? pLight.barClass : "bar-danger"}`;
+        kpiBarLNH.style.width = pTarget > 0 ? `${Math.min(100, Math.max(0, pRate))}%` : "0%";
       }
     }
 
@@ -10067,8 +10209,8 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       if (kpiDetailPLC) {
         const diffNum = parseFloat((metrics.plcDiff || "0").replace(/,/g, "")) || 0;
-        const diffLabel = diffNum >= 0 ? "超標" : "差距";
-        kpiDetailPLC.innerHTML = `<span>${curRegion}目標：${metrics.plcTarget || "0"} 萬</span> <span>｜</span> <span>${curRegion}實績：${metrics.plcActual || "0"} 萬</span> <span>｜</span> <span>${diffLabel}：${Math.abs(diffNum)} 萬</span>`;
+        const diffLabel = diffNum > 0 ? "超標" : "差距";
+        kpiDetailPLC.innerHTML = `<span>${curRegion}目標：${metrics.plcTarget || "0"} 萬</span> <span>｜</span> <span>${curRegion}實績：${metrics.plcActual || "0"} 萬</span> <span>｜</span> <span>${diffLabel}：${Math.abs(Math.round(diffNum)).toLocaleString()} 萬</span>`;
       }
       if (kpiBarPLC) {
         kpiBarPLC.className = `fluent-progress-bar ${lightPLC.barClass}`;
@@ -10076,34 +10218,80 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     } else {
       if (kpiValPLC) kpiValPLC.innerText = metrics.personalPlc || "0.00";
-      const pVal = parseFloat(metrics.personalPlc || "0");
+      const pVal = parseFloat(metrics.personalPlc || "0") || 0;
+      const pTarget = parseFloat(String(metrics.personalPlcTarget || "0").replace(/,/g, "")) || 0;
+      const pRate = pTarget > 0 ? Math.round((pVal / pTarget) * 100) : 0;
       if (kpiTrafficPLC) {
         // 個人視角下隱藏右上標籤，保持畫面乾淨不干擾
         kpiTrafficPLC.style.display = "none";
       }
       if (kpiDetailPLC) {
-        kpiDetailPLC.innerHTML = `<span>個人出貨：<strong>${metrics.personalPlc || "0.00"}</strong> 萬</span> <span>｜</span> <span>${curRegion}挑戰目標：${metrics.plcTarget || "0"} 萬</span>`;
+        kpiDetailPLC.innerHTML = `<span>個人出貨：<strong>${metrics.personalPlc || "0.00"}</strong> 萬</span> <span>｜</span> <span>個人目標：${metrics.personalPlcTarget || "0"} 萬</span>`;
       }
       if (kpiBarPLC) {
-        kpiBarPLC.className = `fluent-progress-bar bar-success`;
-        kpiBarPLC.style.width = pVal > 0 ? `${Math.min(100, Math.round((pVal / 100) * 100))}%` : "0%";
+        const pLight = getTrafficLight(pRate);
+        kpiBarPLC.className = `fluent-progress-bar ${pTarget > 0 ? pLight.barClass : "bar-danger"}`;
+        kpiBarPLC.style.width = pTarget > 0 ? `${Math.min(100, Math.max(0, pRate))}%` : "0%";
       }
     }
 
-    // 6. 頂部導覽列業務員名稱與頭像即時連動
+    // 5.5 卡片 5（最右側）：士林品合計與合計達成率
+    const kpiValTotal = document.getElementById("kpiValShihlinTotal");
+    const kpiTrafficTotal = document.getElementById("kpiTrafficShihlinTotal");
+    const kpiDetailTotal = document.getElementById("kpiDetailShihlinTotal");
+    const kpiBarTotal = document.getElementById("kpiBarShihlinTotal");
+
+    if (isRegion) {
+      if (kpiValTotal) kpiValTotal.innerText = metrics.shihlinTotalActual || "0";
+      const rateTotalNum = metrics.shihlinTotalRateNum !== undefined ? metrics.shihlinTotalRateNum : 0;
+      const lightTotal = getTrafficLight(rateTotalNum);
+      if (kpiTrafficTotal) {
+        kpiTrafficTotal.style.display = isDriverViewActive ? "none" : "";
+        kpiTrafficTotal.className = `traffic-light-badge ${lightTotal.type}`;
+        kpiTrafficTotal.innerText = metrics.shihlinTotalRate || "0%";
+      }
+      if (kpiDetailTotal) {
+        const diffNum = parseFloat((metrics.shihlinTotalDiff || "0").replace(/,/g, "")) || 0;
+        const diffLabel = diffNum > 0 ? "超標" : "差距";
+        kpiDetailTotal.innerHTML = `<span>${curRegion}目標：${metrics.shihlinTotalTarget || "0"} 萬</span> <span>｜</span> <span>${curRegion}實績：${metrics.shihlinTotalActual || "0"} 萬</span> <span>｜</span> <span>${diffLabel}：${Math.abs(Math.round(diffNum)).toLocaleString()} 萬</span>`;
+      }
+      if (kpiBarTotal) {
+        kpiBarTotal.className = `fluent-progress-bar ${lightTotal.barClass}`;
+        kpiBarTotal.style.width = `${Math.min(100, Math.max(0, rateTotalNum))}%`;
+      }
+    } else {
+      if (kpiValTotal) kpiValTotal.innerText = metrics.personalShihlinTotal || "0.00";
+      const pTotalTarget = parseFloat(String(metrics.personalShihlinTotalTarget || "0").replace(/,/g, "")) || 0;
+      const pTotalRateNum = metrics.personalShihlinTotalRateNum !== undefined ? metrics.personalShihlinTotalRateNum : 0;
+      const lightPersonalTotal = getTrafficLight(pTotalRateNum);
+      if (kpiTrafficTotal) {
+        kpiTrafficTotal.style.display = isDriverViewActive ? "none" : "";
+        kpiTrafficTotal.className = `traffic-light-badge ${lightPersonalTotal.type}`;
+        kpiTrafficTotal.innerText = metrics.personalShihlinTotalRate || "0%";
+      }
+      if (kpiDetailTotal) {
+        kpiDetailTotal.innerHTML = `<span>個人出貨：<strong>${metrics.personalShihlinTotal || "0.00"}</strong> 萬</span> <span>｜</span> <span>個人目標：${metrics.personalShihlinTotalTarget || "0"} 萬</span>`;
+      }
+      if (kpiBarTotal) {
+        kpiBarTotal.className = `fluent-progress-bar ${lightPersonalTotal.barClass}`;
+        kpiBarTotal.style.width = pTotalTarget > 0 ? `${Math.min(100, Math.max(0, pTotalRateNum))}%` : "0%";
+      }
+    }
+
+    // 6. 頂部導覽列業務員名稱與頭像一律顯示真實當前登入／啟用業務，嚴禁被主管唯讀檢視對象覆蓋
     const currentSalesDisplay = document.getElementById("currentSalesDisplay");
     const headerUserAvatar = document.getElementById("headerUserAvatar");
     if (currentSalesDisplay) {
-      currentSalesDisplay.innerText = metrics.salesName || "未登入";
+      currentSalesDisplay.innerText = activeLoginSales || "未登入";
     }
     if (headerUserAvatar) {
-      headerUserAvatar.innerText = (metrics.salesName && metrics.salesName.charAt(0)) || "-";
+      headerUserAvatar.innerText = (activeLoginSales && activeLoginSales.charAt(0)) || "-";
     }
 
-    // 7. 同步更新系統設定下拉選單
+    // 7. 同步更新系統設定下拉選單（維持真實啟用身分）
     const selectActiveSales = document.getElementById("selectActiveSales");
-    if (selectActiveSales && metrics.salesName && selectActiveSales.value !== metrics.salesName) {
-      selectActiveSales.value = metrics.salesName;
+    if (selectActiveSales && activeLoginSales && selectActiveSales.value !== activeLoginSales) {
+      selectActiveSales.value = activeLoginSales;
     }
 
     // 8. 載入並渲染三大產品線領先指標 (驅動目標) 與審核面板
@@ -10205,14 +10393,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // 最下方「資料確認」按鈕：解析表格數據並同步連動首頁戰情總覽與公司共用雲端
   if (btnConfirmTablesReady) {
     btnConfirmTablesReady.addEventListener("click", async () => {
-      const activeSales = localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "";
       const currentGrid = (tablePastedTargets && tablePastedTargets._gridMatrix) || [];
       const currentShipments = (tablePastedShipments && tablePastedShipments._gridMatrix) || [];
-      const metrics = parseTargetsGridToMetrics(currentGrid, currentShipments, activeSales);
-      if (metrics) {
-        lastParsedMetrics = metrics;
-        applyScoreboardMetrics(metrics, currentScoreboardScope);
-      }
+      renderHomeDashboard();
       const syncRes = await syncScoreboardGridsToCloudNow(currentGrid, currentShipments);
       if (syncRes && syncRes.ok && !syncRes.localOnly) {
         showAuthToast("資料確認完成，已同步更新看板與雲端硬碟");
@@ -14611,17 +14794,40 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // 1. 綁定附圖一紅框處「單一立體切換按鈕」 (區域目標 ⮂ 個人目標)
+  // 1. 綁定附圖一紅框處「單一立體切換按鈕」 (區域目標 ⮂ 個人目標) ＋ 主管切換業務選單
   function setupScoreboardScopeSwitch() {
     const btnToggle = document.getElementById("btnToggleScope");
-    if (!btnToggle) return;
+    if (btnToggle) {
+      btnToggle.onclick = () => {
+        if (currentScoreboardScope === "region") {
+          currentScoreboardScope = "personal";
+        } else {
+          currentScoreboardScope = "region";
+          homeInspectSales = "";
+        }
+        renderHomeDashboard();
+      };
+    }
 
-    btnToggle.onclick = () => {
-      // 點一下在 region 與 personal 之間切換
-      currentScoreboardScope = (currentScoreboardScope === "region") ? "personal" : "region";
-      updateScopeSwitchUI(currentScoreboardScope);
-      if (lastParsedMetrics) applyScoreboardMetrics(lastParsedMetrics, currentScoreboardScope);
-    };
+    const selectHomeInspectSales = document.getElementById("selectHomeInspectSales");
+    if (selectHomeInspectSales) {
+      selectHomeInspectSales.addEventListener("change", () => {
+        if (!canUseHomeManagerSalesSwitch()) {
+          homeInspectSales = "";
+          renderHomeManagerSalesSelector();
+          return;
+        }
+        const val = String(selectHomeInspectSales.value || "").trim();
+        if (!val || val === "__REGION__") {
+          homeInspectSales = "";
+          currentScoreboardScope = "region";
+        } else {
+          homeInspectSales = val;
+          currentScoreboardScope = "personal";
+        }
+        renderHomeDashboard();
+      });
+    }
   }
 
   function updateScopeSwitchUI(scope) {
@@ -14655,6 +14861,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const btn = document.getElementById("btnGlobalToggleDriver");
     const hint = document.getElementById("txtCurrentViewMode");
     const cardPersonal = document.getElementById("cardHeroPersonal");
+    const cardShihlinTotal = document.getElementById("cardHeroShihlinTotal");
 
     if (btn) {
       if (isActive) {
@@ -14662,6 +14869,7 @@ document.addEventListener("DOMContentLoaded", () => {
         btn.setAttribute("aria-expanded", "true");
         if (hint) hint.innerText = "目前檢視：領先指標";
         if (cardPersonal) cardPersonal.classList.add("collapsed");
+        if (cardShihlinTotal) cardShihlinTotal.classList.add("collapsed");
         document.querySelectorAll(".kpi-outcome-body").forEach(el => el.classList.add("collapsed"));
         document.querySelectorAll(".kpi-driver-body").forEach(el => el.classList.add("expanded"));
       } else {
@@ -14669,6 +14877,7 @@ document.addEventListener("DOMContentLoaded", () => {
         btn.setAttribute("aria-expanded", "false");
         if (hint) hint.innerText = "目前檢視：業績狀況";
         if (cardPersonal) cardPersonal.classList.remove("collapsed");
+        if (cardShihlinTotal) cardShihlinTotal.classList.remove("collapsed");
         document.querySelectorAll(".kpi-outcome-body").forEach(el => el.classList.remove("collapsed"));
         document.querySelectorAll(".kpi-driver-body").forEach(el => el.classList.remove("expanded"));
       }
@@ -14678,10 +14887,14 @@ document.addEventListener("DOMContentLoaded", () => {
       const kpiTrafficLEB = document.getElementById("kpiTrafficLEB");
       const kpiTrafficLNH = document.getElementById("kpiTrafficLNH");
       const kpiTrafficPLC = document.getElementById("kpiTrafficPLC");
+      const kpiTrafficTotal = document.getElementById("kpiTrafficShihlinTotal");
       const showTraffic = (!isActive && currentScoreboardScope === "region");
       [kpiTrafficLEB, kpiTrafficLNH, kpiTrafficPLC].forEach(el => {
         if (el) el.style.display = showTraffic ? "" : "none";
       });
+      if (kpiTrafficTotal) {
+        kpiTrafficTotal.style.display = isActive ? "none" : "";
+      }
     }
   }
 
@@ -32356,8 +32569,39 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-16）｜日報行動方案與產業別選項完全對齊舊系統，並移除專案案件重複欄位</span>
-        <span class="help-changelog-tag">最新版本・跨系統選項一致、消除重複輸入負擔</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-16）｜首頁無目標歸零修正、主管切換業務檢視與新增「士林品合計」卡片</span>
+        <span class="help-changelog-tag">最新版本・數字真實呈現、主管唯讀查核與合計達成率</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>個人視角無目標數字一律如實歸零</strong>：先前業務員個人無各產品線獨立目標時，三張產品卡片下方卻誤借用「北辦挑戰目標：560 / 560 / 158 萬」充數，且進度條以固定 100 萬估算顯示；本次改為無資料一律顯示「個人目標：0 萬」且進度條歸零，同時修正區域卡片差異欄空白或為 0 時誤顯示「超標：0 萬」之問題。<br>
+          2. <strong>主管首頁直接切換檢視各業務業績狀況</strong>：新增主管專用「檢視業務」下拉選單，可於首頁直接切換檢視區域整體或所屬營運區內任一業務員之目標、實績、達成率與領先指標，毋須反覆切換登入身分。<br>
+          3. <strong>最右側新增「士林品合計」卡片與合計達成率</strong>：於首頁三大產品線右側補齊第 4 張卡片「士林品合計」，即時加總士林伺服、士林變頻器與士林PLC 金額並顯示合計達成率。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：於 <code>#scopeSwitchContainer</code> 新增 <code>#homeManagerSalesWrap</code>／<code>#selectHomeInspectSales</code> 主管檢視業務選單；於 <code>#kpiHeroGrid</code> 最右側新增 <code>#cardHeroShihlinTotal</code> 士林品合計卡片；更新資源版號為 <code>?v=20261216_v1_5_13</code>。<br>
+          2. <code>web/css/style.css</code>：新增主管業務切換選單之深淺雙模式高對比樣式、手機端 <code>16px</code> 防自動放大規則及 <code>#cardHeroShihlinTotal.collapsed</code> 領先指標折疊隱藏樣式。<br>
+          3. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.5.13</code>；新增 <code>canUseHomeManagerSalesSwitch</code>、<code>getHomeInspectableSalesList</code>、<code>getEffectiveHomeInspectSales</code>、<code>renderHomeManagerSalesSelector</code>；重構 <code>parseTargetsGridToMetrics</code>、<code>applyScoreboardMetrics</code>、<code>renderHomeDashboard</code>、<code>setupScoreboardScopeSwitch</code>、<code>updateGlobalDriverView</code>、<code>updateManagerUIVisibility</code> 與 <code>performSafeLogout</code>。<br>
+          4. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.5.13</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>零目標防呆與真實差異計算</strong>：<code>parseTargetsGridToMetrics</code> 之 <code>resolveProdRowMetrics</code> 當差異欄空白或為 0 且實績不等於目標時，自動以 <code>實績 - 目標</code> 算出真實差距（避免誤報超標 0 萬）；士林品合計達成率僅於合計目標大於 0 時計算，否則維持 <code>0%</code>。<br>
+          2. <strong>跨帳號資安隔離</strong>：<code>homeInspectSales</code> 僅作為首頁唯讀查詢暫存，絕不覆寫真實登入者 <code>shihlin_pwa_active_sales</code>、右上角使用者頭像或設定頁身分，也不影響報價單、客戶主檔與進行中案件；<code>getEffectiveHomeInspectSales</code> 強制驗證主管或管理員權限並限制於所屬營運區名冊內；登出時透過 <code>performSafeLogout</code> 強制清空。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 日後若匯入檔開始提供個人分項產品目標（LEB／LNH／PLC），僅需於 <code>parseTargetsGridToMetrics</code> 補入對應欄位解析寫入 <code>personalLebTarget</code>、<code>personalLnhTarget</code>、<code>personalPlcTarget</code> 與 <code>personalShihlinTotalTarget</code>／<code>personalShihlinTotalRate</code>，卡片渲染與達成率進度條會自動生效。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.5.12（2026-12-16）｜日報行動方案與產業別選項完全對齊舊系統，並移除專案案件重複欄位</span>
+        <span class="help-changelog-tag">跨系統選項一致、消除重複輸入負擔</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">
@@ -35942,10 +36186,12 @@ document.addEventListener("DOMContentLoaded", () => {
       window.__shihlinClearImageDraftUI();
     }
 
-    // 登出或切換帳號時強制清空團隊總覽暫存並切回個人檢視，避免跨角色畫面殘留
+    // 登出或切換帳號時強制清空團隊總覽與首頁主管檢視暫存，避免跨角色畫面殘留
     p4DashViewMode = "personal";
     p4DashInspectSales = "";
     p4TeamMetaCache = null;
+    homeInspectSales = "";
+    currentScoreboardScope = null;
     if (typeof syncDashboardModeControls === "function") {
       syncDashboardModeControls();
     }

@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.6.0";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-18 09:50:00";
-  const SYSTEM_APP_RELEASE_NOTES = "新增每日原始業績 Excel 免整理高速匯入（本地去客戶化歸戶）、年度全產品目標匯入換算年計月目標，以及士林品三階梯（年計／月挑戰／週堆疊）主管管理與業務週回報功能";
+  const SYSTEM_APP_VERSION = "v1.6.1";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-18 10:25:00";
+  const SYSTEM_APP_RELEASE_NOTES = "排除首頁檢視業務選單與三階梯管理表之非業務人員、移除年度目標表贅字標籤、三階梯與年度表全面改採整數顯示並重塑微軟三色分區表頭排版";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -8617,16 +8617,15 @@ document.addEventListener("DOMContentLoaded", () => {
     return canAccessAdminConsole() || isSalesManager(getRealLoggedInSalesName());
   }
 
+  function getHomePerformanceSalesList() {
+    const regionScope = getActiveUserRegionScope();
+    const eligible = getForecastEligibleSalespersonsByRegion(regionScope);
+    return (Array.isArray(eligible) ? eligible : []).filter(s => s && s.name && !String(s.name).includes("測試"));
+  }
+
   function getHomeInspectableSalesList() {
     if (!canUseHomeManagerSalesSwitch()) return [];
-    const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
-    const regionScope = getActiveUserRegionScope();
-    const scoped = getOrderedSalespersonsByRegion(regionScope);
-    const baseList = scoped.length > 0 ? scoped.slice() : getOrderedSalespersons().slice();
-    if (curSales && !baseList.some(s => s && s.name === curSales)) {
-      baseList.unshift({ name: curSales, region: regionScope });
-    }
-    return baseList.filter(s => s && s.name);
+    return getHomePerformanceSalesList();
   }
 
   function getEffectiveHomeInspectSales() {
@@ -11220,55 +11219,60 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  // 渲染「士林品年度目標表」預覽與單位換算清單
+  // 渲染「士林品年度目標表」預覽清單（純整數呈現並消除合計尾差）
   function renderAnnualTargetsPreview() {
     const wrap = document.getElementById("annualTargetsPreviewWrap");
-    const metaPill = document.getElementById("badgeAnnualTargetsMeta");
     if (!wrap) return;
     const annualData = readJsonStorageSafe("shihlin_annual_product_targets_v1", null);
     if (!annualData || !annualData.by_sales || Object.keys(annualData.by_sales).length === 0) {
-      if (metaPill) metaPill.classList.add("hidden");
-      wrap.innerHTML = `<div class="admin-empty-hint">尚未匯入年度目標檔；匯入後系統會自動依單位與月份換算每位業務員的士林伺服、士林變頻器、士林PLC 與士林品合計「年計月目標」。</div>`;
+      wrap.innerHTML = `<div class="admin-empty-hint">尚未匯入年度目標檔；匯入後系統會自動換算每位業務員的士林伺服、士林變頻器、士林PLC 與士林品合計「年計月目標」。</div>`;
       return;
     }
 
-    if (metaPill) {
-      const divInfo = (annualData.unit_divisor === 10 ? "千元" : "萬元") + (annualData.month_divisor === 12 ? " / 年度÷12" : "");
-      metaPill.textContent = `已換算月目標（${divInfo}）`;
-      metaPill.classList.remove("hidden");
-    }
-
-    const regionScope = getActiveUserRegionScope();
-    const roster = getOrderedSalespersonsByRegion(regionScope);
+    const roster = getHomePerformanceSalesList();
     const orderedNames = [];
     roster.forEach(s => { if (s && s.name && annualData.by_sales[s.name]) orderedNames.push(s.name); });
-    Object.keys(annualData.by_sales).forEach(n => { if (!orderedNames.includes(n)) orderedNames.push(n); });
+    Object.keys(annualData.by_sales).forEach(n => {
+      if (n && !n.includes("測試") && !orderedNames.includes(n)) orderedNames.push(n);
+    });
 
     let sumLeb = 0, sumLnh = 0, sumPlc = 0, sumTot = 0;
     const rowsHtml = orderedNames.map(sName => {
       const rec = annualData.by_sales[sName] || {};
-      const leb = roundMoney2(rec.leb || 0);
-      const lnh = roundMoney2(rec.lnh || 0);
-      const plc = roundMoney2(rec.plc || 0);
-      const tot = roundMoney2(leb + lnh + plc);
+      const leb = Math.round(Number(rec.leb) || 0);
+      const lnh = Math.round(Number(rec.lnh) || 0);
+      const plc = Math.round(Number(rec.plc) || 0);
+      const tot = leb + lnh + plc;
       sumLeb += leb; sumLnh += lnh; sumPlc += plc; sumTot += tot;
-      return `<tr><td>${escapeHtml(sName)}</td><td>${leb.toFixed(1)}</td><td>${lnh.toFixed(1)}</td><td>${plc.toFixed(1)}</td><td><strong>${tot.toFixed(1)}</strong></td></tr>`;
+      return `<tr><td class="col-sales-sticky">${escapeHtml(sName)}</td><td class="col-tier-annual">${leb.toLocaleString()}</td><td class="col-tier-annual">${lnh.toLocaleString()}</td><td class="col-tier-annual">${plc.toLocaleString()}</td><td class="col-tier-annual"><strong>${tot.toLocaleString()}</strong></td></tr>`;
     }).join("");
 
     wrap.innerHTML = `
       <table class="shihlin-admin-table">
         <thead>
-          <tr><th>業務員</th><th>士林伺服 (萬/月)</th><th>士林變頻器 (萬/月)</th><th>士林PLC (萬/月)</th><th>士林品合計 (萬/月)</th></tr>
+          <tr>
+            <th class="col-sales-sticky">業務員</th>
+            <th class="col-tier-annual">士林伺服 (萬/月)</th>
+            <th class="col-tier-annual">士林變頻器 (萬/月)</th>
+            <th class="col-tier-annual">士林PLC (萬/月)</th>
+            <th class="col-tier-annual">士林品合計 (萬/月)</th>
+          </tr>
         </thead>
         <tbody>${rowsHtml}</tbody>
         <tfoot>
-          <tr><td>人員加總</td><td>${roundMoney2(sumLeb).toFixed(1)}</td><td>${roundMoney2(sumLnh).toFixed(1)}</td><td>${roundMoney2(sumPlc).toFixed(1)}</td><td>${roundMoney2(sumTot).toFixed(1)}</td></tr>
+          <tr>
+            <td class="col-sales-sticky">人員加總</td>
+            <td class="col-tier-annual">${sumLeb.toLocaleString()}</td>
+            <td class="col-tier-annual">${sumLnh.toLocaleString()}</td>
+            <td class="col-tier-annual">${sumPlc.toLocaleString()}</td>
+            <td class="col-tier-annual">${sumTot.toLocaleString()}</td>
+          </tr>
         </tfoot>
       </table>
     `;
   }
 
-  // 渲染「士林品每月挑戰目標與每週堆疊管理」主管表格
+  // 渲染「士林品每月挑戰目標與每週堆疊管理」主管表格（僅列在職業務員、純整數顯示與微軟三色分區）
   function renderShihlinLadderAdminTable() {
     const wrap = document.getElementById("shihlinLadderAdminWrap");
     const monthInput = document.getElementById("inputShihlinPlanMonth");
@@ -11277,8 +11281,7 @@ document.addEventListener("DOMContentLoaded", () => {
       monthInput.value = getActiveScoreboardMonthKey(lastParsedMetrics);
     }
     const ym = (monthInput && monthInput.value) ? monthInput.value : getActiveScoreboardMonthKey(lastParsedMetrics);
-    const regionScope = getActiveUserRegionScope();
-    const roster = getOrderedSalespersonsByRegion(regionScope);
+    const roster = getHomePerformanceSalesList();
     const annualData = readJsonStorageSafe("shihlin_annual_product_targets_v1", null);
     const planMap = readJsonStorageSafe("shihlin_monthly_shihlin_plan_v1", {});
     const ymPack = (planMap && planMap[ym]) || {};
@@ -11295,28 +11298,28 @@ document.addEventListener("DOMContentLoaded", () => {
       const ann = (annualData && annualData.by_sales && annualData.by_sales[sName]) || {};
       const ch = chalBySales[sName] || {};
       const st = stackBySales[sName] || {};
-      const annTot = roundMoney2((ann.leb || 0) + (ann.lnh || 0) + (ann.plc || 0));
-      const chLeb = roundMoney2(ch.leb || 0);
-      const chLnh = roundMoney2(ch.lnh || 0);
-      const chPlc = roundMoney2(ch.plc || 0);
-      const chTot = roundMoney2(chLeb + chLnh + chPlc);
-      const stLeb = roundMoney2(st.leb || 0);
-      const stLnh = roundMoney2(st.lnh || 0);
-      const stPlc = roundMoney2(st.plc || 0);
-      const stTot = roundMoney2(stLeb + stLnh + stPlc);
+      const annTot = Math.round(Number(ann.leb) || 0) + Math.round(Number(ann.lnh) || 0) + Math.round(Number(ann.plc) || 0);
+      const chLeb = Math.round(Number(ch.leb) || 0);
+      const chLnh = Math.round(Number(ch.lnh) || 0);
+      const chPlc = Math.round(Number(ch.plc) || 0);
+      const chTot = chLeb + chLnh + chPlc;
+      const stLeb = Math.round(Number(st.leb) || 0);
+      const stLnh = Math.round(Number(st.lnh) || 0);
+      const stPlc = Math.round(Number(st.plc) || 0);
+      const stTot = stLeb + stLnh + stPlc;
 
       return `
         <tr data-sales="${escapeHtml(sName)}">
-          <td>${escapeHtml(sName)}</td>
-          <td>${annTot.toFixed(1)}</td>
-          <td><input type="number" class="shihlin-num-input js-ladder-input" data-tier="challenge" data-prod="leb" min="0" max="999999" step="0.1" value="${chLeb || ""}" placeholder="0" /></td>
-          <td><input type="number" class="shihlin-num-input js-ladder-input" data-tier="challenge" data-prod="lnh" min="0" max="999999" step="0.1" value="${chLnh || ""}" placeholder="0" /></td>
-          <td><input type="number" class="shihlin-num-input js-ladder-input" data-tier="challenge" data-prod="plc" min="0" max="999999" step="0.1" value="${chPlc || ""}" placeholder="0" /></td>
-          <td class="js-row-chal-total"><strong>${chTot.toFixed(1)}</strong></td>
-          <td><input type="number" class="shihlin-num-input js-ladder-input" data-tier="stack" data-prod="leb" min="0" max="999999" step="0.1" value="${stLeb || ""}" placeholder="0" /></td>
-          <td><input type="number" class="shihlin-num-input js-ladder-input" data-tier="stack" data-prod="lnh" min="0" max="999999" step="0.1" value="${stLnh || ""}" placeholder="0" /></td>
-          <td><input type="number" class="shihlin-num-input js-ladder-input" data-tier="stack" data-prod="plc" min="0" max="999999" step="0.1" value="${stPlc || ""}" placeholder="0" /></td>
-          <td class="js-row-stack-total"><strong>${stTot.toFixed(1)}</strong></td>
+          <td class="col-sales-sticky">${escapeHtml(sName)}</td>
+          <td class="col-tier-annual col-group-divider">${annTot.toLocaleString()}</td>
+          <td class="col-tier-challenge col-group-divider"><input type="number" class="shihlin-num-input js-ladder-input" data-tier="challenge" data-prod="leb" min="0" max="999999" step="1" value="${chLeb || ""}" placeholder="0" /></td>
+          <td class="col-tier-challenge"><input type="number" class="shihlin-num-input js-ladder-input" data-tier="challenge" data-prod="lnh" min="0" max="999999" step="1" value="${chLnh || ""}" placeholder="0" /></td>
+          <td class="col-tier-challenge"><input type="number" class="shihlin-num-input js-ladder-input" data-tier="challenge" data-prod="plc" min="0" max="999999" step="1" value="${chPlc || ""}" placeholder="0" /></td>
+          <td class="col-tier-challenge-total js-row-chal-total">${chTot.toLocaleString()}</td>
+          <td class="col-tier-stack col-group-divider"><input type="number" class="shihlin-num-input js-ladder-input" data-tier="stack" data-prod="leb" min="0" max="999999" step="1" value="${stLeb || ""}" placeholder="0" /></td>
+          <td class="col-tier-stack"><input type="number" class="shihlin-num-input js-ladder-input" data-tier="stack" data-prod="lnh" min="0" max="999999" step="1" value="${stLnh || ""}" placeholder="0" /></td>
+          <td class="col-tier-stack"><input type="number" class="shihlin-num-input js-ladder-input" data-tier="stack" data-prod="plc" min="0" max="999999" step="1" value="${stPlc || ""}" placeholder="0" /></td>
+          <td class="col-tier-stack-total js-row-stack-total">${stTot.toLocaleString()}</td>
         </tr>
       `;
     }).join("");
@@ -11325,29 +11328,35 @@ document.addEventListener("DOMContentLoaded", () => {
       <table class="shihlin-admin-table" id="tableShihlinLadderAdmin">
         <thead>
           <tr>
-            <th rowspan="2">業務員</th>
-            <th rowspan="2">年計合計</th>
-            <th colspan="4">${escapeHtml(ym)} 本月挑戰目標（萬元）</th>
-            <th colspan="4">${escapeHtml(ym)} 本週堆疊業績（萬元）</th>
+            <th rowspan="2" class="col-sales-sticky">業務員</th>
+            <th rowspan="2" class="col-tier-annual col-group-divider">年計月合計</th>
+            <th colspan="4" class="col-tier-challenge-group col-group-divider">${escapeHtml(ym)} 本月挑戰目標（萬元）</th>
+            <th colspan="4" class="col-tier-stack-group col-group-divider">${escapeHtml(ym)} 本週堆疊業績（萬元）</th>
           </tr>
           <tr>
-            <th>伺服</th><th>變頻器</th><th>PLC</th><th>合計</th>
-            <th>伺服</th><th>變頻器</th><th>PLC</th><th>合計</th>
+            <th class="col-tier-challenge col-group-divider">伺服</th>
+            <th class="col-tier-challenge">變頻器</th>
+            <th class="col-tier-challenge">PLC</th>
+            <th class="col-tier-challenge">合計</th>
+            <th class="col-tier-stack col-group-divider">伺服</th>
+            <th class="col-tier-stack">變頻器</th>
+            <th class="col-tier-stack">PLC</th>
+            <th class="col-tier-stack">合計</th>
           </tr>
         </thead>
         <tbody>${rowsHtml}</tbody>
         <tfoot>
           <tr>
-            <td>區域合計</td>
-            <td id="ladderFootAnnTotal">0.0</td>
-            <td id="ladderFootChLeb">0.0</td>
-            <td id="ladderFootChLnh">0.0</td>
-            <td id="ladderFootChPlc">0.0</td>
-            <td id="ladderFootChTot">0.0</td>
-            <td id="ladderFootStLeb">0.0</td>
-            <td id="ladderFootStLnh">0.0</td>
-            <td id="ladderFootStPlc">0.0</td>
-            <td id="ladderFootStTot">0.0</td>
+            <td class="col-sales-sticky">區域合計</td>
+            <td id="ladderFootAnnTotal" class="col-tier-annual col-group-divider">0</td>
+            <td id="ladderFootChLeb" class="col-tier-challenge col-group-divider">0</td>
+            <td id="ladderFootChLnh" class="col-tier-challenge">0</td>
+            <td id="ladderFootChPlc" class="col-tier-challenge">0</td>
+            <td id="ladderFootChTot" class="col-tier-challenge-total">0</td>
+            <td id="ladderFootStLeb" class="col-tier-stack col-group-divider">0</td>
+            <td id="ladderFootStLnh" class="col-tier-stack">0</td>
+            <td id="ladderFootStPlc" class="col-tier-stack">0</td>
+            <td id="ladderFootStTot" class="col-tier-stack-total">0</td>
           </tr>
         </tfoot>
       </table>
@@ -11364,10 +11373,11 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!tbl) return;
     let annTot = 0, chLeb = 0, chLnh = 0, chPlc = 0, stLeb = 0, stLnh = 0, stPlc = 0;
     tbl.querySelectorAll("tbody tr").forEach(tr => {
-      annTot += parseFloat(tr.children[1]?.textContent || "0") || 0;
+      const annText = String(tr.children[1]?.textContent || "0").replace(/,/g, "");
+      annTot += Math.round(parseFloat(annText) || 0);
       const getV = (tier, prod) => {
         const el = tr.querySelector(`.js-ladder-input[data-tier="${tier}"][data-prod="${prod}"]`);
-        const n = parseFloat(el ? el.value : "0") || 0;
+        const n = Math.round(parseFloat(el ? el.value : "0") || 0);
         return Math.max(0, Math.min(999999, n));
       };
       const c1 = getV("challenge", "leb");
@@ -11380,12 +11390,12 @@ document.addEventListener("DOMContentLoaded", () => {
       stLeb += s1; stLnh += s2; stPlc += s3;
       const cCell = tr.querySelector(".js-row-chal-total");
       const sCell = tr.querySelector(".js-row-stack-total");
-      if (cCell) cCell.innerHTML = `<strong>${roundMoney2(c1 + c2 + c3).toFixed(1)}</strong>`;
-      if (sCell) sCell.innerHTML = `<strong>${roundMoney2(s1 + s2 + s3).toFixed(1)}</strong>`;
+      if (cCell) cCell.textContent = (c1 + c2 + c3).toLocaleString();
+      if (sCell) sCell.textContent = (s1 + s2 + s3).toLocaleString();
     });
     const setTxt = (id, v) => {
       const el = document.getElementById(id);
-      if (el) el.textContent = roundMoney2(v).toFixed(1);
+      if (el) el.textContent = Math.round(v).toLocaleString();
     };
     setTxt("ladderFootAnnTotal", annTot);
     setTxt("ladderFootChLeb", chLeb);
@@ -11413,12 +11423,15 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!ann) return;
       ["leb", "lnh", "plc"].forEach(prod => {
         const el = tr.querySelector(`.js-ladder-input[data-tier="challenge"][data-prod="${prod}"]`);
-        if (el) el.value = roundMoney2(ann[prod] || 0);
+        if (el) {
+          const intVal = Math.round(Number(ann[prod]) || 0);
+          el.value = intVal > 0 ? String(intVal) : "";
+        }
       });
       filledCount++;
     });
     recalcShihlinLadderAdminTotals();
-    showAuthToast(`已為 ${filledCount} 位業務帶入年計月目標草稿，請微調後點「儲存三階梯設定」`);
+    showAuthToast(`已為 ${filledCount} 位業務帶入年計月目標整數草稿，請微調後點「儲存三階梯設定」`);
   }
 
   async function saveShihlinLadderPlanFromAdmin() {
@@ -11438,18 +11451,18 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!sName) return;
       const readVal = (tier, prod) => {
         const el = tr.querySelector(`.js-ladder-input[data-tier="${tier}"][data-prod="${prod}"]`);
-        const n = parseFloat(el ? el.value : "0") || 0;
-        return roundMoney2(Math.max(0, Math.min(999999, n)));
+        const n = Math.round(parseFloat(el ? el.value : "0") || 0);
+        return Math.max(0, Math.min(999999, n));
       };
       const cLeb = readVal("challenge", "leb");
       const cLnh = readVal("challenge", "lnh");
       const cPlc = readVal("challenge", "plc");
-      challengeBySales[sName] = { leb: cLeb, lnh: cLnh, plc: cPlc, total: roundMoney2(cLeb + cLnh + cPlc) };
+      challengeBySales[sName] = { leb: cLeb, lnh: cLnh, plc: cPlc, total: cLeb + cLnh + cPlc };
 
       const sLeb = readVal("stack", "leb");
       const sLnh = readVal("stack", "lnh");
       const sPlc = readVal("stack", "plc");
-      stackBySales[sName] = { leb: sLeb, lnh: sLnh, plc: sPlc, total: roundMoney2(sLeb + sLnh + sPlc), updated_at: nowIso, updated_by: actor };
+      stackBySales[sName] = { leb: sLeb, lnh: sLnh, plc: sPlc, total: sLeb + sLnh + sPlc, updated_at: nowIso, updated_by: actor };
     });
 
     const planMap = readJsonStorageSafe("shihlin_monthly_shihlin_plan_v1", {});
@@ -34003,8 +34016,39 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-18）｜每日原始業績檔免整理匯入、年度目標換算與士林品三階梯管理</span>
-        <span class="help-changelog-tag">最新版本・一鍵直吃 ERP 原始檔、去客戶化資安隔離與三階梯對焦</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-18）｜排除非業務人員名單、移除贅字標籤、三階梯表改整數與微軟三色分區排版</span>
+        <span class="help-changelog-tag">最新版本・表頭精準對齊、純整數零尾差與三色分區一目了然</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>過濾首頁「檢視業務」選單與三階梯表之非業務人員</strong>：原本直接讀取轄區全部名冊，導致主管、助理、其他人員與測試帳號一併出現在下拉選單及三階梯管理表；本次統一僅列出職務為「業務」之在職人員（並排除測試帳號）。<br>
+          2. <strong>移除年度目標表多餘標籤與小數點尾差</strong>：刪除「已換算月目標（千元 / 年度÷12）」冗餘文字；年度目標表與三階梯管理表全面改為整數計算與顯示（無小數點），底列合計直接加總畫面整數徹底消除 0.1 尾差。<br>
+          3. <strong>重塑三階梯表頭排版與微軟三色分區配色</strong>：修正原本第二列第一格（「伺服」）誤套用白底靠左的樣式錯位，並比照年計（藍）、本月挑戰（紅）、本週堆疊（綠）加入高對比色調與區塊垂直分隔線。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：移除 <code>#badgeAnnualTargetsMeta</code> 贅字標籤；更新靜態資源載入參數為 <code>20261218_v1_6_1</code>。<br>
+          2. <code>web/css/style.css</code>：移除誤傷表頭之 <code>.shihlin-admin-table th:first-child</code> 規則，改採精準 <code>.col-sales-sticky</code> 與 <code>.col-tier-annual</code>／<code>.col-tier-challenge*</code>／<code>.col-tier-stack*</code>／<code>.col-group-divider</code>（含深色模式高對比配色）。<br>
+          3. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.6.1</code>；新增 <code>getHomePerformanceSalesList</code> 並更新 <code>getHomeInspectableSalesList</code>、<code>renderAnnualTargetsPreview</code>、<code>renderShihlinLadderAdminTable</code>、<code>recalcShihlinLadderAdminTotals</code>、<code>applyAnnualTargetsAsMonthlyChallengeDraft</code> 與 <code>saveShihlinLadderPlanFromAdmin</code>。<br>
+          4. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.6.1</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>統一純業務員篩選口徑</strong>：沿用系統「業績預測」相同之 <code>getForecastEligibleSalespersonsByRegion</code>（職務為「業務」）並排除含「測試」之帳號，確保主管、助理與測試帳號不混入業績檢視與目標設定。<br>
+          2. <strong>純整數防呆</strong>：三階梯輸入框採 <code>step="1"</code> 並以 <code>Math.round</code> 限制於 <code>0 ~ 999999</code> 之間，確保行列合計與區域合計 100% 吻合無尾差。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 若後續新增業務人員未出現在首頁檢視選單或三階梯表，請至「設定 → 業務人員與權限設定」確認該人員職務是否設為「業務」。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.6.0（2026-12-18）｜每日原始業績檔免整理匯入、年度目標換算與士林品三階梯管理</span>
+        <span class="help-changelog-tag">一鍵直吃 ERP 原始檔、去客戶化資安隔離與三階梯對焦</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

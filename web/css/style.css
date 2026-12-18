@@ -17708,51 +17708,140 @@ html[data-theme="dark"] .daily-edit-funnel-hint.is-warn,
 .shihlin-admin-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.82rem;
-  min-width: 760px;
+  font-size: 0.84rem;
+  min-width: 780px;
+  border: 1px solid var(--border-light);
+  border-radius: 8px;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
 }
 
 .shihlin-admin-table th,
 .shihlin-admin-table td {
-  padding: 7px 8px;
-  border-bottom: 1px solid var(--border-light);
-  text-align: right;
+  padding: 8px 10px;
+  border: 1px solid var(--border-light);
+  text-align: center;
+  vertical-align: middle;
   white-space: nowrap;
 }
 
-.shihlin-admin-table th:first-child,
-.shihlin-admin-table td:first-child {
+.shihlin-admin-table .col-sales-sticky {
   text-align: left;
   font-weight: 700;
+  min-width: 82px;
   position: sticky;
   left: 0;
   background: var(--bg-card);
-  z-index: 1;
+  color: var(--text-primary);
+  z-index: 2;
+}
+
+.shihlin-admin-table thead th.col-sales-sticky {
+  background: var(--bg-surface-secondary, #f3f4f6);
+  text-align: center;
+  z-index: 3;
 }
 
 .shihlin-admin-table thead th {
   font-weight: 700;
-  color: var(--text-secondary);
-  background: var(--bg-surface-secondary, rgba(0, 0, 0, 0.03));
+  color: var(--text-primary);
+  background: var(--bg-surface-secondary, #f3f4f6);
   text-align: center;
+}
+
+.shihlin-admin-table .col-group-divider {
+  border-left: 2px solid #94a3b8 !important;
+}
+
+/* 微軟三色階分區配色：年計(藍) / 挑戰(紅) / 堆疊(綠) */
+.shihlin-admin-table th.col-tier-annual {
+  background: #ebf3fc;
+  color: #1d4ed8;
+}
+
+.shihlin-admin-table td.col-tier-annual {
+  background: #f8fbff;
+  color: #1e3a8a;
+  font-weight: 700;
+}
+
+.shihlin-admin-table th.col-tier-challenge-group {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.shihlin-admin-table th.col-tier-challenge {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.shihlin-admin-table td.col-tier-challenge {
+  background: #fffdfd;
+}
+
+.shihlin-admin-table td.col-tier-challenge-total {
+  background: #fef2f2;
+  color: #991b1b;
+  font-weight: 700;
+}
+
+.shihlin-admin-table th.col-tier-stack-group {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.shihlin-admin-table th.col-tier-stack {
+  background: #f0fdf4;
+  color: #15803d;
+}
+
+.shihlin-admin-table td.col-tier-stack {
+  background: #fafffc;
+}
+
+.shihlin-admin-table td.col-tier-stack-total {
+  background: #f0fdf4;
+  color: #166534;
+  font-weight: 700;
 }
 
 .shihlin-admin-table tfoot td {
   font-weight: 800;
   color: var(--text-primary);
-  background: var(--bg-surface-secondary, rgba(0, 103, 192, 0.06));
-  border-top: 2px solid var(--border-medium, var(--border-light));
+  border-top: 2px solid #94a3b8;
+}
+
+.shihlin-admin-table tfoot td.col-sales-sticky {
+  background: var(--bg-surface-secondary, #f3f4f6);
+}
+
+.shihlin-admin-table tfoot td.col-tier-annual {
+  background: #ebf3fc;
+  color: #1d4ed8;
+}
+
+.shihlin-admin-table tfoot td.col-tier-challenge,
+.shihlin-admin-table tfoot td.col-tier-challenge-total {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.shihlin-admin-table tfoot td.col-tier-stack,
+.shihlin-admin-table tfoot td.col-tier-stack-total {
+  background: #dcfce7;
+  color: #166534;
 }
 
 .shihlin-num-input {
-  width: 74px;
-  padding: 4px 6px;
+  width: 68px;
+  padding: 5px 6px;
   border-radius: 6px;
   border: 1px solid var(--border-medium, var(--border-light));
   background: var(--bg-card);
   color: var(--text-primary);
-  text-align: right;
-  font-size: 0.82rem;
+  text-align: center;
+  font-size: 0.84rem;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
@@ -17831,4 +17920,69 @@ html[data-theme="dark"] .admin-meta-pill,
   color: #7dd3fc;
   background: rgba(56, 189, 248, 0.14);
   border-color: rgba(56, 189, 248, 0.35);
+}
+
+html[data-theme="dark"] .shihlin-admin-table .col-group-divider,
+[data-theme="dark"] .shihlin-admin-table .col-group-divider {
+  border-left-color: rgba(255, 255, 255, 0.28) !important;
+}
+
+html[data-theme="dark"] .shihlin-admin-table th.col-tier-annual,
+[data-theme="dark"] .shihlin-admin-table th.col-tier-annual,
+html[data-theme="dark"] .shihlin-admin-table tfoot td.col-tier-annual,
+[data-theme="dark"] .shihlin-admin-table tfoot td.col-tier-annual {
+  background: rgba(59, 130, 246, 0.22);
+  color: #93c5fd;
+}
+
+html[data-theme="dark"] .shihlin-admin-table td.col-tier-annual,
+[data-theme="dark"] .shihlin-admin-table td.col-tier-annual {
+  background: rgba(59, 130, 246, 0.08);
+  color: #bfdbfe;
+}
+
+html[data-theme="dark"] .shihlin-admin-table th.col-tier-challenge-group,
+[data-theme="dark"] .shihlin-admin-table th.col-tier-challenge-group,
+html[data-theme="dark"] .shihlin-admin-table tfoot td.col-tier-challenge,
+[data-theme="dark"] .shihlin-admin-table tfoot td.col-tier-challenge,
+html[data-theme="dark"] .shihlin-admin-table tfoot td.col-tier-challenge-total,
+[data-theme="dark"] .shihlin-admin-table tfoot td.col-tier-challenge-total {
+  background: rgba(239, 68, 68, 0.24);
+  color: #fca5a5;
+}
+
+html[data-theme="dark"] .shihlin-admin-table th.col-tier-challenge,
+[data-theme="dark"] .shihlin-admin-table th.col-tier-challenge,
+html[data-theme="dark"] .shihlin-admin-table td.col-tier-challenge-total,
+[data-theme="dark"] .shihlin-admin-table td.col-tier-challenge-total {
+  background: rgba(239, 68, 68, 0.14);
+  color: #fecaca;
+}
+
+html[data-theme="dark"] .shihlin-admin-table td.col-tier-challenge,
+[data-theme="dark"] .shihlin-admin-table td.col-tier-challenge {
+  background: rgba(239, 68, 68, 0.04);
+}
+
+html[data-theme="dark"] .shihlin-admin-table th.col-tier-stack-group,
+[data-theme="dark"] .shihlin-admin-table th.col-tier-stack-group,
+html[data-theme="dark"] .shihlin-admin-table tfoot td.col-tier-stack,
+[data-theme="dark"] .shihlin-admin-table tfoot td.col-tier-stack,
+html[data-theme="dark"] .shihlin-admin-table tfoot td.col-tier-stack-total,
+[data-theme="dark"] .shihlin-admin-table tfoot td.col-tier-stack-total {
+  background: rgba(34, 197, 94, 0.22);
+  color: #86efac;
+}
+
+html[data-theme="dark"] .shihlin-admin-table th.col-tier-stack,
+[data-theme="dark"] .shihlin-admin-table th.col-tier-stack,
+html[data-theme="dark"] .shihlin-admin-table td.col-tier-stack-total,
+[data-theme="dark"] .shihlin-admin-table td.col-tier-stack-total {
+  background: rgba(34, 197, 94, 0.13);
+  color: #bbf7d0;
+}
+
+html[data-theme="dark"] .shihlin-admin-table td.col-tier-stack,
+[data-theme="dark"] .shihlin-admin-table td.col-tier-stack {
+  background: rgba(34, 197, 94, 0.04);
 }

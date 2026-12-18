@@ -2199,7 +2199,7 @@ html[data-theme="dark"] .home-manager-sales-select,
 
 /* 成果目標區塊 (折疊收合控制) */
 .kpi-outcome-body {
-  max-height: 160px;
+  max-height: 220px;
   opacity: 1;
   overflow: hidden;
   transition: max-height 0.35s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.25s ease, margin 0.25s ease;
@@ -17588,6 +17588,9 @@ html[data-theme="dark"] .daily-edit-funnel-hint.is-warn,
 @media (max-width: 767px) {
   .form-control,
   .home-manager-sales-select,
+  .admin-inline-select,
+  .shihlin-num-input,
+  #modalShihlinWeeklyStack input,
   .daily-customer-combo-wrap input,
   .daily-report-modal-dialog input[type="text"],
   .daily-report-modal-dialog input[type="number"],
@@ -17620,4 +17623,212 @@ html[data-theme="dark"] .daily-edit-funnel-hint.is-warn,
     padding-top: 10px;
     padding-bottom: 10px;
   }
+}
+
+/* ==========================================================================
+   v1.6.0：士林品年度目標、每日實績匯入與三階梯管理介面樣式
+   ========================================================================== */
+.home-view-right-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.home-updated-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-surface-secondary, rgba(0, 0, 0, 0.04));
+  border: 1px solid var(--border-light);
+}
+
+.home-stack-report-btn {
+  height: 30px;
+  padding: 0 12px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.kpi-ladder-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.admin-sub-card {
+  margin-top: 16px;
+}
+
+.admin-inline-select {
+  height: 28px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  border: 1px solid var(--border-medium, var(--border-light));
+  background: var(--bg-card);
+  color: var(--text-primary);
+}
+
+.admin-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--color-accent, #0067c0);
+  background: rgba(0, 103, 192, 0.1);
+  border: 1px solid rgba(0, 103, 192, 0.25);
+}
+
+.admin-empty-hint {
+  padding: 16px;
+  font-size: 0.86rem;
+  color: var(--text-secondary);
+  text-align: center;
+  border: 1px dashed var(--border-light);
+  border-radius: 8px;
+}
+
+.shihlin-admin-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.shihlin-admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+  min-width: 760px;
+}
+
+.shihlin-admin-table th,
+.shihlin-admin-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border-light);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.shihlin-admin-table th:first-child,
+.shihlin-admin-table td:first-child {
+  text-align: left;
+  font-weight: 700;
+  position: sticky;
+  left: 0;
+  background: var(--bg-card);
+  z-index: 1;
+}
+
+.shihlin-admin-table thead th {
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: var(--bg-surface-secondary, rgba(0, 0, 0, 0.03));
+  text-align: center;
+}
+
+.shihlin-admin-table tfoot td {
+  font-weight: 800;
+  color: var(--text-primary);
+  background: var(--bg-surface-secondary, rgba(0, 103, 192, 0.06));
+  border-top: 2px solid var(--border-medium, var(--border-light));
+}
+
+.shihlin-num-input {
+  width: 74px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-medium, var(--border-light));
+  background: var(--bg-card);
+  color: var(--text-primary);
+  text-align: right;
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.shihlin-num-input:focus {
+  outline: none;
+  border-color: var(--color-accent, #0078d4);
+  box-shadow: 0 0 0 2px rgba(0, 120, 212, 0.18);
+}
+
+.shihlin-stack-modal-dialog {
+  max-width: 440px;
+  width: calc(100% - 24px);
+}
+
+.shihlin-stack-modal-meta {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bg-surface-secondary, rgba(0, 0, 0, 0.04));
+  font-size: 0.86rem;
+  margin-bottom: 10px;
+}
+
+.shihlin-stack-modal-ref {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  margin-bottom: 12px;
+}
+
+.shihlin-stack-input-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.shihlin-stack-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.shihlin-stack-field label {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.shihlin-stack-total-preview {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: rgba(0, 103, 192, 0.08);
+  font-size: 0.9rem;
+}
+
+html[data-theme="dark"] .home-updated-tag,
+[data-theme="dark"] .home-updated-tag,
+html[data-theme="dark"] .admin-inline-select,
+[data-theme="dark"] .admin-inline-select,
+html[data-theme="dark"] .shihlin-num-input,
+[data-theme="dark"] .shihlin-num-input {
+  background: #2b2b2b;
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+html[data-theme="dark"] .admin-meta-pill,
+[data-theme="dark"] .admin-meta-pill {
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.35);
 }

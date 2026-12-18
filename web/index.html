@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261216_v1_5_13" />
+  <link rel="stylesheet" href="css/style.css?v=20261218_v1_6_0" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -216,13 +216,17 @@
             <div class="kpi-view-mode-indicator">
               <span class="mode-dot"></span>
               <span id="txtCurrentViewMode">目前檢視：業績狀況</span>
+              <span id="homeShipmentsUpdatedTag" class="home-updated-tag hidden"></span>
             </div>
-            <button type="button" class="kpi-global-toggle-btn icon-only-btn" id="btnGlobalToggleDriver"
-              title="點擊切換：業績狀況 / 領先指標" aria-expanded="false">
-              <svg class="icon-svg toggle-arrow" viewBox="0 0 24 24">
-                <path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z" />
-              </svg>
-            </button>
+            <div class="home-view-right-tools">
+              <button type="button" id="btnOpenShihlinWeeklyStackModal" class="fluent-btn home-stack-report-btn hidden">回報本週士林品堆疊</button>
+              <button type="button" class="kpi-global-toggle-btn icon-only-btn" id="btnGlobalToggleDriver"
+                title="點擊切換：業績狀況 / 領先指標" aria-expanded="false">
+                <svg class="icon-svg toggle-arrow" viewBox="0 0 24 24">
+                  <path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z" />
+                </svg>
+              </button>
+            </div>
           </div>
 
           <!-- 四大核心戰情看板 (支援一鍵折疊成果目標，只保留領先指標) -->
@@ -3792,8 +3796,13 @@
                       d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V5h14v14zM7 10h2v7H7zm4-3h2v10h-2zm4 6h2v4h-2z" />
                   </svg>
                   <span>【產品出貨明細表】</span>
+                  <span id="badgeDailyPerfUpdated" class="admin-meta-pill hidden"></span>
                 </div>
-                <div style="display:flex; gap:6px; align-items:center; flex-shrink:0;">
+                <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; flex-shrink:0;">
+                  <input type="file" id="inputDailyPerfExcelFile" accept=".xlsx,.xlsm,.csv" class="hidden" />
+                  <select id="selectDailyPerfMonth" class="admin-inline-select hidden" aria-label="選擇匯入月份"></select>
+                  <button id="btnImportDailyPerfExcel" type="button" class="fluent-btn primary"
+                    style="height:26px; padding:0 10px; font-size:11px;">匯入每日業績檔</button>
                   <button id="btnClearShipmentTable" type="button" class="fluent-btn"
                     style="height:26px; padding:0 8px; font-size:11px;">清空</button>
                 </div>
@@ -3813,6 +3822,52 @@
             </button>
           </div>
 
+        </div>
+
+        <!-- 第一階段：士林品年度目標表（年計月目標自動換算） -->
+        <div class="fluent-card admin-sub-card" id="cardAdminAnnualTargets">
+          <div class="card-header" style="flex-wrap:wrap; gap:10px;">
+            <div class="card-title-group">
+              <svg class="icon-svg" style="width:20px; height:20px; color:var(--color-accent);" viewBox="0 0 24 24">
+                <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-2 14H7v-2h10v2zm0-4H7v-2h10v2zm0-4H7V7h10v2z" />
+              </svg>
+              <div>
+                <h2 class="card-title">士林品年度目標表</h2>
+              </div>
+              <span id="badgeAnnualTargetsMeta" class="admin-meta-pill hidden"></span>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <input type="file" id="inputAnnualTargetsExcelFile" accept=".xlsx,.xlsm,.csv" class="hidden" />
+              <button id="btnImportAnnualTargetsExcel" type="button" class="fluent-btn primary">匯入年度目標 Excel</button>
+              <button id="btnClearAnnualTargets" type="button" class="fluent-btn">清空</button>
+            </div>
+          </div>
+          <div id="annualTargetsPreviewWrap" class="shihlin-admin-table-wrap">
+            <div class="admin-empty-hint">尚未匯入年度目標檔；匯入後系統會自動依單位與月份換算每位業務員的士林伺服、士林變頻器、士林PLC 與士林品合計「年計月目標」。</div>
+          </div>
+        </div>
+
+        <!-- 第二階段：士林品每月挑戰目標與每週堆疊管理 -->
+        <div class="fluent-card admin-sub-card" id="cardAdminShihlinLadder">
+          <div class="card-header" style="flex-wrap:wrap; gap:10px;">
+            <div class="card-title-group">
+              <svg class="icon-svg" style="width:20px; height:20px; color:var(--color-accent);" viewBox="0 0 24 24">
+                <path d="M3 17h2v-7H3v7zm4 0h2V7H7v10zm4 0h2v-4h-2v4zm4 0h2V4h-2v13zm4 0h2v-9h-2v9z" />
+              </svg>
+              <div>
+                <h2 class="card-title">士林品每月挑戰目標與每週堆疊管理</h2>
+              </div>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <label for="inputShihlinPlanMonth" style="font-size:0.84rem; font-weight:600; color:var(--text-secondary);">月份</label>
+              <input type="month" id="inputShihlinPlanMonth" class="admin-inline-select" />
+              <button id="btnFillChallengeFromAnnual" type="button" class="fluent-btn">帶入年計月目標草稿</button>
+              <button id="btnSaveShihlinLadderPlan" type="button" class="fluent-btn primary">儲存三階梯設定</button>
+            </div>
+          </div>
+          <div id="shihlinLadderAdminWrap" class="shihlin-admin-table-wrap">
+            <div class="admin-empty-hint">載入業務名單中...</div>
+          </div>
         </div>
       </section>
 
@@ -5628,14 +5683,58 @@
     <div id="globalCloudSyncActions" class="cases-cloud-upload-actions hidden"></div>
   </div>
 
+  <!-- 首頁業務個人每週士林品堆疊回報彈窗 (v1.6.0) -->
+  <div id="modalShihlinWeeklyStack" class="fluent-modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="titleModalShihlinWeeklyStack">
+    <div class="fluent-modal-dialog shihlin-stack-modal-dialog">
+      <div class="fluent-modal-header">
+        <div class="fluent-modal-title-group">
+          <svg class="icon-svg" style="color:var(--color-accent);" viewBox="0 0 24 24">
+            <path d="M3 17h2v-7H3v7zm4 0h2V7H7v10zm4 0h2v-4h-2v4zm4 0h2V4h-2v13zm4 0h2v-9h-2v9z" />
+          </svg>
+          <h3 id="titleModalShihlinWeeklyStack">回報本週士林品堆疊</h3>
+        </div>
+        <button id="btnCloseShihlinWeeklyStack" type="button" class="modal-close-btn" title="關閉視窗" aria-label="關閉視窗">X</button>
+      </div>
+      <div class="fluent-modal-body">
+        <div class="shihlin-stack-modal-meta">
+          <span>業務人員：<strong id="lblStackModalSales">-</strong></span>
+          <span>月份：<strong id="lblStackModalYm">-</strong></span>
+        </div>
+        <div id="lblStackModalRef" class="shihlin-stack-modal-ref"></div>
+        <div class="shihlin-stack-input-grid">
+          <div class="shihlin-stack-field">
+            <label for="inputStackLeb">士林伺服 堆疊（萬元）</label>
+            <input type="number" id="inputStackLeb" class="form-control" min="0" max="999999" step="0.01" placeholder="0" />
+          </div>
+          <div class="shihlin-stack-field">
+            <label for="inputStackLnh">士林變頻器 堆疊（萬元）</label>
+            <input type="number" id="inputStackLnh" class="form-control" min="0" max="999999" step="0.01" placeholder="0" />
+          </div>
+          <div class="shihlin-stack-field">
+            <label for="inputStackPlc">士林PLC 堆疊（萬元）</label>
+            <input type="number" id="inputStackPlc" class="form-control" min="0" max="999999" step="0.01" placeholder="0" />
+          </div>
+        </div>
+        <div class="shihlin-stack-total-preview">
+          <span>士林品堆疊合計：</span>
+          <strong id="lblStackModalTotal">0.00 萬</strong>
+        </div>
+        <div class="daily-report-modal-actions" style="margin-top:14px;">
+          <button id="btnCancelShihlinWeeklyStack" type="button" class="fluent-btn">取消</button>
+          <button id="btnSubmitShihlinWeeklyStack" type="button" class="fluent-btn primary">儲存並同步雲端</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261216_v1_5_13"></script>
+  <script src="js/app.js?v=20261218_v1_6_0"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261216_v1_5_13')
+        navigator.serviceWorker.register('./sw.js?v=20261218_v1_6_0')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

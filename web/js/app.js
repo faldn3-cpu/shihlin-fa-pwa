@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.5.13";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-16 17:45:00";
-  const SYSTEM_APP_RELEASE_NOTES = "修正首頁個人視角無目標數字時誤帶入區域目標問題並修正差距顯示、新增主管首頁切換業務業績檢視選單，並於最右側新增士林品合計與合計達成率卡片";
+  const SYSTEM_APP_VERSION = "v1.6.0";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-18 09:50:00";
+  const SYSTEM_APP_RELEASE_NOTES = "新增每日原始業績 Excel 免整理高速匯入（本地去客戶化歸戶）、年度全產品目標匯入換算年計月目標，以及士林品三階梯（年計／月挑戰／週堆疊）主管管理與業務週回報功能";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -266,28 +266,45 @@ document.addEventListener("DOMContentLoaded", () => {
       return null;
     }
   }
-  // 依使用者所屬區域解析雲端回傳之戰情看板雙表格（修復中區／南區被北區頂層表格覆蓋問題）
+  // 依使用者所屬區域解析雲端回傳之戰情看板雙表格與士林品三階梯資料
   function resolveRegionalScoreboardGrid(cloudGrids, userRegion) {
+    const emptyPack = {
+      targets_grid: [],
+      shipments_grid: [],
+      annual_product_targets: null,
+      shipments_meta: null,
+      daily_actuals_summary: null,
+      monthly_shihlin_plan: null
+    };
     if (!cloudGrids || typeof cloudGrids !== "object") {
-      return { targets_grid: [], shipments_grid: [] };
+      return emptyPack;
     }
     const cleanRegion = String(userRegion || "").trim() || "北區";
     const byRegion = (cloudGrids.grids_by_region && typeof cloudGrids.grids_by_region === "object")
       ? cloudGrids.grids_by_region
       : null;
     if (byRegion && byRegion[cleanRegion] && typeof byRegion[cleanRegion] === "object") {
+      const rp = byRegion[cleanRegion];
       return {
-        targets_grid: Array.isArray(byRegion[cleanRegion].targets_grid) ? byRegion[cleanRegion].targets_grid : [],
-        shipments_grid: Array.isArray(byRegion[cleanRegion].shipments_grid) ? byRegion[cleanRegion].shipments_grid : []
+        targets_grid: Array.isArray(rp.targets_grid) ? rp.targets_grid : [],
+        shipments_grid: Array.isArray(rp.shipments_grid) ? rp.shipments_grid : [],
+        annual_product_targets: (rp.annual_product_targets && typeof rp.annual_product_targets === "object") ? rp.annual_product_targets : null,
+        shipments_meta: (rp.shipments_meta && typeof rp.shipments_meta === "object") ? rp.shipments_meta : null,
+        daily_actuals_summary: (rp.daily_actuals_summary && typeof rp.daily_actuals_summary === "object") ? rp.daily_actuals_summary : null,
+        monthly_shihlin_plan: (rp.monthly_shihlin_plan && typeof rp.monthly_shihlin_plan === "object") ? rp.monthly_shihlin_plan : null
       };
     }
     if (cleanRegion === "北區" || !byRegion || cloudGrids.scoped_region === cleanRegion) {
       return {
         targets_grid: Array.isArray(cloudGrids.targets_grid) ? cloudGrids.targets_grid : [],
-        shipments_grid: Array.isArray(cloudGrids.shipments_grid) ? cloudGrids.shipments_grid : []
+        shipments_grid: Array.isArray(cloudGrids.shipments_grid) ? cloudGrids.shipments_grid : [],
+        annual_product_targets: (cloudGrids.annual_product_targets && typeof cloudGrids.annual_product_targets === "object") ? cloudGrids.annual_product_targets : null,
+        shipments_meta: (cloudGrids.shipments_meta && typeof cloudGrids.shipments_meta === "object") ? cloudGrids.shipments_meta : null,
+        daily_actuals_summary: (cloudGrids.daily_actuals_summary && typeof cloudGrids.daily_actuals_summary === "object") ? cloudGrids.daily_actuals_summary : null,
+        monthly_shihlin_plan: (cloudGrids.monthly_shihlin_plan && typeof cloudGrids.monthly_shihlin_plan === "object") ? cloudGrids.monthly_shihlin_plan : null
       };
     }
-    return { targets_grid: [], shipments_grid: [] };
+    return emptyPack;
   }
 
   const DEFAULT_QUOTATION_TERMS_TEXT = [
@@ -4787,6 +4804,26 @@ document.addEventListener("DOMContentLoaded", () => {
         const resolvedGrids = resolveRegionalScoreboardGrid(cloudData.scoreboard_grids, activeReg);
         localStorage.setItem("shihlin_pasted_targets_raw", JSON.stringify(resolvedGrids.targets_grid));
         localStorage.setItem("shihlin_pasted_shipments_raw", JSON.stringify(resolvedGrids.shipments_grid));
+        if (resolvedGrids.annual_product_targets) {
+          localStorage.setItem("shihlin_annual_product_targets_v1", JSON.stringify(resolvedGrids.annual_product_targets));
+        } else {
+          localStorage.removeItem("shihlin_annual_product_targets_v1");
+        }
+        if (resolvedGrids.shipments_meta) {
+          localStorage.setItem("shihlin_shipments_meta_v1", JSON.stringify(resolvedGrids.shipments_meta));
+        } else {
+          localStorage.removeItem("shihlin_shipments_meta_v1");
+        }
+        if (resolvedGrids.daily_actuals_summary) {
+          localStorage.setItem("shihlin_daily_actuals_summary_v1", JSON.stringify(resolvedGrids.daily_actuals_summary));
+        } else {
+          localStorage.removeItem("shihlin_daily_actuals_summary_v1");
+        }
+        if (resolvedGrids.monthly_shihlin_plan) {
+          localStorage.setItem("shihlin_monthly_shihlin_plan_v1", JSON.stringify(resolvedGrids.monthly_shihlin_plan));
+        } else {
+          localStorage.removeItem("shihlin_monthly_shihlin_plan_v1");
+        }
         if (typeof window.__shihlinRefreshScoreboardGridsUI === "function") {
           window.__shihlinRefreshScoreboardGridsUI(cloudData.scoreboard_grids, activeReg);
         }
@@ -4997,6 +5034,10 @@ document.addEventListener("DOMContentLoaded", () => {
         localStorage.removeItem("shihlin_whitelist_sheet_name");
         localStorage.removeItem("shihlin_pasted_targets_raw");
         localStorage.removeItem("shihlin_pasted_shipments_raw");
+        localStorage.removeItem("shihlin_annual_product_targets_v1");
+        localStorage.removeItem("shihlin_shipments_meta_v1");
+        localStorage.removeItem("shihlin_daily_actuals_summary_v1");
+        localStorage.removeItem("shihlin_monthly_shihlin_plan_v1");
         localStorage.removeItem("shihlin_target_database_v2");
         localStorage.removeItem("shihlin_pwa_driver_metrics");
         localStorage.removeItem("shihlin_pwa_driver_requests");
@@ -5463,6 +5504,14 @@ document.addEventListener("DOMContentLoaded", () => {
           key: "save_scoreboard_grids",
           label: "戰情看板目標與出貨總表",
           runFn: () => callCloudGatewayAction("save_scoreboard_grids", gridsPayload || {})
+        });
+      },
+      saveShihlinWeeklyStack: async (stackPayload) => {
+        return await runCloudWriteWithAutoRetry({
+          key: `save_shihlin_weekly_stack::${stackPayload?.ym || ""}::${stackPayload?.target_sales || ""}`,
+          label: "每週士林品堆疊業績",
+          salesName: stackPayload?.target_sales || "",
+          runFn: () => callCloudGatewayAction("save_shihlin_weekly_stack", stackPayload || {})
         });
       },
       reviewDriverRequest: async (reviewPayload) => {
@@ -9647,21 +9696,633 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  // 輔助函式：讀取與寫入本機 JSON 快取（含安全防護）
+  function readJsonStorageSafe(storageKey, fallbackVal) {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (!raw) return fallbackVal;
+      const parsed = JSON.parse(raw);
+      return (parsed && typeof parsed === "object") ? parsed : fallbackVal;
+    } catch (e) {
+      return fallbackVal;
+    }
+  }
+
+  function writeJsonStorageSafe(storageKey, valueObj) {
+    try {
+      if (valueObj === null || valueObj === undefined) {
+        localStorage.removeItem(storageKey);
+      } else {
+        localStorage.setItem(storageKey, JSON.stringify(valueObj));
+      }
+    } catch (e) {}
+  }
+
+  function roundMoney2(num) {
+    const n = Number(num);
+    if (!Number.isFinite(n)) return 0;
+    return Math.round(n * 100) / 100;
+  }
+
+  function decodeXmlEntitiesFast(str) {
+    if (!str || str.indexOf("&") === -1) return str || "";
+    return String(str)
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'")
+      .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(parseInt(dec, 10) || 0))
+      .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16) || 0))
+      .replace(/&amp;/g, "&");
+  }
+
+  function parseSharedStringsFast(xmlStr) {
+    const sst = [];
+    if (!xmlStr) return sst;
+    const siRe = /<si\b[^>]*>([\s\S]*?)<\/si>/g;
+    const tRe = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
+    let siMatch;
+    while ((siMatch = siRe.exec(xmlStr)) !== null) {
+      const inner = siMatch[1];
+      let text = "";
+      tRe.lastIndex = 0;
+      let tMatch;
+      while ((tMatch = tRe.exec(inner)) !== null) {
+        text += decodeXmlEntitiesFast(tMatch[1]);
+      }
+      sst.push(text.trim());
+    }
+    return sst;
+  }
+
+  function scanSheetXmlRowsFast(xmlStr, sharedStrings, onRow, maxRows = Infinity) {
+    if (!xmlStr) return 0;
+    const rowRe = /<row\b[^>]*>([\s\S]*?)<\/row>/g;
+    const cellRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
+    const refRe = /\br="([A-Z]+)\d+"/i;
+    const typeRe = /\bt="([^"]+)"/;
+    const valRe = /<v\b[^>]*>([\s\S]*?)<\/v>/;
+    const inlineTRe = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
+    let rowMatch;
+    let count = 0;
+    while ((rowMatch = rowRe.exec(xmlStr)) !== null) {
+      if (count >= maxRows) break;
+      const rowArr = [];
+      const rowInner = rowMatch[1];
+      cellRe.lastIndex = 0;
+      let cellMatch;
+      while ((cellMatch = cellRe.exec(rowInner)) !== null) {
+        const attrs = cellMatch[1] || "";
+        const body = cellMatch[2] || "";
+        const refM = refRe.exec(attrs);
+        const colIdx = refM ? colLettersToIndex(refM[1].toUpperCase()) : rowArr.length;
+        while (rowArr.length <= colIdx) rowArr.push("");
+        if (!body) continue;
+
+        const tM = typeRe.exec(attrs);
+        const cType = tM ? tM[1] : "";
+        let val = "";
+        if (cType === "inlineStr") {
+          inlineTRe.lastIndex = 0;
+          let tm;
+          while ((tm = inlineTRe.exec(body)) !== null) {
+            val += decodeXmlEntitiesFast(tm[1]);
+          }
+        } else {
+          const vm = valRe.exec(body);
+          const rawV = vm ? vm[1] : "";
+          if (cType === "s") {
+            const sIdx = parseInt(rawV, 10);
+            val = (!isNaN(sIdx) && sharedStrings[sIdx] !== undefined) ? sharedStrings[sIdx] : "";
+          } else {
+            val = decodeXmlEntitiesFast(rawV);
+          }
+        }
+        rowArr[colIdx] = String(val).trim();
+      }
+      if (rowArr.some(c => c !== "")) {
+        count++;
+        onRow(rowArr, count - 1);
+      }
+    }
+    return count;
+  }
+
+  function stripSalesBranchSuffix(rawSales) {
+    const s = String(rawSales || "").trim();
+    if (!s) return "";
+    return s.split(/[-－]/)[0].trim();
+  }
+
+  function mapBranchToShihlinRegion(rawBranch) {
+    const b = String(rawBranch || "").trim();
+    if (!b) return "";
+    if (b.includes("台北") || b.includes("桃園") || b.includes("新竹")) return "北區";
+    if (b.includes("台中")) return "中區";
+    if (b.includes("台南") || b.includes("高雄")) return "南區";
+    return "";
+  }
+
+  function classifyShihlinProductCode(prodText) {
+    const p = String(prodText || "").trim();
+    if (!p) return "other";
+    if (p.includes("LEB") || (p.includes("士林伺服") && !p.includes("三菱"))) {
+      return "leb";
+    }
+    if (p.includes("LNH") || (p.includes("士林變頻器") && !p.includes("三菱"))) {
+      return "lnh";
+    }
+    if (
+      (p.includes("LPB") || p.includes("LPN") || p.includes("LPD") || p.includes("士林小型PLC") || p.includes("小型PLC_技提") || (p.includes("PLC") && p.includes("士林"))) &&
+      !p.includes("LPC") && !p.includes("LCA") && !p.includes("三菱")
+    ) {
+      return "plc";
+    }
+    return "other";
+  }
+
+  // 解析「全產品 × 業務員年度目標表（圖一）」：自動識別千元/萬元與年度(÷12)，合併 LPN+LPB(+LPD) 為士林PLC
+  function parseAnnualProductTargetsRows(rows) {
+    if (!Array.isArray(rows) || rows.length === 0) {
+      throw new Error("目標檔案內容為空");
+    }
+    const cellText = (v) => getCellStr(v);
+    let headerRowIdx = -1;
+    for (let r = 0; r < Math.min(8, rows.length); r++) {
+      const row = rows[r] || [];
+      const rowStr = row.map(cellText).join(" ");
+      if (rowStr.includes("中分類") || rowStr.includes("產品") || rowStr.includes("挑戰目標")) {
+        headerRowIdx = r;
+        break;
+      }
+    }
+    if (headerRowIdx < 0) headerRowIdx = 0;
+
+    let topScanText = "";
+    for (let r = 0; r < Math.min(5, rows.length); r++) {
+      topScanText += " " + (rows[r] || []).map(cellText).join(" ");
+    }
+    let tailScanText = "";
+    for (let r = Math.max(0, rows.length - 5); r < rows.length; r++) {
+      tailScanText += " " + (rows[r] || []).map(cellText).join(" ");
+    }
+
+    const isThousandUnit = /單位\s*[:：]?\s*千|千元/.test(topScanText);
+    const unitDivisor = isThousandUnit ? 10 : 1;
+    const isAnnualScale = /\d+\s*年|年度|年計/.test(topScanText) || /每月|月均/.test(tailScanText);
+    const monthDivisor = isAnnualScale ? 12 : 1;
+    const totalDivisor = unitDivisor * monthDivisor;
+
+    const headerRow = rows[headerRowIdx] || [];
+    let regionTotalCol = -1;
+    const salesCols = [];
+    const skipHeaderKeywordRe = /中分類|產品|分類|單位|目標|合計|總計|備註|最低|分配|年計|項目|序號/;
+
+    for (let c = 1; c < headerRow.length; c++) {
+      const hTxt = cellText(headerRow[c]);
+      if (!hTxt) continue;
+      if (/挑戰目標|北區|中區|南區|全區|合計|總計/.test(hTxt) && regionTotalCol < 0) {
+        regionTotalCol = c;
+        continue;
+      }
+      if (skipHeaderKeywordRe.test(hTxt)) continue;
+      if (/^[\d.,\s%-]+$/.test(hTxt)) continue;
+      salesCols.push({ colIdx: c, name: stripSalesBranchSuffix(hTxt) });
+    }
+
+    if (salesCols.length === 0) {
+      throw new Error("無法識別業務員姓名標題列，請確認第一列為各業務員姓名。");
+    }
+
+    const accBySales = {};
+    salesCols.forEach(sc => {
+      accBySales[sc.name] = { leb: 0, lnh: 0, plc: 0 };
+    });
+    const regionAcc = { leb: 0, lnh: 0, plc: 0 };
+
+    const parseAmt = (v) => {
+      const n = parseFloat(String(cellText(v) || "").replace(/,/g, ""));
+      return Number.isFinite(n) ? n : 0;
+    };
+
+    for (let r = headerRowIdx + 1; r < rows.length; r++) {
+      const row = rows[r] || [];
+      const prodLabel = cellText(row[0]);
+      if (!prodLabel) continue;
+      if (prodLabel.includes("總計") || prodLabel.includes("合計") || prodLabel.includes("每月")) {
+        break;
+      }
+      const cls = classifyShihlinProductCode(prodLabel);
+      if (cls === "other") continue;
+
+      if (regionTotalCol >= 0) {
+        regionAcc[cls] += parseAmt(row[regionTotalCol]);
+      }
+      salesCols.forEach(sc => {
+        accBySales[sc.name][cls] += parseAmt(row[sc.colIdx]);
+      });
+    }
+
+    const bySalesMonthly = {};
+    Object.keys(accBySales).forEach(sName => {
+      const raw = accBySales[sName];
+      const leb = roundMoney2(raw.leb / totalDivisor);
+      const lnh = roundMoney2(raw.lnh / totalDivisor);
+      const plc = roundMoney2(raw.plc / totalDivisor);
+      const total = roundMoney2(leb + lnh + plc);
+      bySalesMonthly[sName] = { leb, lnh, plc, total };
+    });
+
+    const regLeb = roundMoney2(regionAcc.leb / totalDivisor);
+    const regLnh = roundMoney2(regionAcc.lnh / totalDivisor);
+    const regPlc = roundMoney2(regionAcc.plc / totalDivisor);
+
+    return {
+      updated_at: new Date().toISOString(),
+      unit_label: "萬元/月",
+      unit_divisor: unitDivisor,
+      month_divisor: monthDivisor,
+      region_monthly: {
+        leb: regLeb,
+        lnh: regLnh,
+        plc: regPlc,
+        total: roundMoney2(regLeb + regLnh + regPlc)
+      },
+      by_sales: bySalesMonthly
+    };
+  }
+
+  // 解析每日原始業績 Excel（完全略過「客戶」欄以確保資安不外流，並自動合併跨據點與退貨負數）
+  let lastImportedDailyPerfSnapshots = null;
+
+  function buildDailySnapshotFromAggregates(ym, rawMonthBucket, targetRegion, rosterNamesSet, otherRegionRosterSet) {
+    const bySalesMap = {};
+    let regionTotal = 0;
+    let regionLeb = 0;
+    let regionLnh = 0;
+    let regionPlc = 0;
+
+    rawMonthBucket.forEach((rec) => {
+      const inRegion = (rosterNamesSet.size > 0)
+        ? (rosterNamesSet.has(rec.sales) || (!otherRegionRosterSet.has(rec.sales) && rec.branchRegion === targetRegion))
+        : (rec.branchRegion === targetRegion);
+      if (!inRegion) return;
+
+      if (!bySalesMap[rec.sales]) {
+        bySalesMap[rec.sales] = {
+          total: 0,
+          leb: 0,
+          lnh: 0,
+          plc: 0,
+          shihlin_total: 0,
+          products: {}
+        };
+      }
+      const entry = bySalesMap[rec.sales];
+      entry.total += rec.amt;
+      const cls = classifyShihlinProductCode(rec.prod);
+      if (cls === "leb") {
+        entry.leb += rec.amt;
+        regionLeb += rec.amt;
+      } else if (cls === "lnh") {
+        entry.lnh += rec.amt;
+        regionLnh += rec.amt;
+      } else if (cls === "plc") {
+        entry.plc += rec.amt;
+        regionPlc += rec.amt;
+      }
+      regionTotal += rec.amt;
+      entry.products[rec.prod] = (entry.products[rec.prod] || 0) + rec.amt;
+    });
+
+    const shipmentsGrid = [["營業員", "產品別", "出貨金額(萬元)"]];
+    const cleanBySales = {};
+    Object.keys(bySalesMap).sort().forEach(sName => {
+      const sObj = bySalesMap[sName];
+      const leb = roundMoney2(sObj.leb);
+      const lnh = roundMoney2(sObj.lnh);
+      const plc = roundMoney2(sObj.plc);
+      cleanBySales[sName] = {
+        total: roundMoney2(sObj.total),
+        leb,
+        lnh,
+        plc,
+        shihlin_total: roundMoney2(leb + lnh + plc)
+      };
+      Object.keys(sObj.products).sort().forEach(pName => {
+        const pAmt = roundMoney2(sObj.products[pName]);
+        if (Math.abs(pAmt) >= 0.005) {
+          shipmentsGrid.push([sName, pName, pAmt.toFixed(2)]);
+        }
+      });
+    });
+
+    const nowIso = new Date().toISOString();
+    return {
+      ym,
+      region: targetRegion,
+      shipments_grid: shipmentsGrid,
+      shipments_meta: {
+        ym,
+        region: targetRegion,
+        source: "daily_excel_import",
+        updated_at: nowIso
+      },
+      daily_actuals_summary: {
+        ym,
+        region: targetRegion,
+        updated_at: nowIso,
+        region_total: roundMoney2(regionTotal),
+        region_leb: roundMoney2(regionLeb),
+        region_lnh: roundMoney2(regionLnh),
+        region_plc: roundMoney2(regionPlc),
+        by_sales: cleanBySales
+      }
+    };
+  }
+
+  async function parseDailyPerformanceWorkbookInBrowser(file, options = {}) {
+    const targetRegion = normalizeSalesRegion(options.region || getCurrentRegion());
+    const targetRoster = (typeof getOrderedSalespersonsByRegion === "function" ? getOrderedSalespersonsByRegion(targetRegion) : []) || [];
+    const allRoster = (typeof getOrderedSalespersons === "function" ? getOrderedSalespersons() : []) || [];
+    const rosterNamesSet = new Set(targetRoster.map(s => stripSalesBranchSuffix(s && s.name)).filter(Boolean));
+    const otherRegionRosterSet = new Set(
+      allRoster
+        .filter(s => s && s.name && normalizeSalesRegion(s.region) !== targetRegion)
+        .map(s => stripSalesBranchSuffix(s.name))
+        .filter(n => n && !rosterNamesSet.has(n))
+    );
+
+    const lowerName = (file && file.name ? file.name : "").toLowerCase();
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    const isZipHeader = bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4B;
+
+    if (!isZipHeader || lowerName.endsWith(".csv")) {
+      const parsed = await parseExcelOrCsvFileInBrowser(file);
+      const rows = parsed.firstSheetRows || [];
+      return buildDailyResultFromRows2D(rows, options.targetYm || "", targetRegion, rosterNamesSet, otherRegionRosterSet);
+    }
+
+    const zip = await readZipEntriesMap(buf);
+    const sstXml = await zip.getEntryText("xl/sharedStrings.xml");
+    const sharedStrings = parseSharedStringsFast(sstXml);
+
+    const relMap = new Map();
+    const relsXml = await zip.getEntryText("xl/_rels/workbook.xml.rels");
+    if (relsXml) {
+      const relRe = /<Relationship\b[^>]*\bId="([^"]+)"[^>]*\bTarget="([^"]+)"|<Relationship\b[^>]*\bTarget="([^"]+)"[^>]*\bId="([^"]+)"/g;
+      let rm;
+      while ((rm = relRe.exec(relsXml)) !== null) {
+        const rid = rm[1] || rm[4] || "";
+        let target = (rm[2] || rm[3] || "").replace(/^(\.\.\/)+/, "").replace(/^\/+/, "");
+        if (!target.startsWith("xl/")) target = `xl/${target}`;
+        relMap.set(rid, target);
+      }
+    }
+
+    const sheetTargets = [];
+    const wbXml = await zip.getEntryText("xl/workbook.xml");
+    if (wbXml) {
+      const sheetRe = /<sheet\b([^>]+)\/?>/g;
+      const rIdRe = /\br:id="([^"]+)"/;
+      let sm;
+      while ((sm = sheetRe.exec(wbXml)) !== null) {
+        const attrs = sm[1] || "";
+        const idM = rIdRe.exec(attrs);
+        const path = idM ? relMap.get(idM[1]) : "";
+        if (path) sheetTargets.push(path);
+      }
+    }
+    if (sheetTargets.length === 0) {
+      Array.from(zip.entries.keys()).filter(k => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k)).sort().forEach(k => sheetTargets.push(k));
+    }
+
+    let detailSheetXml = null;
+    let detailHeaderCols = null;
+    let fallbackPivotRows = null;
+
+    for (const stPath of sheetTargets) {
+      const xmlText = await zip.getEntryText(stPath);
+      if (!xmlText) continue;
+      const previewRows = [];
+      scanSheetXmlRowsFast(xmlText, sharedStrings, (r) => previewRows.push(r), 15);
+      for (let r = 0; r < previewRows.length; r++) {
+        const row = previewRows[r].map(v => String(v || "").trim());
+        const colYear = row.findIndex(c => c === "年");
+        const colMonth = row.findIndex(c => c === "月份" || c === "月");
+        const colProd = row.findIndex(c => c.includes("產品別"));
+        const colAmt = row.findIndex(c => c.includes("出貨金額"));
+        const colSales = row.findIndex(c => c.includes("營業員"));
+        const colBranch = row.findIndex(c => c.includes("分公司"));
+        if (colYear >= 0 && colMonth >= 0 && colProd >= 0 && colAmt >= 0 && colSales >= 0) {
+          detailSheetXml = xmlText;
+          detailHeaderCols = { headerRowIdx: r, colYear, colMonth, colProd, colAmt, colSales, colBranch };
+          break;
+        }
+      }
+      if (detailSheetXml) break;
+      if (!fallbackPivotRows && previewRows.some(row => row.some(c => String(c).includes("營業員")))) {
+        const fullRows = [];
+        scanSheetXmlRowsFast(xmlText, sharedStrings, (r) => fullRows.push(r));
+        fallbackPivotRows = fullRows;
+      }
+    }
+
+    if (detailSheetXml && detailHeaderCols) {
+      const ymAggMap = new Map();
+      const { headerRowIdx, colYear, colMonth, colProd, colAmt, colSales, colBranch } = detailHeaderCols;
+      let totalScanned = 0;
+      scanSheetXmlRowsFast(detailSheetXml, sharedStrings, (row, rowIdx) => {
+        if (rowIdx <= headerRowIdx) return;
+        totalScanned++;
+        const yr = String(row[colYear] || "").trim();
+        const moRaw = String(row[colMonth] || "").trim();
+        if (!/^\d{4}$/.test(yr) || !/^\d{1,2}$/.test(moRaw)) return;
+        const ym = `${yr}-${moRaw.padStart(2, "0")}`;
+        const rawSales = String(row[colSales] || "").trim();
+        const sales = stripSalesBranchSuffix(rawSales);
+        const prod = String(row[colProd] || "").trim();
+        const amt = parseFloat(String(row[colAmt] || "0").replace(/,/g, "")) || 0;
+        const branchRegion = colBranch >= 0 ? mapBranchToShihlinRegion(row[colBranch]) : "";
+        if (!sales || !prod) return;
+
+        if (!ymAggMap.has(ym)) ymAggMap.set(ym, new Map());
+        const bucket = ymAggMap.get(ym);
+        const key = `${sales}\t${branchRegion}\t${prod}`;
+        const prev = bucket.get(key);
+        if (prev) {
+          prev.amt += amt;
+        } else {
+          bucket.set(key, { sales, branchRegion, prod, amt });
+        }
+      });
+
+      const availableYms = Array.from(ymAggMap.keys()).sort();
+      if (availableYms.length === 0) {
+        throw new Error("未在明細工作表中找到有效的年月與出貨數據");
+      }
+      const selectedYm = (options.targetYm && ymAggMap.has(options.targetYm))
+        ? options.targetYm
+        : availableYms[availableYms.length - 1];
+
+      const snapshotsByYm = {};
+      availableYms.forEach(ym => {
+        snapshotsByYm[ym] = buildDailySnapshotFromAggregates(ym, ymAggMap.get(ym), targetRegion, rosterNamesSet, otherRegionRosterSet);
+      });
+      lastImportedDailyPerfSnapshots = { available_yms: availableYms, snapshots: snapshotsByYm, row_count: totalScanned };
+      return {
+        ...snapshotsByYm[selectedYm],
+        available_yms: availableYms,
+        row_count: totalScanned
+      };
+    }
+
+    if (fallbackPivotRows) {
+      return buildDailyResultFromRows2D(fallbackPivotRows, options.targetYm || "", targetRegion, rosterNamesSet, otherRegionRosterSet);
+    }
+
+    throw new Error("無法識別每日業績檔格式，請確認檔案包含「年、月份、產品別、出貨金額、營業員」明細工作表或「營業員、產品別」樞紐表。");
+  }
+
+  function buildDailyResultFromRows2D(rows, targetYm, targetRegion, rosterNamesSet, otherRegionRosterSet) {
+    if (!Array.isArray(rows) || rows.length === 0) {
+      throw new Error("試算表內容為空");
+    }
+    let headerIdx = -1;
+    let colYear = -1, colMonth = -1, colProd = -1, colAmt = -1, colSales = -1, colBranch = -1;
+    for (let r = 0; r < Math.min(15, rows.length); r++) {
+      const row = (rows[r] || []).map(v => String(v || "").trim());
+      colYear = row.findIndex(c => c === "年");
+      colMonth = row.findIndex(c => c === "月份" || c === "月");
+      colProd = row.findIndex(c => c.includes("產品別"));
+      colAmt = row.findIndex(c => c.includes("出貨金額"));
+      colSales = row.findIndex(c => c.includes("營業員"));
+      colBranch = row.findIndex(c => c.includes("分公司"));
+      if (colYear >= 0 && colMonth >= 0 && colProd >= 0 && colAmt >= 0 && colSales >= 0) {
+        headerIdx = r;
+        break;
+      }
+      if (colSales >= 0 && colProd >= 0) {
+        headerIdx = r;
+        break;
+      }
+    }
+    if (headerIdx < 0) {
+      throw new Error("找不到「營業員」與「產品別」標題列");
+    }
+
+    if (colYear >= 0 && colMonth >= 0 && colAmt >= 0) {
+      const ymAggMap = new Map();
+      for (let r = headerIdx + 1; r < rows.length; r++) {
+        const row = rows[r] || [];
+        const yr = String(row[colYear] || "").trim();
+        const moRaw = String(row[colMonth] || "").trim();
+        if (!/^\d{4}$/.test(yr) || !/^\d{1,2}$/.test(moRaw)) continue;
+        const ym = `${yr}-${moRaw.padStart(2, "0")}`;
+        const sales = stripSalesBranchSuffix(row[colSales]);
+        const prod = String(row[colProd] || "").trim();
+        const amt = parseFloat(String(row[colAmt] || "0").replace(/,/g, "")) || 0;
+        const branchRegion = colBranch >= 0 ? mapBranchToShihlinRegion(row[colBranch]) : "";
+        if (!sales || !prod) continue;
+        if (!ymAggMap.has(ym)) ymAggMap.set(ym, new Map());
+        const bucket = ymAggMap.get(ym);
+        const key = `${sales}\t${branchRegion}\t${prod}`;
+        const prev = bucket.get(key);
+        if (prev) prev.amt += amt;
+        else bucket.set(key, { sales, branchRegion, prod, amt });
+      }
+      const availableYms = Array.from(ymAggMap.keys()).sort();
+      if (availableYms.length === 0) throw new Error("未找到有效年月明細");
+      const selectedYm = (targetYm && ymAggMap.has(targetYm)) ? targetYm : availableYms[availableYms.length - 1];
+      const snapshotsByYm = {};
+      availableYms.forEach(ym => {
+        snapshotsByYm[ym] = buildDailySnapshotFromAggregates(ym, ymAggMap.get(ym), targetRegion, rosterNamesSet, otherRegionRosterSet);
+      });
+      lastImportedDailyPerfSnapshots = { available_yms: availableYms, snapshots: snapshotsByYm, row_count: rows.length - headerIdx - 1 };
+      return { ...snapshotsByYm[selectedYm], available_yms: availableYms, row_count: rows.length - headerIdx - 1 };
+    }
+
+    // 樞紐表相容模式（圖二格式）
+    const headerRow = rows[headerIdx] || [];
+    let valColIdx = headerRow.length - 1;
+    let detectedMonth = "";
+    for (let c = colProd + 1; c < headerRow.length; c++) {
+      const h = String(headerRow[c] || "").trim();
+      if (/^\d{1,2}$/.test(h)) {
+        valColIdx = c;
+        detectedMonth = h.padStart(2, "0");
+      }
+    }
+    const nowYear = new Date().getFullYear();
+    const ym = targetYm || (detectedMonth ? `${nowYear}-${detectedMonth}` : `${nowYear}-${String(new Date().getMonth() + 1).padStart(2, "0")}`);
+    const bucket = new Map();
+    let currentOwner = "";
+    let currentBranchRegion = "";
+    for (let r = headerIdx + 1; r < rows.length; r++) {
+      const row = rows[r] || [];
+      const c0 = String(row[colSales] || "").trim();
+      const c1 = String(row[colProd] || "").trim();
+      if (c0.includes("合計") || c0.includes("總計") || c1.includes("合計") || c1.includes("總計")) continue;
+      if (c0) {
+        currentOwner = stripSalesBranchSuffix(c0);
+        currentBranchRegion = mapBranchToShihlinRegion(c0);
+      }
+      if (!currentOwner || !c1) continue;
+      const amt = parseFloat(String(row[valColIdx] || "0").replace(/,/g, "")) || 0;
+      const key = `${currentOwner}\t${currentBranchRegion}\t${c1}`;
+      const prev = bucket.get(key);
+      if (prev) prev.amt += amt;
+      else bucket.set(key, { sales: currentOwner, branchRegion: currentBranchRegion, prod: c1, amt });
+    }
+    const snap = buildDailySnapshotFromAggregates(ym, bucket, targetRegion, rosterNamesSet, otherRegionRosterSet);
+    lastImportedDailyPerfSnapshots = { available_yms: [ym], snapshots: { [ym]: snap }, row_count: rows.length - headerIdx - 1 };
+    return { ...snap, available_yms: [ym], row_count: rows.length - headerIdx - 1 };
+  }
+
   // 計算特定業務員在出貨明細表中的重點自製品實績 (LEB、LNH、PLC)
-  // 鐵律：嚴格排除三菱產品 (如三菱大型PLC LCA、三菱小型PLC LPC、三菱伺服 LEA、三菱變頻器 LNM)
-  // 鐵律：自動跳過包含「合計」或「總計」的加總列，防止重複計算
+  // 相容標準 3 欄表與樞紐分析表（自動略過篩選列、偵測最新月份欄、合併跨據點並排除三菱與合計列）
   function calculateSalespersonProductShipments(shipmentsMatrix, salesName) {
     const result = { leb: 0, lnh: 0, plc: 0 };
     if (!shipmentsMatrix || !Array.isArray(shipmentsMatrix) || shipmentsMatrix.length === 0 || !salesName) {
       return result;
     }
 
+    const cleanTarget = stripSalesBranchSuffix(salesName);
+    let headerEndIdx = -1;
+    let colSales = 0;
+    let colProd = 1;
+    let colAmt = 2;
+
+    for (let r = 0; r < Math.min(15, shipmentsMatrix.length); r++) {
+      const row = shipmentsMatrix[r] || [];
+      const rowTexts = row.map(getCellStr);
+      const sIdx = rowTexts.findIndex(t => t.includes("營業員"));
+      const pIdx = rowTexts.findIndex(t => t.includes("產品別"));
+      if (sIdx >= 0 && pIdx >= 0) {
+        headerEndIdx = r;
+        colSales = sIdx;
+        colProd = pIdx;
+        const explicitAmtIdx = rowTexts.findIndex(t => t.includes("出貨金額"));
+        if (explicitAmtIdx > pIdx) {
+          colAmt = explicitAmtIdx;
+        } else {
+          let latestMonthIdx = -1;
+          for (let c = pIdx + 1; c < rowTexts.length; c++) {
+            if (/^\d{1,2}$/.test(rowTexts[c])) latestMonthIdx = c;
+          }
+          colAmt = latestMonthIdx >= 0 ? latestMonthIdx : (pIdx + 1);
+        }
+        break;
+      }
+    }
+
     let currentSales = "";
-    for (let r = 0; r < shipmentsMatrix.length; r++) {
-      const row = shipmentsMatrix[r];
-      const col0 = getCellStr(row[0]);
-      const col1 = getCellStr(row[1]);
-      const colAmtStr = getCellStr(row[2]) || getCellStr(row[3]);
+    for (let r = (headerEndIdx >= 0 ? headerEndIdx + 1 : 0); r < shipmentsMatrix.length; r++) {
+      const row = shipmentsMatrix[r] || [];
+      const col0 = getCellStr(row[colSales]);
+      const col1 = getCellStr(row[colProd]);
+      const colAmtStr = getCellStr(row[colAmt]) || (colAmt === 2 ? getCellStr(row[3]) : "");
 
       // 跳過表頭列、包含「合計」或「總計」的加總列，避免重複累計
       if (col0.includes("合計") || col0.includes("總計") || col1.includes("合計") || col1.includes("總計")) {
@@ -9669,31 +10330,38 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       if (col0 && !col0.includes("出貨金額") && !col0.includes("營業員")) {
-        currentSales = col0;
+        currentSales = stripSalesBranchSuffix(col0);
       }
 
-      // 當前列屬於該業務員 (比對業務員姓名)
-      if (currentSales.includes(salesName)) {
+      // 當前列屬於該業務員 (精準比對去據點後之業務姓名)
+      if (currentSales && (currentSales === cleanTarget || currentSales.includes(cleanTarget))) {
         const amt = parseFloat(colAmtStr.replace(/,/g, "")) || 0;
-
-        // 1. 士林伺服：僅認列 LEB (排除三菱 LEA)
-        if (col1.includes("LEB") || (col1.includes("士林伺服") && !col1.includes("三菱"))) {
-          result.leb += amt;
-        }
-        // 2. 士林變頻器：僅認列 LNH (排除三菱 LNM)
-        else if (col1.includes("LNH") || (col1.includes("士林變頻器") && !col1.includes("三菱"))) {
-          result.lnh += amt;
-        }
-        // 3. 士林PLC：僅認列 LPB (士林小型PLC)、LPN (小型PLC_技提)、LPD 等士林機種，嚴格排除 LPC (三菱小型PLC) 與 LCA (三菱大型PLC)
-        else if (
-          (col1.includes("LPB") || col1.includes("LPN") || col1.includes("LPD") || col1.includes("士林小型PLC") || col1.includes("小型PLC_技提") || (col1.includes("PLC") && col1.includes("士林"))) &&
-          !col1.includes("LPC") && !col1.includes("LCA") && !col1.includes("三菱")
-        ) {
-          result.plc += amt;
-        }
+        const cls = classifyShihlinProductCode(col1);
+        if (cls === "leb") result.leb += amt;
+        else if (cls === "lnh") result.lnh += amt;
+        else if (cls === "plc") result.plc += amt;
       }
     }
     return result;
+  }
+
+  function getActiveScoreboardMonthKey(metricsObj) {
+    const dailySummary = readJsonStorageSafe("shihlin_daily_actuals_summary_v1", null);
+    if (dailySummary && /^\d{4}-\d{2}$/.test(String(dailySummary.ym || ""))) {
+      return String(dailySummary.ym);
+    }
+    const meta = readJsonStorageSafe("shihlin_shipments_meta_v1", null);
+    if (meta && /^\d{4}-\d{2}$/.test(String(meta.ym || ""))) {
+      return String(meta.ym);
+    }
+    const now = new Date();
+    const yr = now.getFullYear();
+    const mStr = String((metricsObj && metricsObj.month) || "").trim();
+    if (/^\d{1,2}$/.test(mStr)) {
+      const mNum = parseInt(mStr, 10);
+      if (mNum >= 1 && mNum <= 12) return `${yr}-${String(mNum).padStart(2, "0")}`;
+    }
+    return `${yr}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   }
 
   // 解析目標表格矩陣為首頁戰情總覽指標 (精準定位：年計月目標、挑戰目標、堆疊目標；未匯入時如實歸零)
@@ -9727,10 +10395,31 @@ document.addEventListener("DOMContentLoaded", () => {
       personalLebTarget: "0",
       personalLnhTarget: "0",
       personalPlcTarget: "0",
+      personalLebTargetNum: 0,
+      personalLnhTargetNum: 0,
+      personalPlcTargetNum: 0,
+      personalLebRateNum: 0,
+      personalLnhRateNum: 0,
+      personalPlcRateNum: 0,
+      personalLebAnnual: "0",
+      personalLnhAnnual: "0",
+      personalPlcAnnual: "0",
+      personalLebChallenge: "0",
+      personalLnhChallenge: "0",
+      personalPlcChallenge: "0",
+      personalLebStack: "0",
+      personalLnhStack: "0",
+      personalPlcStack: "0",
       personalShihlinTotal: "0.00",
       personalShihlinTotalTarget: "0",
+      personalShihlinTotalTargetNum: 0,
+      personalShihlinTotalAnnual: "0",
+      personalShihlinTotalChallenge: "0",
+      personalShihlinTotalStack: "0",
       personalShihlinTotalRate: "0%",
       personalShihlinTotalRateNum: 0,
+      activeYm: "",
+      shipmentsUpdatedAt: "",
 
       lebTarget: "0",
       lebActual: "0",
@@ -9775,9 +10464,7 @@ document.addEventListener("DOMContentLoaded", () => {
           metrics.personalShihlinTotal = (personalShipments.leb + personalShipments.lnh + personalShipments.plc).toFixed(2);
         } catch (e) {}
       }
-      return metrics;
-    }
-
+    } else {
     try {
       // 1. 偵測月份與總月目標 (Row 0: 北區 | 10 | 月挑戰目標 | 9,300 | 萬)
       for (let r = 0; r < Math.min(3, matrix.length); r++) {
@@ -10010,6 +10697,147 @@ document.addEventListener("DOMContentLoaded", () => {
     } catch (err) {
       console.warn("[Scoreboard Sync] 解析指標時發生輕微錯誤，使用安全預設值：", err);
     }
+    } // end else (matrix non-empty)
+
+    // 8. 整合匯入之「每日原始業績彙總」、「年度產品目標」與「士林品三階梯（月挑戰／週堆疊）」
+    try {
+      const annualTargets = readJsonStorageSafe("shihlin_annual_product_targets_v1", null);
+      const dailySummary = readJsonStorageSafe("shihlin_daily_actuals_summary_v1", null);
+      const monthlyPlan = readJsonStorageSafe("shihlin_monthly_shihlin_plan_v1", {});
+      const shipmentsMeta = readJsonStorageSafe("shihlin_shipments_meta_v1", null);
+      const activeYm = getActiveScoreboardMonthKey(metrics);
+      metrics.activeYm = activeYm;
+      metrics.shipmentsUpdatedAt = (shipmentsMeta && shipmentsMeta.updated_at) || (dailySummary && dailySummary.updated_at) || "";
+
+      // 8a. 若左表尚未填寫最新實績，自動補入每日業績檔彙總實績
+      if (dailySummary && typeof dailySummary === "object") {
+        if (parseNumSafe(metrics.totalActual) === 0 && Number(dailySummary.region_total) > 0) {
+          metrics.totalActual = formatScoreboardAmount(dailySummary.region_total, 0);
+          const tNum = parseNumSafe(metrics.totalTarget);
+          const aNum = parseNumSafe(dailySummary.region_total);
+          if (tNum > 0) {
+            const rNum = Math.round((aNum / tNum) * 100);
+            metrics.totalRateNum = rNum;
+            metrics.totalRate = `${rNum}%`;
+            metrics.totalDiff = String(Math.round(aNum - tNum));
+          }
+        }
+        const patchRegionProd = (actualKey, targetKey, diffKey, rateKey, rateNumKey, summaryVal) => {
+          if (parseNumSafe(metrics[actualKey]) === 0 && Number(summaryVal) > 0) {
+            const aNum = Number(summaryVal);
+            const tNum = parseNumSafe(metrics[targetKey]);
+            metrics[actualKey] = formatScoreboardAmount(aNum, 0);
+            metrics[diffKey] = String(Math.round(aNum - tNum));
+            if (tNum > 0) {
+              const rNum = Math.round((aNum / tNum) * 100);
+              metrics[rateNumKey] = rNum;
+              metrics[rateKey] = `${rNum}%`;
+            }
+          }
+        };
+        patchRegionProd("lebActual", "lebTarget", "lebDiff", "lebRate", "lebRateNum", dailySummary.region_leb);
+        patchRegionProd("lnhActual", "lnhTarget", "lnhDiff", "lnhRate", "lnhRateNum", dailySummary.region_lnh);
+        patchRegionProd("plcActual", "plcTarget", "plcDiff", "plcRate", "plcRateNum", dailySummary.region_plc);
+
+        const regTotT = parseNumSafe(metrics.lebTarget) + parseNumSafe(metrics.lnhTarget) + parseNumSafe(metrics.plcTarget);
+        const regTotA = parseNumSafe(metrics.lebActual) + parseNumSafe(metrics.lnhActual) + parseNumSafe(metrics.plcActual);
+        const regTotR = regTotT > 0 ? Math.round((regTotA / regTotT) * 100) : 0;
+        metrics.shihlinTotalTarget = formatScoreboardAmount(regTotT, 0);
+        metrics.shihlinTotalActual = formatScoreboardAmount(regTotA, 0);
+        metrics.shihlinTotalDiff = String(Math.round(regTotA - regTotT));
+        metrics.shihlinTotalRateNum = regTotR;
+        metrics.shihlinTotalRate = `${regTotR}%`;
+
+        if (targetSales && dailySummary.by_sales && dailySummary.by_sales[targetSales]) {
+          const sRec = dailySummary.by_sales[targetSales];
+          if (parseNumSafe(metrics.salesActual) === 0 && Number(sRec.total) !== 0) {
+            metrics.salesActual = formatScoreboardAmount(sRec.total, 0);
+            const sTNum = parseNumSafe(metrics.salesTarget);
+            if (sTNum > 0) {
+              const rVal = ((Number(sRec.total) / sTNum) * 100).toFixed(1);
+              metrics.salesRate = `${rVal}%`;
+              metrics.salesRateNum = parseFloat(rVal) || 0;
+              metrics.salesDiff = String(Math.round(Number(sRec.total) - sTNum));
+            }
+          }
+          if (parseNumSafe(metrics.personalLeb) === 0 && parseNumSafe(metrics.personalLnh) === 0 && parseNumSafe(metrics.personalPlc) === 0) {
+            metrics.personalLeb = roundMoney2(sRec.leb || 0).toFixed(2);
+            metrics.personalLnh = roundMoney2(sRec.lnh || 0).toFixed(2);
+            metrics.personalPlc = roundMoney2(sRec.plc || 0).toFixed(2);
+            metrics.personalShihlinTotal = roundMoney2((sRec.leb || 0) + (sRec.lnh || 0) + (sRec.plc || 0)).toFixed(2);
+          }
+        }
+      }
+
+      // 8b. 帶入個人士林品三階梯：年計月目標、本月挑戰目標、本週堆疊業績
+      if (targetSales) {
+        const annRec = (annualTargets && annualTargets.by_sales && annualTargets.by_sales[targetSales]) || {};
+        const ymPack = (monthlyPlan && monthlyPlan[activeYm]) || {};
+        const chalRec = (ymPack.challenge_by_sales && ymPack.challenge_by_sales[targetSales]) || {};
+        const stackRec = (ymPack.stack_by_sales && ymPack.stack_by_sales[targetSales]) || {};
+
+        const fmtTier = (n) => {
+          const val = roundMoney2(n);
+          return Number.isInteger(val) ? String(val) : val.toFixed(1);
+        };
+
+        const annLeb = roundMoney2(annRec.leb || 0);
+        const annLnh = roundMoney2(annRec.lnh || 0);
+        const annPlc = roundMoney2(annRec.plc || 0);
+        const annTot = roundMoney2(annLeb + annLnh + annPlc);
+
+        const chalLeb = roundMoney2(chalRec.leb || 0);
+        const chalLnh = roundMoney2(chalRec.lnh || 0);
+        const chalPlc = roundMoney2(chalRec.plc || 0);
+        const chalTot = roundMoney2(chalLeb + chalLnh + chalPlc);
+
+        const stkLeb = roundMoney2(stackRec.leb || 0);
+        const stkLnh = roundMoney2(stackRec.lnh || 0);
+        const stkPlc = roundMoney2(stackRec.plc || 0);
+        const stkTot = roundMoney2(stkLeb + stkLnh + stkPlc);
+
+        const effLeb = chalLeb > 0 ? chalLeb : annLeb;
+        const effLnh = chalLnh > 0 ? chalLnh : annLnh;
+        const effPlc = chalPlc > 0 ? chalPlc : annPlc;
+        const effTot = chalTot > 0 ? chalTot : annTot;
+
+        metrics.personalLebAnnual = fmtTier(annLeb);
+        metrics.personalLnhAnnual = fmtTier(annLnh);
+        metrics.personalPlcAnnual = fmtTier(annPlc);
+        metrics.personalShihlinTotalAnnual = fmtTier(annTot);
+
+        metrics.personalLebChallenge = fmtTier(chalLeb);
+        metrics.personalLnhChallenge = fmtTier(chalLnh);
+        metrics.personalPlcChallenge = fmtTier(chalPlc);
+        metrics.personalShihlinTotalChallenge = fmtTier(chalTot);
+
+        metrics.personalLebStack = fmtTier(stkLeb);
+        metrics.personalLnhStack = fmtTier(stkLnh);
+        metrics.personalPlcStack = fmtTier(stkPlc);
+        metrics.personalShihlinTotalStack = fmtTier(stkTot);
+
+        metrics.personalLebTargetNum = effLeb;
+        metrics.personalLnhTargetNum = effLnh;
+        metrics.personalPlcTargetNum = effPlc;
+        metrics.personalShihlinTotalTargetNum = effTot;
+
+        metrics.personalLebTarget = fmtTier(effLeb);
+        metrics.personalLnhTarget = fmtTier(effLnh);
+        metrics.personalPlcTarget = fmtTier(effPlc);
+        metrics.personalShihlinTotalTarget = fmtTier(effTot);
+
+        const pLebAct = parseNumSafe(metrics.personalLeb);
+        const pLnhAct = parseNumSafe(metrics.personalLnh);
+        const pPlcAct = parseNumSafe(metrics.personalPlc);
+        const pTotAct = parseNumSafe(metrics.personalShihlinTotal);
+
+        metrics.personalLebRateNum = effLeb > 0 ? Math.round((pLebAct / effLeb) * 100) : 0;
+        metrics.personalLnhRateNum = effLnh > 0 ? Math.round((pLnhAct / effLnh) * 100) : 0;
+        metrics.personalPlcRateNum = effPlc > 0 ? Math.round((pPlcAct / effPlc) * 100) : 0;
+        metrics.personalShihlinTotalRateNum = effTot > 0 ? Math.round((pTotAct / effTot) * 100) : 0;
+        metrics.personalShihlinTotalRate = `${metrics.personalShihlinTotalRateNum}%`;
+      }
+    } catch (e) {}
 
     return metrics;
   }
@@ -10132,18 +10960,22 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     } else {
       if (kpiValLEB) kpiValLEB.innerText = metrics.personalLeb || "0.00";
-      const pVal = parseFloat(metrics.personalLeb || "0") || 0;
-      const pTarget = parseFloat(String(metrics.personalLebTarget || "0").replace(/,/g, "")) || 0;
-      const pRate = pTarget > 0 ? Math.round((pVal / pTarget) * 100) : 0;
+      const pTarget = Number(metrics.personalLebTargetNum || 0);
+      const pRate = Number(metrics.personalLebRateNum || 0);
+      const pLight = getTrafficLight(pRate);
       if (kpiTrafficLEB) {
-        // 個人視角下隱藏右上標籤，保持畫面乾淨不干擾
-        kpiTrafficLEB.style.display = "none";
+        if (pTarget > 0 && !isDriverViewActive) {
+          kpiTrafficLEB.style.display = "";
+          kpiTrafficLEB.className = `traffic-light-badge ${pLight.type}`;
+          kpiTrafficLEB.innerText = `${pRate}%`;
+        } else {
+          kpiTrafficLEB.style.display = "none";
+        }
       }
       if (kpiDetailLEB) {
-        kpiDetailLEB.innerHTML = `<span>個人出貨：<strong>${metrics.personalLeb || "0.00"}</strong> 萬</span> <span>｜</span> <span>個人目標：${metrics.personalLebTarget || "0"} 萬</span>`;
+        kpiDetailLEB.innerHTML = `<div class="kpi-ladder-row"><span>年計：${metrics.personalLebAnnual || "0"} 萬</span><span>｜</span><span>挑戰：${metrics.personalLebChallenge || "0"} 萬</span><span>｜</span><span>堆疊：${metrics.personalLebStack || "0"} 萬</span></div>`;
       }
       if (kpiBarLEB) {
-        const pLight = getTrafficLight(pRate);
         kpiBarLEB.className = `fluent-progress-bar ${pTarget > 0 ? pLight.barClass : "bar-danger"}`;
         kpiBarLEB.style.width = pTarget > 0 ? `${Math.min(100, Math.max(0, pRate))}%` : "0%";
       }
@@ -10175,18 +11007,22 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     } else {
       if (kpiValLNH) kpiValLNH.innerText = metrics.personalLnh || "0.00";
-      const pVal = parseFloat(metrics.personalLnh || "0") || 0;
-      const pTarget = parseFloat(String(metrics.personalLnhTarget || "0").replace(/,/g, "")) || 0;
-      const pRate = pTarget > 0 ? Math.round((pVal / pTarget) * 100) : 0;
+      const pTarget = Number(metrics.personalLnhTargetNum || 0);
+      const pRate = Number(metrics.personalLnhRateNum || 0);
+      const pLight = getTrafficLight(pRate);
       if (kpiTrafficLNH) {
-        // 個人視角下隱藏右上標籤，保持畫面乾淨不干擾
-        kpiTrafficLNH.style.display = "none";
+        if (pTarget > 0 && !isDriverViewActive) {
+          kpiTrafficLNH.style.display = "";
+          kpiTrafficLNH.className = `traffic-light-badge ${pLight.type}`;
+          kpiTrafficLNH.innerText = `${pRate}%`;
+        } else {
+          kpiTrafficLNH.style.display = "none";
+        }
       }
       if (kpiDetailLNH) {
-        kpiDetailLNH.innerHTML = `<span>個人出貨：<strong>${metrics.personalLnh || "0.00"}</strong> 萬</span> <span>｜</span> <span>個人目標：${metrics.personalLnhTarget || "0"} 萬</span>`;
+        kpiDetailLNH.innerHTML = `<div class="kpi-ladder-row"><span>年計：${metrics.personalLnhAnnual || "0"} 萬</span><span>｜</span><span>挑戰：${metrics.personalLnhChallenge || "0"} 萬</span><span>｜</span><span>堆疊：${metrics.personalLnhStack || "0"} 萬</span></div>`;
       }
       if (kpiBarLNH) {
-        const pLight = getTrafficLight(pRate);
         kpiBarLNH.className = `fluent-progress-bar ${pTarget > 0 ? pLight.barClass : "bar-danger"}`;
         kpiBarLNH.style.width = pTarget > 0 ? `${Math.min(100, Math.max(0, pRate))}%` : "0%";
       }
@@ -10218,18 +11054,22 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     } else {
       if (kpiValPLC) kpiValPLC.innerText = metrics.personalPlc || "0.00";
-      const pVal = parseFloat(metrics.personalPlc || "0") || 0;
-      const pTarget = parseFloat(String(metrics.personalPlcTarget || "0").replace(/,/g, "")) || 0;
-      const pRate = pTarget > 0 ? Math.round((pVal / pTarget) * 100) : 0;
+      const pTarget = Number(metrics.personalPlcTargetNum || 0);
+      const pRate = Number(metrics.personalPlcRateNum || 0);
+      const pLight = getTrafficLight(pRate);
       if (kpiTrafficPLC) {
-        // 個人視角下隱藏右上標籤，保持畫面乾淨不干擾
-        kpiTrafficPLC.style.display = "none";
+        if (pTarget > 0 && !isDriverViewActive) {
+          kpiTrafficPLC.style.display = "";
+          kpiTrafficPLC.className = `traffic-light-badge ${pLight.type}`;
+          kpiTrafficPLC.innerText = `${pRate}%`;
+        } else {
+          kpiTrafficPLC.style.display = "none";
+        }
       }
       if (kpiDetailPLC) {
-        kpiDetailPLC.innerHTML = `<span>個人出貨：<strong>${metrics.personalPlc || "0.00"}</strong> 萬</span> <span>｜</span> <span>個人目標：${metrics.personalPlcTarget || "0"} 萬</span>`;
+        kpiDetailPLC.innerHTML = `<div class="kpi-ladder-row"><span>年計：${metrics.personalPlcAnnual || "0"} 萬</span><span>｜</span><span>挑戰：${metrics.personalPlcChallenge || "0"} 萬</span><span>｜</span><span>堆疊：${metrics.personalPlcStack || "0"} 萬</span></div>`;
       }
       if (kpiBarPLC) {
-        const pLight = getTrafficLight(pRate);
         kpiBarPLC.className = `fluent-progress-bar ${pTarget > 0 ? pLight.barClass : "bar-danger"}`;
         kpiBarPLC.style.width = pTarget > 0 ? `${Math.min(100, Math.max(0, pRate))}%` : "0%";
       }
@@ -10261,8 +11101,8 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     } else {
       if (kpiValTotal) kpiValTotal.innerText = metrics.personalShihlinTotal || "0.00";
-      const pTotalTarget = parseFloat(String(metrics.personalShihlinTotalTarget || "0").replace(/,/g, "")) || 0;
-      const pTotalRateNum = metrics.personalShihlinTotalRateNum !== undefined ? metrics.personalShihlinTotalRateNum : 0;
+      const pTotalTarget = Number(metrics.personalShihlinTotalTargetNum || 0);
+      const pTotalRateNum = Number(metrics.personalShihlinTotalRateNum || 0);
       const lightPersonalTotal = getTrafficLight(pTotalRateNum);
       if (kpiTrafficTotal) {
         kpiTrafficTotal.style.display = isDriverViewActive ? "none" : "";
@@ -10270,12 +11110,32 @@ document.addEventListener("DOMContentLoaded", () => {
         kpiTrafficTotal.innerText = metrics.personalShihlinTotalRate || "0%";
       }
       if (kpiDetailTotal) {
-        kpiDetailTotal.innerHTML = `<span>個人出貨：<strong>${metrics.personalShihlinTotal || "0.00"}</strong> 萬</span> <span>｜</span> <span>個人目標：${metrics.personalShihlinTotalTarget || "0"} 萬</span>`;
+        kpiDetailTotal.innerHTML = `<div class="kpi-ladder-row"><span>年計：${metrics.personalShihlinTotalAnnual || "0"} 萬</span><span>｜</span><span>挑戰：${metrics.personalShihlinTotalChallenge || "0"} 萬</span><span>｜</span><span>堆疊：${metrics.personalShihlinTotalStack || "0"} 萬</span></div>`;
       }
       if (kpiBarTotal) {
         kpiBarTotal.className = `fluent-progress-bar ${lightPersonalTotal.barClass}`;
         kpiBarTotal.style.width = pTotalTarget > 0 ? `${Math.min(100, Math.max(0, pTotalRateNum))}%` : "0%";
       }
+    }
+
+    // 5.8 更新日期標籤與「回報本週士林品堆疊」按鈕
+    const updatedTag = document.getElementById("homeShipmentsUpdatedTag");
+    if (updatedTag) {
+      if (metrics.shipmentsUpdatedAt) {
+        const dt = new Date(String(metrics.shipmentsUpdatedAt));
+        const timeStr = !isNaN(dt.getTime())
+          ? `${String(dt.getMonth() + 1).padStart(2, "0")}/${String(dt.getDate()).padStart(2, "0")} ${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`
+          : "";
+        updatedTag.textContent = `${metrics.activeYm || ""} 實績${timeStr ? `（${timeStr} 更新）` : ""}`;
+        updatedTag.classList.remove("hidden");
+      } else {
+        updatedTag.classList.add("hidden");
+      }
+    }
+    const btnStackModal = document.getElementById("btnOpenShihlinWeeklyStackModal");
+    if (btnStackModal) {
+      const canShowStackBtn = (!isRegion && !isDriverViewActive && Boolean(activeLoginSales));
+      btnStackModal.classList.toggle("hidden", !canShowStackBtn);
     }
 
     // 6. 頂部導覽列業務員名稱與頭像一律顯示真實當前登入／啟用業務，嚴禁被主管唯讀檢視對象覆蓋
@@ -10299,8 +11159,8 @@ document.addEventListener("DOMContentLoaded", () => {
     updateGlobalDriverView(isDriverViewActive);
   }
 
-  // 將目標表與出貨表同步寫入公司共用雲端檔案（00_系統共用主檔/scoreboard_grids.json）
-  async function syncScoreboardGridsToCloudNow(targetsGrid, shipmentsGrid) {
+  // 將目標表、出貨表與士林品三階梯資料同步寫入公司共用雲端檔案（00_系統共用主檔/scoreboard_grids.json）
+  async function syncScoreboardGridsToCloudNow(targetsGrid, shipmentsGrid, extraPayload = null) {
     const tGrid = Array.isArray(targetsGrid)
       ? targetsGrid
       : ((typeof tablePastedTargets !== "undefined" && tablePastedTargets && Array.isArray(tablePastedTargets._gridMatrix)) ? tablePastedTargets._gridMatrix : []);
@@ -10311,10 +11171,34 @@ document.addEventListener("DOMContentLoaded", () => {
     localStorage.setItem("shihlin_pasted_targets_raw", JSON.stringify(tGrid));
     localStorage.setItem("shihlin_pasted_shipments_raw", JSON.stringify(sGrid));
 
+    const payload = {
+      region: getCurrentRegion(),
+      targets_grid: tGrid,
+      shipments_grid: sGrid
+    };
+    if (extraPayload && typeof extraPayload === "object") {
+      if (Object.prototype.hasOwnProperty.call(extraPayload, "annual_product_targets")) {
+        payload.annual_product_targets = extraPayload.annual_product_targets;
+        writeJsonStorageSafe("shihlin_annual_product_targets_v1", extraPayload.annual_product_targets);
+      }
+      if (Object.prototype.hasOwnProperty.call(extraPayload, "shipments_meta")) {
+        payload.shipments_meta = extraPayload.shipments_meta;
+        writeJsonStorageSafe("shihlin_shipments_meta_v1", extraPayload.shipments_meta);
+      }
+      if (Object.prototype.hasOwnProperty.call(extraPayload, "daily_actuals_summary")) {
+        payload.daily_actuals_summary = extraPayload.daily_actuals_summary;
+        writeJsonStorageSafe("shihlin_daily_actuals_summary_v1", extraPayload.daily_actuals_summary);
+      }
+      if (Object.prototype.hasOwnProperty.call(extraPayload, "monthly_shihlin_plan")) {
+        payload.monthly_shihlin_plan = extraPayload.monthly_shihlin_plan;
+        writeJsonStorageSafe("shihlin_monthly_shihlin_plan_v1", extraPayload.monthly_shihlin_plan);
+      }
+    }
+
     if (window.__shihlinStore) {
       window.__shihlinStore.scoreboard_grids = {
-        targets_grid: tGrid,
-        shipments_grid: sGrid,
+        ...(window.__shihlinStore.scoreboard_grids || {}),
+        ...payload,
         updated_at: new Date().toISOString()
       };
     }
@@ -10328,15 +11212,278 @@ document.addEventListener("DOMContentLoaded", () => {
       return { ok: true, localOnly: true };
     }
     try {
-      const res = await gw.saveScoreboardGrids({
-        targets_grid: tGrid,
-        shipments_grid: sGrid
-      });
+      const res = await gw.saveScoreboardGrids(payload);
       return { ok: true, response: res };
     } catch (err) {
       console.warn("[Scoreboard Cloud Sync] 上傳目標／出貨表失敗：", err);
       return { ok: false, error: err };
     }
+  }
+
+  // 渲染「士林品年度目標表」預覽與單位換算清單
+  function renderAnnualTargetsPreview() {
+    const wrap = document.getElementById("annualTargetsPreviewWrap");
+    const metaPill = document.getElementById("badgeAnnualTargetsMeta");
+    if (!wrap) return;
+    const annualData = readJsonStorageSafe("shihlin_annual_product_targets_v1", null);
+    if (!annualData || !annualData.by_sales || Object.keys(annualData.by_sales).length === 0) {
+      if (metaPill) metaPill.classList.add("hidden");
+      wrap.innerHTML = `<div class="admin-empty-hint">尚未匯入年度目標檔；匯入後系統會自動依單位與月份換算每位業務員的士林伺服、士林變頻器、士林PLC 與士林品合計「年計月目標」。</div>`;
+      return;
+    }
+
+    if (metaPill) {
+      const divInfo = (annualData.unit_divisor === 10 ? "千元" : "萬元") + (annualData.month_divisor === 12 ? " / 年度÷12" : "");
+      metaPill.textContent = `已換算月目標（${divInfo}）`;
+      metaPill.classList.remove("hidden");
+    }
+
+    const regionScope = getActiveUserRegionScope();
+    const roster = getOrderedSalespersonsByRegion(regionScope);
+    const orderedNames = [];
+    roster.forEach(s => { if (s && s.name && annualData.by_sales[s.name]) orderedNames.push(s.name); });
+    Object.keys(annualData.by_sales).forEach(n => { if (!orderedNames.includes(n)) orderedNames.push(n); });
+
+    let sumLeb = 0, sumLnh = 0, sumPlc = 0, sumTot = 0;
+    const rowsHtml = orderedNames.map(sName => {
+      const rec = annualData.by_sales[sName] || {};
+      const leb = roundMoney2(rec.leb || 0);
+      const lnh = roundMoney2(rec.lnh || 0);
+      const plc = roundMoney2(rec.plc || 0);
+      const tot = roundMoney2(leb + lnh + plc);
+      sumLeb += leb; sumLnh += lnh; sumPlc += plc; sumTot += tot;
+      return `<tr><td>${escapeHtml(sName)}</td><td>${leb.toFixed(1)}</td><td>${lnh.toFixed(1)}</td><td>${plc.toFixed(1)}</td><td><strong>${tot.toFixed(1)}</strong></td></tr>`;
+    }).join("");
+
+    wrap.innerHTML = `
+      <table class="shihlin-admin-table">
+        <thead>
+          <tr><th>業務員</th><th>士林伺服 (萬/月)</th><th>士林變頻器 (萬/月)</th><th>士林PLC (萬/月)</th><th>士林品合計 (萬/月)</th></tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+        <tfoot>
+          <tr><td>人員加總</td><td>${roundMoney2(sumLeb).toFixed(1)}</td><td>${roundMoney2(sumLnh).toFixed(1)}</td><td>${roundMoney2(sumPlc).toFixed(1)}</td><td>${roundMoney2(sumTot).toFixed(1)}</td></tr>
+        </tfoot>
+      </table>
+    `;
+  }
+
+  // 渲染「士林品每月挑戰目標與每週堆疊管理」主管表格
+  function renderShihlinLadderAdminTable() {
+    const wrap = document.getElementById("shihlinLadderAdminWrap");
+    const monthInput = document.getElementById("inputShihlinPlanMonth");
+    if (!wrap) return;
+    if (monthInput && !monthInput.value) {
+      monthInput.value = getActiveScoreboardMonthKey(lastParsedMetrics);
+    }
+    const ym = (monthInput && monthInput.value) ? monthInput.value : getActiveScoreboardMonthKey(lastParsedMetrics);
+    const regionScope = getActiveUserRegionScope();
+    const roster = getOrderedSalespersonsByRegion(regionScope);
+    const annualData = readJsonStorageSafe("shihlin_annual_product_targets_v1", null);
+    const planMap = readJsonStorageSafe("shihlin_monthly_shihlin_plan_v1", {});
+    const ymPack = (planMap && planMap[ym]) || {};
+    const chalBySales = ymPack.challenge_by_sales || {};
+    const stackBySales = ymPack.stack_by_sales || {};
+
+    if (!roster || roster.length === 0) {
+      wrap.innerHTML = `<div class="admin-empty-hint">目前尚無轄區業務名單。</div>`;
+      return;
+    }
+
+    const rowsHtml = roster.map(s => {
+      const sName = String(s.name || "").trim();
+      const ann = (annualData && annualData.by_sales && annualData.by_sales[sName]) || {};
+      const ch = chalBySales[sName] || {};
+      const st = stackBySales[sName] || {};
+      const annTot = roundMoney2((ann.leb || 0) + (ann.lnh || 0) + (ann.plc || 0));
+      const chLeb = roundMoney2(ch.leb || 0);
+      const chLnh = roundMoney2(ch.lnh || 0);
+      const chPlc = roundMoney2(ch.plc || 0);
+      const chTot = roundMoney2(chLeb + chLnh + chPlc);
+      const stLeb = roundMoney2(st.leb || 0);
+      const stLnh = roundMoney2(st.lnh || 0);
+      const stPlc = roundMoney2(st.plc || 0);
+      const stTot = roundMoney2(stLeb + stLnh + stPlc);
+
+      return `
+        <tr data-sales="${escapeHtml(sName)}">
+          <td>${escapeHtml(sName)}</td>
+          <td>${annTot.toFixed(1)}</td>
+          <td><input type="number" class="shihlin-num-input js-ladder-input" data-tier="challenge" data-prod="leb" min="0" max="999999" step="0.1" value="${chLeb || ""}" placeholder="0" /></td>
+          <td><input type="number" class="shihlin-num-input js-ladder-input" data-tier="challenge" data-prod="lnh" min="0" max="999999" step="0.1" value="${chLnh || ""}" placeholder="0" /></td>
+          <td><input type="number" class="shihlin-num-input js-ladder-input" data-tier="challenge" data-prod="plc" min="0" max="999999" step="0.1" value="${chPlc || ""}" placeholder="0" /></td>
+          <td class="js-row-chal-total"><strong>${chTot.toFixed(1)}</strong></td>
+          <td><input type="number" class="shihlin-num-input js-ladder-input" data-tier="stack" data-prod="leb" min="0" max="999999" step="0.1" value="${stLeb || ""}" placeholder="0" /></td>
+          <td><input type="number" class="shihlin-num-input js-ladder-input" data-tier="stack" data-prod="lnh" min="0" max="999999" step="0.1" value="${stLnh || ""}" placeholder="0" /></td>
+          <td><input type="number" class="shihlin-num-input js-ladder-input" data-tier="stack" data-prod="plc" min="0" max="999999" step="0.1" value="${stPlc || ""}" placeholder="0" /></td>
+          <td class="js-row-stack-total"><strong>${stTot.toFixed(1)}</strong></td>
+        </tr>
+      `;
+    }).join("");
+
+    wrap.innerHTML = `
+      <table class="shihlin-admin-table" id="tableShihlinLadderAdmin">
+        <thead>
+          <tr>
+            <th rowspan="2">業務員</th>
+            <th rowspan="2">年計合計</th>
+            <th colspan="4">${escapeHtml(ym)} 本月挑戰目標（萬元）</th>
+            <th colspan="4">${escapeHtml(ym)} 本週堆疊業績（萬元）</th>
+          </tr>
+          <tr>
+            <th>伺服</th><th>變頻器</th><th>PLC</th><th>合計</th>
+            <th>伺服</th><th>變頻器</th><th>PLC</th><th>合計</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+        <tfoot>
+          <tr>
+            <td>區域合計</td>
+            <td id="ladderFootAnnTotal">0.0</td>
+            <td id="ladderFootChLeb">0.0</td>
+            <td id="ladderFootChLnh">0.0</td>
+            <td id="ladderFootChPlc">0.0</td>
+            <td id="ladderFootChTot">0.0</td>
+            <td id="ladderFootStLeb">0.0</td>
+            <td id="ladderFootStLnh">0.0</td>
+            <td id="ladderFootStPlc">0.0</td>
+            <td id="ladderFootStTot">0.0</td>
+          </tr>
+        </tfoot>
+      </table>
+    `;
+
+    recalcShihlinLadderAdminTotals();
+    wrap.querySelectorAll(".js-ladder-input").forEach(inp => {
+      inp.addEventListener("input", recalcShihlinLadderAdminTotals);
+    });
+  }
+
+  function recalcShihlinLadderAdminTotals() {
+    const tbl = document.getElementById("tableShihlinLadderAdmin");
+    if (!tbl) return;
+    let annTot = 0, chLeb = 0, chLnh = 0, chPlc = 0, stLeb = 0, stLnh = 0, stPlc = 0;
+    tbl.querySelectorAll("tbody tr").forEach(tr => {
+      annTot += parseFloat(tr.children[1]?.textContent || "0") || 0;
+      const getV = (tier, prod) => {
+        const el = tr.querySelector(`.js-ladder-input[data-tier="${tier}"][data-prod="${prod}"]`);
+        const n = parseFloat(el ? el.value : "0") || 0;
+        return Math.max(0, Math.min(999999, n));
+      };
+      const c1 = getV("challenge", "leb");
+      const c2 = getV("challenge", "lnh");
+      const c3 = getV("challenge", "plc");
+      const s1 = getV("stack", "leb");
+      const s2 = getV("stack", "lnh");
+      const s3 = getV("stack", "plc");
+      chLeb += c1; chLnh += c2; chPlc += c3;
+      stLeb += s1; stLnh += s2; stPlc += s3;
+      const cCell = tr.querySelector(".js-row-chal-total");
+      const sCell = tr.querySelector(".js-row-stack-total");
+      if (cCell) cCell.innerHTML = `<strong>${roundMoney2(c1 + c2 + c3).toFixed(1)}</strong>`;
+      if (sCell) sCell.innerHTML = `<strong>${roundMoney2(s1 + s2 + s3).toFixed(1)}</strong>`;
+    });
+    const setTxt = (id, v) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = roundMoney2(v).toFixed(1);
+    };
+    setTxt("ladderFootAnnTotal", annTot);
+    setTxt("ladderFootChLeb", chLeb);
+    setTxt("ladderFootChLnh", chLnh);
+    setTxt("ladderFootChPlc", chPlc);
+    setTxt("ladderFootChTot", chLeb + chLnh + chPlc);
+    setTxt("ladderFootStLeb", stLeb);
+    setTxt("ladderFootStLnh", stLnh);
+    setTxt("ladderFootStPlc", stPlc);
+    setTxt("ladderFootStTot", stLeb + stLnh + stPlc);
+  }
+
+  function applyAnnualTargetsAsMonthlyChallengeDraft() {
+    const annualData = readJsonStorageSafe("shihlin_annual_product_targets_v1", null);
+    if (!annualData || !annualData.by_sales) {
+      showAuthToast("請先於上方匯入年度目標 Excel，再帶入草稿");
+      return;
+    }
+    const tbl = document.getElementById("tableShihlinLadderAdmin");
+    if (!tbl) return;
+    let filledCount = 0;
+    tbl.querySelectorAll("tbody tr").forEach(tr => {
+      const sName = tr.getAttribute("data-sales") || "";
+      const ann = annualData.by_sales[sName];
+      if (!ann) return;
+      ["leb", "lnh", "plc"].forEach(prod => {
+        const el = tr.querySelector(`.js-ladder-input[data-tier="challenge"][data-prod="${prod}"]`);
+        if (el) el.value = roundMoney2(ann[prod] || 0);
+      });
+      filledCount++;
+    });
+    recalcShihlinLadderAdminTotals();
+    showAuthToast(`已為 ${filledCount} 位業務帶入年計月目標草稿，請微調後點「儲存三階梯設定」`);
+  }
+
+  async function saveShihlinLadderPlanFromAdmin() {
+    const tbl = document.getElementById("tableShihlinLadderAdmin");
+    const monthInput = document.getElementById("inputShihlinPlanMonth");
+    const ym = (monthInput && monthInput.value) ? monthInput.value : getActiveScoreboardMonthKey(lastParsedMetrics);
+    if (!tbl || !/^\d{4}-\d{2}$/.test(ym)) {
+      showAuthToast("請選擇有效的年月");
+      return;
+    }
+    const challengeBySales = {};
+    const stackBySales = {};
+    const nowIso = new Date().toISOString();
+    const actor = getRealLoggedInSalesName();
+    tbl.querySelectorAll("tbody tr").forEach(tr => {
+      const sName = tr.getAttribute("data-sales") || "";
+      if (!sName) return;
+      const readVal = (tier, prod) => {
+        const el = tr.querySelector(`.js-ladder-input[data-tier="${tier}"][data-prod="${prod}"]`);
+        const n = parseFloat(el ? el.value : "0") || 0;
+        return roundMoney2(Math.max(0, Math.min(999999, n)));
+      };
+      const cLeb = readVal("challenge", "leb");
+      const cLnh = readVal("challenge", "lnh");
+      const cPlc = readVal("challenge", "plc");
+      challengeBySales[sName] = { leb: cLeb, lnh: cLnh, plc: cPlc, total: roundMoney2(cLeb + cLnh + cPlc) };
+
+      const sLeb = readVal("stack", "leb");
+      const sLnh = readVal("stack", "lnh");
+      const sPlc = readVal("stack", "plc");
+      stackBySales[sName] = { leb: sLeb, lnh: sLnh, plc: sPlc, total: roundMoney2(sLeb + sLnh + sPlc), updated_at: nowIso, updated_by: actor };
+    });
+
+    const planMap = readJsonStorageSafe("shihlin_monthly_shihlin_plan_v1", {});
+    planMap[ym] = {
+      challenge_by_sales: challengeBySales,
+      stack_by_sales: stackBySales,
+      updated_at: nowIso
+    };
+    writeJsonStorageSafe("shihlin_monthly_shihlin_plan_v1", planMap);
+    renderHomeDashboard();
+    const syncRes = await syncScoreboardGridsToCloudNow(null, null, { monthly_shihlin_plan: planMap });
+    if (syncRes && syncRes.ok && !syncRes.localOnly) {
+      showAuthToast(`已儲存 ${ym} 士林品三階梯設定並同步雲端`);
+    } else if (syncRes && !syncRes.ok) {
+      showAuthToast(`本機已更新，雲端同步失敗：${syncRes.error?.message || "請稍後再試"}`);
+    } else {
+      showAuthToast(`已儲存 ${ym} 士林品三階梯設定`);
+    }
+  }
+
+  function updateShihlinDailyPerfBadge() {
+    const badge = document.getElementById("badgeDailyPerfUpdated");
+    if (!badge) return;
+    const meta = readJsonStorageSafe("shihlin_shipments_meta_v1", null);
+    if (!meta || !meta.ym) {
+      badge.classList.add("hidden");
+      return;
+    }
+    const dt = meta.updated_at ? new Date(meta.updated_at) : null;
+    const dtStr = (dt && !isNaN(dt.getTime()))
+      ? `${String(dt.getMonth() + 1).padStart(2, "0")}/${String(dt.getDate()).padStart(2, "0")} ${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`
+      : "";
+    badge.textContent = `${meta.ym}${dtStr ? ` (${dtStr})` : ""}`;
+    badge.classList.remove("hidden");
   }
 
   window.__shihlinRefreshScoreboardGridsUI = function (cloudGrids, userRegion) {
@@ -10349,6 +11496,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (typeof tablePastedShipments !== "undefined" && tablePastedShipments) {
       renderExcelGrid(tablePastedShipments, sGrid, 25, 5, badgeShipmentCount, false);
     }
+    updateShihlinDailyPerfBadge();
+    renderAnnualTargetsPreview();
+    renderShihlinLadderAdminTable();
     renderHomeDashboard();
   };
 
@@ -10367,10 +11517,13 @@ document.addEventListener("DOMContentLoaded", () => {
     btnClearShipmentTable.addEventListener("click", () => {
       renderExcelGrid(tablePastedShipments, [], 25, 5, badgeShipmentCount);
       localStorage.removeItem("shihlin_pasted_shipments_raw");
+      writeJsonStorageSafe("shihlin_shipments_meta_v1", null);
+      writeJsonStorageSafe("shihlin_daily_actuals_summary_v1", null);
       clearRangeSelection();
       clearRowColSelection(tablePastedShipments);
+      updateShihlinDailyPerfBadge();
       renderHomeDashboard();
-      syncScoreboardGridsToCloudNow(null, []);
+      syncScoreboardGridsToCloudNow(null, [], { shipments_meta: null, daily_actuals_summary: null });
     });
   }
 
@@ -10381,11 +11534,14 @@ document.addEventListener("DOMContentLoaded", () => {
       renderExcelGrid(tablePastedShipments, [], 25, 5, badgeShipmentCount);
       localStorage.removeItem("shihlin_pasted_targets_raw");
       localStorage.removeItem("shihlin_pasted_shipments_raw");
+      writeJsonStorageSafe("shihlin_shipments_meta_v1", null);
+      writeJsonStorageSafe("shihlin_daily_actuals_summary_v1", null);
       clearRangeSelection();
       clearRowColSelection(tablePastedTargets);
       clearRowColSelection(tablePastedShipments);
+      updateShihlinDailyPerfBadge();
       renderHomeDashboard();
-      syncScoreboardGridsToCloudNow([], []);
+      syncScoreboardGridsToCloudNow([], [], { shipments_meta: null, daily_actuals_summary: null });
       showAuthToast("已清空表格");
     });
   }
@@ -14882,20 +16038,298 @@ document.addEventListener("DOMContentLoaded", () => {
         document.querySelectorAll(".kpi-driver-body").forEach(el => el.classList.remove("expanded"));
       }
 
-      // 控制伺服、變頻器、PLC 三大產品右上角標籤：
-      // 在個人視角或領先指標模式下全面隱藏；僅在北區目標且業績狀況模式時顯示
+      // 控制伺服、變頻器、PLC 三大產品右上角標籤與士林品合計標籤：
+      // 個人視角若有設定目標基準則顯示達成率，無目標則隱藏；領先指標模式下全面隱藏
       const kpiTrafficLEB = document.getElementById("kpiTrafficLEB");
       const kpiTrafficLNH = document.getElementById("kpiTrafficLNH");
       const kpiTrafficPLC = document.getElementById("kpiTrafficPLC");
       const kpiTrafficTotal = document.getElementById("kpiTrafficShihlinTotal");
-      const showTraffic = (!isActive && currentScoreboardScope === "region");
-      [kpiTrafficLEB, kpiTrafficLNH, kpiTrafficPLC].forEach(el => {
-        if (el) el.style.display = showTraffic ? "" : "none";
-      });
+      const isRegionView = currentScoreboardScope === "region";
+      if (kpiTrafficLEB) {
+        const showLeb = !isActive && (isRegionView || Number(lastParsedMetrics?.personalLebTargetNum || 0) > 0);
+        kpiTrafficLEB.style.display = showLeb ? "" : "none";
+      }
+      if (kpiTrafficLNH) {
+        const showLnh = !isActive && (isRegionView || Number(lastParsedMetrics?.personalLnhTargetNum || 0) > 0);
+        kpiTrafficLNH.style.display = showLnh ? "" : "none";
+      }
+      if (kpiTrafficPLC) {
+        const showPlc = !isActive && (isRegionView || Number(lastParsedMetrics?.personalPlcTargetNum || 0) > 0);
+        kpiTrafficPLC.style.display = showPlc ? "" : "none";
+      }
       if (kpiTrafficTotal) {
         kpiTrafficTotal.style.display = isActive ? "none" : "";
       }
+      const btnStackModal = document.getElementById("btnOpenShihlinWeeklyStackModal");
+      if (btnStackModal) {
+        const activeLoginSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+        btnStackModal.classList.toggle("hidden", isActive || isRegionView || !activeLoginSales);
+      }
     }
+  }
+
+  // 第一與第二階段：管理端 Excel 匯入與業務個人週堆疊彈窗事件
+  function setupAdminExcelAndLadderEvents() {
+    const btnImportDaily = document.getElementById("btnImportDailyPerfExcel");
+    const inputDaily = document.getElementById("inputDailyPerfExcelFile");
+    const selectDailyMonth = document.getElementById("selectDailyPerfMonth");
+
+    const applyDailySnapshotToUI = async (snap) => {
+      if (!snap) return;
+      renderExcelGrid(tablePastedShipments, snap.shipments_grid, 25, 5, badgeShipmentCount, false);
+      localStorage.setItem("shihlin_pasted_shipments_raw", JSON.stringify(snap.shipments_grid));
+      writeJsonStorageSafe("shihlin_shipments_meta_v1", snap.shipments_meta);
+      writeJsonStorageSafe("shihlin_daily_actuals_summary_v1", snap.daily_actuals_summary);
+      updateShihlinDailyPerfBadge();
+      const monthInput = document.getElementById("inputShihlinPlanMonth");
+      if (monthInput && snap.ym) monthInput.value = snap.ym;
+      renderShihlinLadderAdminTable();
+      renderHomeDashboard();
+      const syncRes = await syncScoreboardGridsToCloudNow(null, snap.shipments_grid, {
+        shipments_meta: snap.shipments_meta,
+        daily_actuals_summary: snap.daily_actuals_summary
+      });
+      if (syncRes && syncRes.ok && !syncRes.localOnly) {
+        showAuthToast(`已匯入 ${snap.ym} ${snap.region} 實績並同步雲端（已自動去客戶化與跨據點合併）`);
+      } else if (syncRes && !syncRes.ok) {
+        showAuthToast(`本機已更新 ${snap.ym} 實績，雲端同步失敗：${syncRes.error?.message || "請稍後重試"}`);
+      } else {
+        showAuthToast(`已匯入 ${snap.ym} ${snap.region} 實績`);
+      }
+    };
+
+    if (btnImportDaily && inputDaily) {
+      btnImportDaily.addEventListener("click", () => {
+        inputDaily.value = "";
+        inputDaily.click();
+      });
+      inputDaily.addEventListener("change", async () => {
+        const file = inputDaily.files && inputDaily.files[0];
+        if (!file) return;
+        try {
+          btnImportDaily.disabled = true;
+          btnImportDaily.textContent = "解析中...";
+          const result = await parseDailyPerformanceWorkbookInBrowser(file, { region: getCurrentRegion() });
+          if (selectDailyMonth && Array.isArray(result.available_yms) && result.available_yms.length > 0) {
+            selectDailyMonth.innerHTML = result.available_yms.slice().reverse().map(ym =>
+              `<option value="${escapeHtml(ym)}">${escapeHtml(ym)}</option>`
+            ).join("");
+            selectDailyMonth.value = result.ym;
+            selectDailyMonth.classList.remove("hidden");
+          }
+          await applyDailySnapshotToUI(result);
+        } catch (err) {
+          showAuthToast("匯入每日業績檔失敗：" + (err && err.message ? err.message : String(err)));
+        } finally {
+          btnImportDaily.disabled = false;
+          btnImportDaily.textContent = "匯入每日業績檔";
+        }
+      });
+    }
+
+    if (selectDailyMonth) {
+      selectDailyMonth.addEventListener("change", async () => {
+        const ym = selectDailyMonth.value;
+        if (!ym || !lastImportedDailyPerfSnapshots || !lastImportedDailyPerfSnapshots.snapshots[ym]) return;
+        await applyDailySnapshotToUI(lastImportedDailyPerfSnapshots.snapshots[ym]);
+      });
+    }
+
+    const btnImportAnnual = document.getElementById("btnImportAnnualTargetsExcel");
+    const inputAnnual = document.getElementById("inputAnnualTargetsExcelFile");
+    const btnClearAnnual = document.getElementById("btnClearAnnualTargets");
+
+    if (btnImportAnnual && inputAnnual) {
+      btnImportAnnual.addEventListener("click", () => {
+        inputAnnual.value = "";
+        inputAnnual.click();
+      });
+      inputAnnual.addEventListener("change", async () => {
+        const file = inputAnnual.files && inputAnnual.files[0];
+        if (!file) return;
+        try {
+          btnImportAnnual.disabled = true;
+          btnImportAnnual.textContent = "換算中...";
+          const parsed = await parseExcelOrCsvFileInBrowser(file);
+          const rows = parsed.firstSheetRows || [];
+          const annualObj = parseAnnualProductTargetsRows(rows);
+          writeJsonStorageSafe("shihlin_annual_product_targets_v1", annualObj);
+          renderAnnualTargetsPreview();
+          renderShihlinLadderAdminTable();
+          renderHomeDashboard();
+          const syncRes = await syncScoreboardGridsToCloudNow(null, null, { annual_product_targets: annualObj });
+          if (syncRes && syncRes.ok && !syncRes.localOnly) {
+            showAuthToast("已匯入年度目標表並換算年計月目標，已同步雲端");
+          } else {
+            showAuthToast("已匯入年度目標表並換算年計月目標");
+          }
+        } catch (err) {
+          showAuthToast("匯入年度目標 Excel 失敗：" + (err && err.message ? err.message : String(err)));
+        } finally {
+          btnImportAnnual.disabled = false;
+          btnImportAnnual.textContent = "匯入年度目標 Excel";
+        }
+      });
+    }
+
+    if (btnClearAnnual) {
+      btnClearAnnual.addEventListener("click", async () => {
+        writeJsonStorageSafe("shihlin_annual_product_targets_v1", null);
+        renderAnnualTargetsPreview();
+        renderShihlinLadderAdminTable();
+        renderHomeDashboard();
+        await syncScoreboardGridsToCloudNow(null, null, { annual_product_targets: null });
+        showAuthToast("已清空士林品年度目標表");
+      });
+    }
+
+    const inputPlanMonth = document.getElementById("inputShihlinPlanMonth");
+    const btnFillDraft = document.getElementById("btnFillChallengeFromAnnual");
+    const btnSaveLadder = document.getElementById("btnSaveShihlinLadderPlan");
+
+    if (inputPlanMonth) {
+      inputPlanMonth.addEventListener("change", renderShihlinLadderAdminTable);
+    }
+    if (btnFillDraft) {
+      btnFillDraft.addEventListener("click", applyAnnualTargetsAsMonthlyChallengeDraft);
+    }
+    if (btnSaveLadder) {
+      btnSaveLadder.addEventListener("click", saveShihlinLadderPlanFromAdmin);
+    }
+
+    updateShihlinDailyPerfBadge();
+    renderAnnualTargetsPreview();
+    renderShihlinLadderAdminTable();
+  }
+
+  function openShihlinWeeklyStackModal() {
+    const modal = document.getElementById("modalShihlinWeeklyStack");
+    if (!modal) return;
+    const activeLoginSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
+    const inspected = getEffectiveHomeInspectSales();
+    const targetSales = (canUseHomeManagerSalesSwitch() && inspected) ? inspected : activeLoginSales;
+    if (!targetSales) {
+      showAuthToast("請先登入業務帳號");
+      return;
+    }
+
+    const ym = getActiveScoreboardMonthKey(lastParsedMetrics);
+    const annualData = readJsonStorageSafe("shihlin_annual_product_targets_v1", null);
+    const planMap = readJsonStorageSafe("shihlin_monthly_shihlin_plan_v1", {});
+    const ymPack = (planMap && planMap[ym]) || {};
+    const ann = (annualData && annualData.by_sales && annualData.by_sales[targetSales]) || {};
+    const ch = (ymPack.challenge_by_sales && ymPack.challenge_by_sales[targetSales]) || {};
+    const st = (ymPack.stack_by_sales && ymPack.stack_by_sales[targetSales]) || {};
+
+    modal.dataset.targetSales = targetSales;
+    modal.dataset.ym = ym;
+
+    const lblSales = document.getElementById("lblStackModalSales");
+    const lblYm = document.getElementById("lblStackModalYm");
+    const lblRef = document.getElementById("lblStackModalRef");
+    if (lblSales) lblSales.textContent = targetSales;
+    if (lblYm) lblYm.textContent = ym;
+    if (lblRef) {
+      lblRef.innerHTML =
+        `年計月目標：伺服 ${roundMoney2(ann.leb || 0)} 萬 / 變頻器 ${roundMoney2(ann.lnh || 0)} 萬 / PLC ${roundMoney2(ann.plc || 0)} 萬<br>` +
+        `本月挑戰目標：伺服 ${roundMoney2(ch.leb || 0)} 萬 / 變頻器 ${roundMoney2(ch.lnh || 0)} 萬 / PLC ${roundMoney2(ch.plc || 0)} 萬`;
+    }
+
+    const inLeb = document.getElementById("inputStackLeb");
+    const inLnh = document.getElementById("inputStackLnh");
+    const inPlc = document.getElementById("inputStackPlc");
+    if (inLeb) inLeb.value = st.leb ? String(st.leb) : "";
+    if (inLnh) inLnh.value = st.lnh ? String(st.lnh) : "";
+    if (inPlc) inPlc.value = st.plc ? String(st.plc) : "";
+    updateShihlinWeeklyStackModalTotal();
+    modal.classList.remove("hidden");
+  }
+
+  function updateShihlinWeeklyStackModalTotal() {
+    const inLeb = document.getElementById("inputStackLeb");
+    const inLnh = document.getElementById("inputStackLnh");
+    const inPlc = document.getElementById("inputStackPlc");
+    const lblTot = document.getElementById("lblStackModalTotal");
+    const v1 = Math.max(0, Math.min(999999, parseFloat(inLeb?.value || "0") || 0));
+    const v2 = Math.max(0, Math.min(999999, parseFloat(inLnh?.value || "0") || 0));
+    const v3 = Math.max(0, Math.min(999999, parseFloat(inPlc?.value || "0") || 0));
+    if (lblTot) lblTot.textContent = `${roundMoney2(v1 + v2 + v3).toFixed(2)} 萬`;
+  }
+
+  async function saveShihlinWeeklyStackNow() {
+    const modal = document.getElementById("modalShihlinWeeklyStack");
+    if (!modal) return;
+    const targetSales = String(modal.dataset.targetSales || "").trim();
+    const ym = String(modal.dataset.ym || "").trim();
+    const inLeb = document.getElementById("inputStackLeb");
+    const inLnh = document.getElementById("inputStackLnh");
+    const inPlc = document.getElementById("inputStackPlc");
+    const leb = roundMoney2(Math.max(0, Math.min(999999, parseFloat(inLeb?.value || "0") || 0)));
+    const lnh = roundMoney2(Math.max(0, Math.min(999999, parseFloat(inLnh?.value || "0") || 0)));
+    const plc = roundMoney2(Math.max(0, Math.min(999999, parseFloat(inPlc?.value || "0") || 0)));
+    const total = roundMoney2(leb + lnh + plc);
+    const nowIso = new Date().toISOString();
+    const actor = getRealLoggedInSalesName();
+
+    const planMap = readJsonStorageSafe("shihlin_monthly_shihlin_plan_v1", {});
+    if (!planMap[ym] || typeof planMap[ym] !== "object") {
+      planMap[ym] = { challenge_by_sales: {}, stack_by_sales: {}, updated_at: nowIso };
+    }
+    if (!planMap[ym].stack_by_sales || typeof planMap[ym].stack_by_sales !== "object") {
+      planMap[ym].stack_by_sales = {};
+    }
+    planMap[ym].stack_by_sales[targetSales] = {
+      leb, lnh, plc, total, updated_at: nowIso, updated_by: actor
+    };
+    planMap[ym].updated_at = nowIso;
+    writeJsonStorageSafe("shihlin_monthly_shihlin_plan_v1", planMap);
+
+    modal.classList.add("hidden");
+    renderShihlinLadderAdminTable();
+    renderHomeDashboard();
+
+    const gw = window.__shihlinDataGateway;
+    if (gw && typeof gw.getConfig === "function" && typeof gw.saveShihlinWeeklyStack === "function") {
+      const cfg = gw.getConfig();
+      if (cfg.mode === "cloud_drive" && cfg.url) {
+        try {
+          await gw.saveShihlinWeeklyStack({
+            ym,
+            target_sales: targetSales,
+            stack: { leb, lnh, plc }
+          });
+          showAuthToast("已儲存本週士林品堆疊並同步雲端");
+          return;
+        } catch (err) {
+          showAuthToast(`本機已更新堆疊，雲端同步失敗：${err?.message || "請點右上角同步重試"}`);
+          return;
+        }
+      }
+    }
+    showAuthToast("已儲存本週士林品堆疊");
+  }
+
+  function setupShihlinWeeklyStackModalEvents() {
+    const modal = document.getElementById("modalShihlinWeeklyStack");
+    const btnOpen = document.getElementById("btnOpenShihlinWeeklyStackModal");
+    const btnClose = document.getElementById("btnCloseShihlinWeeklyStack");
+    const btnCancel = document.getElementById("btnCancelShihlinWeeklyStack");
+    const btnSubmit = document.getElementById("btnSubmitShihlinWeeklyStack");
+
+    if (btnOpen) btnOpen.addEventListener("click", openShihlinWeeklyStackModal);
+    const closeModal = () => { if (modal) modal.classList.add("hidden"); };
+    if (btnClose) btnClose.addEventListener("click", closeModal);
+    if (btnCancel) btnCancel.addEventListener("click", closeModal);
+    if (modal) {
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) closeModal();
+      });
+    }
+    ["inputStackLeb", "inputStackLnh", "inputStackPlc"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener("input", updateShihlinWeeklyStackModalTotal);
+    });
+    if (btnSubmit) btnSubmit.addEventListener("click", saveShihlinWeeklyStackNow);
   }
 
   // 渲染設定頁個人驅動指標管理卡片
@@ -32569,8 +34003,41 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-16）｜首頁無目標歸零修正、主管切換業務檢視與新增「士林品合計」卡片</span>
-        <span class="help-changelog-tag">最新版本・數字真實呈現、主管唯讀查核與合計達成率</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-18）｜每日原始業績檔免整理匯入、年度目標換算與士林品三階梯管理</span>
+        <span class="help-changelog-tag">最新版本・一鍵直吃 ERP 原始檔、去客戶化資安隔離與三階梯對焦</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>每日原始業績 Excel 免整理直接匯入</strong>：原本右表須人工做成樞紐並刪除表頭才能貼入，本次新增高速純前端串流解析，主管可直接上傳公司下載之原始業績 Excel（含 4 萬筆以上跨年跨區明細），自動鎖定最新月份、合併同一業務跨據點出貨與銷貨退回負數，並同步更新首頁全區與個人實績。<br>
+          2. <strong>新增年度全產品目標匯入（年計月目標）</strong>：支援直接上傳年度全產品挑戰目標 Excel，自動辨識「千元」單位換算「萬元」並除以 12，自動將 <code>LPN + LPB (+ LPD)</code> 合併為士林PLC，作為每位業務全年不變的月度基準。<br>
+          3. <strong>導入士林品「年計 → 月挑戰 → 週堆疊」三階梯管理</strong>：主管可一鍵帶入年計月目標草稿並按月微調個別業務挑戰目標；一般業務可於首頁點擊「回報本週士林品堆疊」快速填入伺服／變頻器／PLC 堆疊業績並即時對照達成率。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>cloud_backend/cloud_gateway.gs</code>：升級 <code>filterScoreboardGridsForScope</code> 過濾樞紐表與三階梯資料（一般業務只收得到本人列與本人數值）；擴充 <code>handleSaveScoreboardGrids</code> 支援部分欄位安全合併；新增 <code>handleSaveShihlinWeeklyStack</code>（<code>save_shihlin_weekly_stack</code>）強制鎖定一般業務僅可更新本人週堆疊。<br>
+          2. <code>web/index.html</code> &amp; <code>web/css/style.css</code>：於「業績數據資料庫」新增每日檔匯入工具列、「士林品年度目標表」卡片與「士林品每月挑戰目標與每週堆疊管理」卡片；於首頁新增更新日期標籤、週堆疊回報按鈕與 <code>#modalShihlinWeeklyStack</code> 彈窗；更新資源版號為 <code>20261218_v1_6_0</code>。<br>
+          3. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.6.0</code>；新增 <code>scanSheetXmlRowsFast</code>、<code>parseDailyPerformanceWorkbookInBrowser</code>、<code>parseAnnualProductTargetsRows</code>、<code>renderAnnualTargetsPreview</code>、<code>renderShihlinLadderAdminTable</code>、<code>openShihlinWeeklyStackModal</code>、<code>saveShihlinWeeklyStackNow</code>；升級 <code>calculateSalespersonProductShipments</code>、<code>parseTargetsGridToMetrics</code>、<code>applyScoreboardMetrics</code>、<code>resolveRegionalScoreboardGrid</code> 與 <code>syncScoreboardGridsToCloudNow</code>。<br>
+          4. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.6.0</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>本地去客戶化鐵律</strong>：匯入每日原始業績檔時，於瀏覽器端掃描完立即丟棄「客戶名稱」欄與非當月明細，僅將轄區當月「營業員 × 產品別」精簡彙總寫入雲端，客戶明細絕不上傳雲端。<br>
+          2. <strong>三階梯達成率基準</strong>：首頁個人士林品進度條與達成率以「本月個人挑戰目標」為分母；若當月尚未設定挑戰目標則自動沿用「年計月目標」；兩者皆為 0 時維持 <code>0%</code> 不假造進度。<br>
+          3. <strong>防覆蓋與跨區隔離</strong>：業務個人回報週堆疊採用 <code>LockService</code> 單筆合併更新，絕不覆蓋同事資料，且非主管強制鎖定僅能寫入本人名下。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 部署更新本版後，請同步將新版 <code>cloud_backend/cloud_gateway.gs</code> 複製貼回 Google Apps Script 並執行「部署新版本」（沿用原正式網址），使週堆疊寫入入口與三階梯後端資安過濾生效。<br>
+          2. 未來搬遷至公司 SQL Server Express 時，<code>annual_product_targets</code>、<code>daily_actuals_summary</code> 與 <code>monthly_shihlin_plan</code> 皆已是正規化之「年月 × 區域 × 業務 × 產品線」鍵值結構，可直接對應關聯資料表。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.5.13（2026-12-16）｜首頁無目標歸零修正、主管切換業務檢視與新增「士林品合計」卡片</span>
+        <span class="help-changelog-tag">數字真實呈現、主管唯讀查核與合計達成率</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">
@@ -35483,6 +36950,8 @@ document.addEventListener("DOMContentLoaded", () => {
   initSettings();
   setupScoreboardScopeSwitch();
   setupGlobalDriverToggle();
+  setupAdminExcelAndLadderEvents();
+  setupShihlinWeeklyStackModalEvents();
   renderHomeDashboard();
   setupDriverModalEvents();
 
@@ -36160,6 +37629,11 @@ document.addEventListener("DOMContentLoaded", () => {
       localStorage.removeItem("last_active_user_email");
       localStorage.removeItem("shihlin_pwa_active_sales");
       localStorage.removeItem("shihlin_target_database_v2");
+      localStorage.removeItem("shihlin_annual_product_targets_v1");
+      localStorage.removeItem("shihlin_shipments_meta_v1");
+      localStorage.removeItem("shihlin_daily_actuals_summary_v1");
+      localStorage.removeItem("shihlin_monthly_shihlin_plan_v1");
+      lastImportedDailyPerfSnapshots = null;
     } catch (e) {}
 
     if (window.__shihlinDataGateway && typeof window.__shihlinDataGateway.clearLocalUserCache === "function") {
@@ -36213,6 +37687,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (typeof tablePastedShipments !== "undefined" && tablePastedShipments) {
       renderExcelGrid(tablePastedShipments, [], 25, 5, badgeShipmentCount, false);
     }
+    if (typeof updateShihlinDailyPerfBadge === "function") updateShihlinDailyPerfBadge();
+    if (typeof renderAnnualTargetsPreview === "function") renderAnnualTargetsPreview();
+    if (typeof renderShihlinLadderAdminTable === "function") renderShihlinLadderAdminTable();
     renderHomeDashboard("");
     openLoginOverlay(customNotice || "您已安全登出，本機暫存資料已完全清除。", false);
   }

@@ -244,6 +244,10 @@ function doPost(e) {
       return handleSaveScoreboardGrids(auth, req);
     }
 
+    if (action === "save_shihlin_weekly_stack") {
+      return handleSaveShihlinWeeklyStack(auth, req);
+    }
+
     if (action === "review_driver_request") {
       return handleReviewDriverRequest(auth, req);
     }
@@ -1246,12 +1250,24 @@ function filterScoreboardGridsForScope(scoreboardGrids, scope, salesName) {
 
   var regTargets = [];
   var regShipments = [];
+  var regAnnualTargets = null;
+  var regShipmentsMeta = null;
+  var regDailySummary = null;
+  var regMonthlyPlan = null;
   if (regPack) {
     regTargets = Array.isArray(regPack.targets_grid) ? regPack.targets_grid : [];
     regShipments = Array.isArray(regPack.shipments_grid) ? regPack.shipments_grid : [];
+    regAnnualTargets = (regPack.annual_product_targets && typeof regPack.annual_product_targets === "object") ? regPack.annual_product_targets : null;
+    regShipmentsMeta = (regPack.shipments_meta && typeof regPack.shipments_meta === "object") ? regPack.shipments_meta : null;
+    regDailySummary = (regPack.daily_actuals_summary && typeof regPack.daily_actuals_summary === "object") ? regPack.daily_actuals_summary : null;
+    regMonthlyPlan = (regPack.monthly_shihlin_plan && typeof regPack.monthly_shihlin_plan === "object") ? regPack.monthly_shihlin_plan : null;
   } else if (userRegion === "北區") {
     regTargets = Array.isArray(scoreboardGrids.targets_grid) ? scoreboardGrids.targets_grid : [];
     regShipments = Array.isArray(scoreboardGrids.shipments_grid) ? scoreboardGrids.shipments_grid : [];
+    regAnnualTargets = (scoreboardGrids.annual_product_targets && typeof scoreboardGrids.annual_product_targets === "object") ? scoreboardGrids.annual_product_targets : null;
+    regShipmentsMeta = (scoreboardGrids.shipments_meta && typeof scoreboardGrids.shipments_meta === "object") ? scoreboardGrids.shipments_meta : null;
+    regDailySummary = (scoreboardGrids.daily_actuals_summary && typeof scoreboardGrids.daily_actuals_summary === "object") ? scoreboardGrids.daily_actuals_summary : null;
+    regMonthlyPlan = (scoreboardGrids.monthly_shihlin_plan && typeof scoreboardGrids.monthly_shihlin_plan === "object") ? scoreboardGrids.monthly_shihlin_plan : null;
   }
 
   var updatedAt = (regPack && regPack.updated_at) || scoreboardGrids.updated_at || "";
@@ -1262,12 +1278,20 @@ function filterScoreboardGridsForScope(scoreboardGrids, scope, salesName) {
     regionGridsMap[userRegion] = {
       targets_grid: regTargets,
       shipments_grid: regShipments,
+      annual_product_targets: regAnnualTargets,
+      shipments_meta: regShipmentsMeta,
+      daily_actuals_summary: regDailySummary,
+      monthly_shihlin_plan: regMonthlyPlan,
       updated_at: updatedAt,
       updated_by: updatedBy
     };
     return {
       targets_grid: regTargets,
       shipments_grid: regShipments,
+      annual_product_targets: regAnnualTargets,
+      shipments_meta: regShipmentsMeta,
+      daily_actuals_summary: regDailySummary,
+      monthly_shihlin_plan: regMonthlyPlan,
       grids_by_region: regionGridsMap,
       updated_at: updatedAt,
       updated_by: updatedBy,
@@ -1290,6 +1314,15 @@ function filterScoreboardGridsForScope(scoreboardGrids, scope, salesName) {
       if (t) parts.push(t);
     }
     return parts.join(" ");
+  }
+
+  function normalizeOwnerBase(rawOwner) {
+    var s = String(rawOwner || "").trim();
+    if (!s) return "";
+    var dashIdx = s.indexOf("-");
+    if (dashIdx === -1) dashIdx = s.indexOf("－");
+    if (dashIdx > 0) s = s.slice(0, dashIdx).trim();
+    return s;
   }
 
   var cleanSales = String(salesName || "").trim();
@@ -1327,13 +1360,13 @@ function filterScoreboardGridsForScope(scoreboardGrids, scope, salesName) {
     }
   }
 
-  // 2. 過濾產品出貨明細表：僅保留表頭與登入者本人的出貨明細與個人小計，完全濾除他人客戶與出貨金額
+  // 2. 過濾產品出貨明細表：支援標準 3 欄彙總表與樞紐表（跳過上方篩選列），僅保留表頭與本人名下資料列
   var filteredShipments = [];
   if (regShipments.length > 0) {
     var shipHeaderEnd = -1;
-    for (var sr = 0; sr < Math.min(5, regShipments.length); sr++) {
+    for (var sr = 0; sr < Math.min(15, regShipments.length); sr++) {
       var sTxt = rowText(regShipments[sr]);
-      if (sTxt.indexOf("出貨金額") !== -1 || sTxt.indexOf("營業員") !== -1 || sTxt.indexOf("產品別") !== -1) {
+      if (sTxt.indexOf("營業員") !== -1 || sTxt.indexOf("產品別") !== -1 || sTxt.indexOf("出貨金額") !== -1) {
         shipHeaderEnd = sr;
       }
     }
@@ -1348,15 +1381,78 @@ function filterScoreboardGridsForScope(scoreboardGrids, scope, salesName) {
       if (col0) {
         currentOwner = col0;
       }
-      if (cleanSales && currentOwner && currentOwner.indexOf(cleanSales) !== -1) {
+      var baseOwner = normalizeOwnerBase(currentOwner);
+      if (cleanSales && baseOwner && (baseOwner === cleanSales || currentOwner.indexOf(cleanSales) !== -1)) {
         filteredShipments.push(sRow);
       }
+    }
+  }
+
+  // 3. 過濾年度產品目標表：僅保留區域月均合計與本人該筆（完全濾除同事目標）
+  var filteredAnnualTargets = null;
+  if (regAnnualTargets) {
+    var selfAnnual = {};
+    if (cleanSales && regAnnualTargets.by_sales && typeof regAnnualTargets.by_sales === "object" && regAnnualTargets.by_sales[cleanSales]) {
+      selfAnnual[cleanSales] = regAnnualTargets.by_sales[cleanSales];
+    }
+    filteredAnnualTargets = {
+      updated_at: regAnnualTargets.updated_at || "",
+      unit_label: regAnnualTargets.unit_label || "萬元/月",
+      region_monthly: regAnnualTargets.region_monthly || null,
+      by_sales: selfAnnual
+    };
+  }
+
+  // 4. 過濾每日業績實績彙總：僅保留區域彙總數與本人該筆（完全濾除同事實績）
+  var filteredDailySummary = null;
+  if (regDailySummary) {
+    var selfDaily = {};
+    if (cleanSales && regDailySummary.by_sales && typeof regDailySummary.by_sales === "object" && regDailySummary.by_sales[cleanSales]) {
+      selfDaily[cleanSales] = regDailySummary.by_sales[cleanSales];
+    }
+    filteredDailySummary = {
+      ym: regDailySummary.ym || "",
+      region: regDailySummary.region || userRegion,
+      updated_at: regDailySummary.updated_at || "",
+      region_total: regDailySummary.region_total || 0,
+      region_leb: regDailySummary.region_leb || 0,
+      region_lnh: regDailySummary.region_lnh || 0,
+      region_plc: regDailySummary.region_plc || 0,
+      by_sales: selfDaily
+    };
+  }
+
+  // 5. 過濾士林品三階梯月挑戰與週堆疊：每個月份僅保留登入者本人，完全濾除同事資料
+  var filteredMonthlyPlan = null;
+  if (regMonthlyPlan) {
+    filteredMonthlyPlan = {};
+    for (var ymKey in regMonthlyPlan) {
+      if (!Object.prototype.hasOwnProperty.call(regMonthlyPlan, ymKey)) continue;
+      var ymPlan = regMonthlyPlan[ymKey];
+      if (!ymPlan || typeof ymPlan !== "object") continue;
+      var selfChal = {};
+      var selfStack = {};
+      if (cleanSales && ymPlan.challenge_by_sales && ymPlan.challenge_by_sales[cleanSales]) {
+        selfChal[cleanSales] = ymPlan.challenge_by_sales[cleanSales];
+      }
+      if (cleanSales && ymPlan.stack_by_sales && ymPlan.stack_by_sales[cleanSales]) {
+        selfStack[cleanSales] = ymPlan.stack_by_sales[cleanSales];
+      }
+      filteredMonthlyPlan[ymKey] = {
+        challenge_by_sales: selfChal,
+        stack_by_sales: selfStack,
+        updated_at: ymPlan.updated_at || ""
+      };
     }
   }
 
   return {
     targets_grid: filteredTargets,
     shipments_grid: filteredShipments,
+    annual_product_targets: filteredAnnualTargets,
+    shipments_meta: regShipmentsMeta,
+    daily_actuals_summary: filteredDailySummary,
+    monthly_shihlin_plan: filteredMonthlyPlan,
     updated_at: updatedAt,
     updated_by: updatedBy,
     scoped_region: userRegion,
@@ -2747,47 +2843,175 @@ function handleSaveScoreboardGrids(auth, req) {
     var nextGridsByRegion = (existingGrids.grids_by_region && typeof existingGrids.grids_by_region === "object")
       ? existingGrids.grids_by_region
       : {};
-    var incTargets = Array.isArray(req.targets_grid) ? req.targets_grid : [];
-    var incShipments = Array.isArray(req.shipments_grid) ? req.shipments_grid : [];
+    var targetRegion = (scope.isAdmin && req.region) ? normalizeCloudRegion(req.region) : scope.region;
+    var prevPack = (nextGridsByRegion[targetRegion] && typeof nextGridsByRegion[targetRegion] === "object")
+      ? nextGridsByRegion[targetRegion]
+      : {};
+    var incTargets = Array.isArray(req.targets_grid)
+      ? req.targets_grid
+      : (Array.isArray(prevPack.targets_grid) ? prevPack.targets_grid : ((targetRegion === "北區" && Array.isArray(existingGrids.targets_grid)) ? existingGrids.targets_grid : []));
+    var incShipments = Array.isArray(req.shipments_grid)
+      ? req.shipments_grid
+      : (Array.isArray(prevPack.shipments_grid) ? prevPack.shipments_grid : ((targetRegion === "北區" && Array.isArray(existingGrids.shipments_grid)) ? existingGrids.shipments_grid : []));
+    var incAnnualTargets = (req.annual_product_targets !== undefined)
+      ? req.annual_product_targets
+      : (prevPack.annual_product_targets !== undefined ? prevPack.annual_product_targets : (targetRegion === "北區" ? (existingGrids.annual_product_targets || null) : null));
+    var incShipmentsMeta = (req.shipments_meta !== undefined)
+      ? req.shipments_meta
+      : (prevPack.shipments_meta !== undefined ? prevPack.shipments_meta : (targetRegion === "北區" ? (existingGrids.shipments_meta || null) : null));
+    var incDailySummary = (req.daily_actuals_summary !== undefined)
+      ? req.daily_actuals_summary
+      : (prevPack.daily_actuals_summary !== undefined ? prevPack.daily_actuals_summary : (targetRegion === "北區" ? (existingGrids.daily_actuals_summary || null) : null));
+    var incMonthlyPlan = (req.monthly_shihlin_plan !== undefined)
+      ? req.monthly_shihlin_plan
+      : (prevPack.monthly_shihlin_plan !== undefined ? prevPack.monthly_shihlin_plan : (targetRegion === "北區" ? (existingGrids.monthly_shihlin_plan || null) : null));
     var nowIsoGrid = new Date().toISOString();
 
-    var toSave = null;
-    if (scope.isAdmin) {
-      nextGridsByRegion[scope.region] = {
-        targets_grid: incTargets,
-        shipments_grid: incShipments,
-        updated_at: nowIsoGrid,
-        updated_by: auth.salesName
-      };
-      toSave = {
-        targets_grid: incTargets,
-        shipments_grid: incShipments,
-        grids_by_region: nextGridsByRegion,
-        updated_at: nowIsoGrid,
-        updated_by: auth.salesName
-      };
-    } else {
-      // 區域主管僅能寫入自己轄區紀錄；非北區主管不可覆寫全公司頂層總表
-      nextGridsByRegion[scope.region] = {
-        targets_grid: incTargets,
-        shipments_grid: incShipments,
-        updated_at: nowIsoGrid,
-        updated_by: auth.salesName
-      };
-      toSave = {
-        targets_grid: (scope.region === "北區") ? incTargets : (Array.isArray(existingGrids.targets_grid) ? existingGrids.targets_grid : []),
-        shipments_grid: (scope.region === "北區") ? incShipments : (Array.isArray(existingGrids.shipments_grid) ? existingGrids.shipments_grid : []),
-        grids_by_region: nextGridsByRegion,
-        updated_at: nowIsoGrid,
-        updated_by: auth.salesName
-      };
+    nextGridsByRegion[targetRegion] = {
+      targets_grid: incTargets,
+      shipments_grid: incShipments,
+      annual_product_targets: incAnnualTargets,
+      shipments_meta: incShipmentsMeta,
+      daily_actuals_summary: incDailySummary,
+      monthly_shihlin_plan: incMonthlyPlan,
+      updated_at: nowIsoGrid,
+      updated_by: auth.salesName
+    };
+
+    var toSave = {
+      targets_grid: (targetRegion === "北區") ? incTargets : (Array.isArray(existingGrids.targets_grid) ? existingGrids.targets_grid : []),
+      shipments_grid: (targetRegion === "北區") ? incShipments : (Array.isArray(existingGrids.shipments_grid) ? existingGrids.shipments_grid : []),
+      annual_product_targets: (targetRegion === "北區") ? incAnnualTargets : (existingGrids.annual_product_targets || null),
+      shipments_meta: (targetRegion === "北區") ? incShipmentsMeta : (existingGrids.shipments_meta || null),
+      daily_actuals_summary: (targetRegion === "北區") ? incDailySummary : (existingGrids.daily_actuals_summary || null),
+      monthly_shihlin_plan: (targetRegion === "北區") ? incMonthlyPlan : (existingGrids.monthly_shihlin_plan || null),
+      grids_by_region: nextGridsByRegion,
+      updated_at: nowIsoGrid,
+      updated_by: auth.salesName
+    };
+
+    writeJsonFileInFolder(folders.sharedFolder, "scoreboard_grids.json", toSave);
+    return createJsonOutput({
+      status: "ok",
+      msg: scope.isAdmin ? "已將目標與實績資料寫入 Google 雲端硬碟。" : ("已將「" + targetRegion + "」目標與實績資料寫入 Google 雲端硬碟。"),
+      scoreboard_grids: filterScoreboardGridsForScope(toSave, scope, auth.salesName)
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 業務個人（或轄區主管）填報「每週士林品堆疊業績」：強制單筆合併寫入，嚴禁跨人竄改與覆蓋他人資料
+ */
+function handleSaveShihlinWeeklyStack(auth, req) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    return createJsonOutput({
+      status: "error",
+      code: 429,
+      msg: "[系統忙碌] 雲端鎖定排隊中，請稍候再試。"
+    });
+  }
+
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var folders = ensureCloudFolderStructure();
+    var existingSettings = readJsonFileInFolder(folders.sharedFolder, "system_settings.json", {});
+    var liveRoster = readFullRosterFromRegionalSheets(props, { useCache: true });
+    var liveSettings = buildSharedSettingsFromRoster(existingSettings, liveRoster);
+    var scope = getUserAuthorizedScope(auth, liveSettings);
+
+    var targetSales = String(req.target_sales || "").trim() || auth.salesName;
+    if (!scope.isAdmin && !scope.isManager) {
+      targetSales = auth.salesName;
+    } else if (!scope.isAdmin && targetSales !== auth.salesName) {
+      if (getSalespersonRegionInSettings(targetSales, liveSettings) !== scope.region) {
+        return createJsonOutput({
+          status: "error",
+          code: 403,
+          msg: "[跨區禁止] 區域主管僅可替「" + scope.region + "」轄區業務填報堆疊。"
+        });
+      }
+    }
+
+    var ym = String(req.ym || "").trim();
+    if (!/^\d{4}-\d{2}$/.test(ym)) {
+      return createJsonOutput({
+        status: "error",
+        code: 400,
+        msg: "月份格式不正確，應為 YYYY-MM。"
+      });
+    }
+
+    function clampStackVal(v) {
+      var n = parseFloat(v);
+      if (!isFinite(n) || n < 0) n = 0;
+      if (n > 999999) n = 999999;
+      return Math.round(n * 100) / 100;
+    }
+
+    var stackObj = (req.stack && typeof req.stack === "object") ? req.stack : {};
+    var lebVal = clampStackVal(stackObj.leb);
+    var lnhVal = clampStackVal(stackObj.lnh);
+    var plcVal = clampStackVal(stackObj.plc);
+    var totalVal = Math.round((lebVal + lnhVal + plcVal) * 100) / 100;
+    var nowIso = new Date().toISOString();
+
+    var savedEntry = {
+      leb: lebVal,
+      lnh: lnhVal,
+      plc: plcVal,
+      total: totalVal,
+      updated_at: nowIso,
+      updated_by: auth.salesName
+    };
+
+    var targetRegion = getSalespersonRegionInSettings(targetSales, liveSettings) || scope.region || "北區";
+    var existingGrids = readJsonFileInFolder(folders.sharedFolder, "scoreboard_grids.json", {}) || {};
+    var nextGridsByRegion = (existingGrids.grids_by_region && typeof existingGrids.grids_by_region === "object")
+      ? existingGrids.grids_by_region
+      : {};
+    var regPack = (nextGridsByRegion[targetRegion] && typeof nextGridsByRegion[targetRegion] === "object")
+      ? nextGridsByRegion[targetRegion]
+      : {
+          targets_grid: (targetRegion === "北區" && Array.isArray(existingGrids.targets_grid)) ? existingGrids.targets_grid : [],
+          shipments_grid: (targetRegion === "北區" && Array.isArray(existingGrids.shipments_grid)) ? existingGrids.shipments_grid : []
+        };
+
+    var regPlan = (regPack.monthly_shihlin_plan && typeof regPack.monthly_shihlin_plan === "object")
+      ? regPack.monthly_shihlin_plan
+      : ((targetRegion === "北區" && existingGrids.monthly_shihlin_plan && typeof existingGrids.monthly_shihlin_plan === "object") ? existingGrids.monthly_shihlin_plan : {});
+    var ymPack = (regPlan[ym] && typeof regPlan[ym] === "object") ? regPlan[ym] : {};
+    if (!ymPack.challenge_by_sales || typeof ymPack.challenge_by_sales !== "object") {
+      ymPack.challenge_by_sales = {};
+    }
+    if (!ymPack.stack_by_sales || typeof ymPack.stack_by_sales !== "object") {
+      ymPack.stack_by_sales = {};
+    }
+    ymPack.stack_by_sales[targetSales] = savedEntry;
+    ymPack.updated_at = nowIso;
+    regPlan[ym] = ymPack;
+    regPack.monthly_shihlin_plan = regPlan;
+    nextGridsByRegion[targetRegion] = regPack;
+
+    var toSave = Object.assign({}, existingGrids, {
+      grids_by_region: nextGridsByRegion,
+      updated_at: nowIso,
+      updated_by: auth.salesName
+    });
+    if (targetRegion === "北區") {
+      toSave.monthly_shihlin_plan = regPlan;
     }
 
     writeJsonFileInFolder(folders.sharedFolder, "scoreboard_grids.json", toSave);
     return createJsonOutput({
       status: "ok",
-      msg: scope.isAdmin ? "已將目標總表與出貨明細表寫入 Google 雲端硬碟。" : ("已將「" + scope.region + "」目標總表與出貨明細表寫入 Google 雲端硬碟。"),
-      scoreboard_grids: toSave
+      msg: "已儲存本週士林品堆疊業績並同步雲端。",
+      ym: ym,
+      target_sales: targetSales,
+      stack: savedEntry,
+      scoreboard_grids: filterScoreboardGridsForScope(toSave, scope, auth.salesName)
     });
   } finally {
     lock.releaseLock();

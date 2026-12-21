@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261221_v1_6_2" />
+  <link rel="stylesheet" href="css/style.css?v=20261221_v1_6_3" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -3544,6 +3544,61 @@
         </div>
       </div>
 
+      <!-- 選擇比對版次對話框（支援多選 2～12 版，預設勾選最新兩版） -->
+      <div id="modalSelectCompareRevs" class="modal-overlay hidden">
+        <div class="fluent-dialog rev-select-dialog">
+          <div class="dialog-header rev-modal-header">
+            <h3 class="rev-modal-title">選擇比對版次</h3>
+            <button type="button" id="btnCloseCompareRevsModal" class="rev-modal-close" aria-label="關閉">&times;</button>
+          </div>
+          <div class="dialog-body rev-select-body">
+            <div id="lblCompareBaseQuoteNo" class="rev-select-base-info">單號：-</div>
+            <div class="rev-select-toolbar">
+              <button type="button" id="btnCompareRevSelectAll" class="fluent-btn secondary rev-mini-btn">全選</button>
+              <button type="button" id="btnCompareRevSelectLatestTwo" class="fluent-btn secondary rev-mini-btn">僅選最新兩版</button>
+              <button type="button" id="btnCompareRevClearAll" class="fluent-btn secondary rev-mini-btn">清除</button>
+            </div>
+            <div id="compareRevChecklist" class="rev-select-checklist"></div>
+            <div id="lblCompareRevHint" class="rev-select-hint">請至少勾選 2 個版次進行比對（單次最多 12 版）</div>
+          </div>
+          <div class="dialog-footer rev-modal-footer">
+            <button type="button" id="btnCancelCompareRevs" class="fluent-btn secondary">取消</button>
+            <button type="button" id="btnConfirmCompareRevs" class="fluent-btn primary rev-confirm-btn">確定比對</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 版次比對結果對話框（支援雙版對決與多版次橫向矩陣） -->
+      <div id="modalRevisionDiff" class="modal-overlay hidden">
+        <div class="fluent-dialog rev-diff-dialog">
+          <div class="dialog-header rev-modal-header">
+            <div class="rev-diff-title-group">
+              <h3 class="rev-modal-title">版次比對</h3>
+              <span id="lblRevDiffSubtitle" class="rev-diff-subtitle"></span>
+            </div>
+            <div class="rev-diff-header-actions">
+              <button type="button" id="btnRevDiffReselect" class="fluent-btn secondary rev-mini-btn">重新選取版次</button>
+              <button type="button" id="btnCloseRevDiffModal" class="rev-modal-close" aria-label="關閉">&times;</button>
+            </div>
+          </div>
+          <div class="dialog-body rev-diff-body">
+            <div id="revDiffSummaryBox" class="rev-diff-summary-box"></div>
+            <div class="rev-diff-filter-bar">
+              <div class="rev-diff-filter-group" role="group" aria-label="篩選品項">
+                <button type="button" id="btnRevDiffFilterAll" class="rev-filter-btn active">顯示全部品項</button>
+                <button type="button" id="btnRevDiffFilterChanged" class="rev-filter-btn">僅看有異動</button>
+              </div>
+              <span id="lblRevDiffRowCount" class="rev-diff-row-count"></span>
+            </div>
+            <div id="revDiffTableWrap" class="rev-diff-table-wrap"></div>
+          </div>
+          <div class="dialog-footer rev-diff-footer">
+            <button type="button" id="btnExportRevDiffPdf" class="btn-pyside-green rev-export-btn">匯出比對報告 PDF</button>
+            <button type="button" id="btnCloseRevDiffFooter" class="fluent-btn secondary rev-close-btn">關閉</button>
+          </div>
+        </div>
+      </div>
+
       <!-- 刪除專案申請單二次確認對話框 -->
       <div id="modalConfirmDeleteSpecialApp" class="modal-overlay hidden">
         <div class="fluent-dialog" style="max-width: 420px;">
@@ -5779,13 +5834,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261221_v1_6_2"></script>
+  <script src="js/app.js?v=20261221_v1_6_3"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261221_v1_6_2')
+        navigator.serviceWorker.register('./sw.js?v=20261221_v1_6_3')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);
@@ -5798,6 +5853,7 @@
   </script>
   <div id="quotePrintSheet" aria-hidden="true"></div>
   <div id="dashPrintSheet" aria-hidden="true"></div>
+  <div id="revDiffPrintSheet" aria-hidden="true"></div>
 </body>
 
 </html>

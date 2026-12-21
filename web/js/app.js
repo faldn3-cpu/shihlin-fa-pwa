@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.6.2";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-21 12:10:00";
-  const SYSTEM_APP_RELEASE_NOTES = "修復網頁版開啟既有報價單時進版無作用之問題，完整對齊電腦版「儲存並進版／儲存(覆蓋原單)／取消」詢問視窗、成功提示框與防越權及成交狀態保護";
+  const SYSTEM_APP_VERSION = "v1.6.3";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-21 12:55:00";
+  const SYSTEM_APP_RELEASE_NOTES = "實作報價單版次比對功能並升級支援多版次並排比對（2～12 版）、異動篩選、與獨立版次比對報告 A4 PDF 匯出";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -19189,13 +19189,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const btnCompareRev = document.getElementById("btnCompareQuoteRevisions");
     if (btnCompareRev) {
-      btnCompareRev.addEventListener("click", () => {
-        if (!p3SelectedQuoteObj) {
-          showAuthToast("請先在列表點選一筆報價單");
-          return;
-        }
-        showAuthToast(`單號「${p3SelectedQuoteObj.quote_no}」未稅金額 $${Number(p3SelectedQuoteObj.subtotal || 0).toLocaleString()}，雙擊單號可載入編輯檢視`);
-      });
+      btnCompareRev.addEventListener("click", openRevisionCompareFlow);
     }
 
     const btnExportCrmP3 = document.getElementById("btnExportCrmReportP3");
@@ -25705,6 +25699,799 @@ document.addEventListener("DOMContentLoaded", () => {
       baseNo: raw,
       revStr: String(parseInt(revNum, 10) || 0).padStart(2, "0")
     };
+  }
+
+  // ============================================================================
+  // 版次比對模組（對標電腦版並升級支援 2～12 個多版次並排比對與獨立 PDF 列印）
+  // ============================================================================
+  const REV_DIFF_MAX_SELECTED = 12;
+  let revDiffCurrentContext = null;
+
+  function getQuoteBaseMeta(q) {
+    const rawNo = String(q?.quote_no || "").trim();
+    const parsed = typeof parseQuoteNoParts === "function" ? parseQuoteNoParts(rawNo, q?.revision) : null;
+    if (parsed) {
+      return {
+        quoteNo: rawNo,
+        prefix: parsed.prefix,
+        sequence: parsed.sequence,
+        seqStr: parsed.seqStr,
+        revision: parsed.revision,
+        revStr: parsed.revStr,
+        baseNo: `${parsed.prefix}-${parsed.seqStr}`
+      };
+    }
+    const { baseNo, revStr } = splitQuoteNoAndRev(rawNo, q?.revision);
+    const prefix = String(q?.prefix || "").trim();
+    const seq = parseInt(q?.sequence, 10) || 0;
+    const rev = parseInt(revStr, 10) || 0;
+    return {
+      quoteNo: rawNo,
+      prefix,
+      sequence: seq,
+      seqStr: seq > 0 ? String(seq).padStart(3, "0") : "",
+      revision: rev,
+      revStr: String(rev).padStart(2, "0"),
+      baseNo: (prefix && seq > 0) ? `${prefix}-${String(seq).padStart(3, "0")}` : baseNo
+    };
+  }
+
+  function formatSignedMoney(val) {
+    const num = Math.round(Number(val) || 0);
+    if (num > 0) return `+${num.toLocaleString()}`;
+    if (num < 0) return `-${Math.abs(num).toLocaleString()}`;
+    return "-";
+  }
+
+  function formatSignedPct(diffVal, baseVal) {
+    if (!baseVal || baseVal <= 0) return "";
+    const pct = (diffVal / baseVal) * 100;
+    const sign = pct > 0 ? "+" : "";
+    return `(${sign}${pct.toFixed(2)}%)`;
+  }
+
+  // 彈出多選版次視窗（預設勾選最新兩版，限制 2～12 版）
+  function promptSelectCompareRevisions(baseNo, allRevsAsc, preselectedNos = null) {
+    return new Promise((resolve) => {
+      const modal = document.getElementById("modalSelectCompareRevs");
+      const baseInfoEl = document.getElementById("lblCompareBaseQuoteNo");
+      const listEl = document.getElementById("compareRevChecklist");
+      const hintEl = document.getElementById("lblCompareRevHint");
+      const btnClose = document.getElementById("btnCloseCompareRevsModal");
+      const btnCancel = document.getElementById("btnCancelCompareRevs");
+      const btnConfirm = document.getElementById("btnConfirmCompareRevs");
+      const btnSelectAll = document.getElementById("btnCompareRevSelectAll");
+      const btnLatestTwo = document.getElementById("btnCompareRevSelectLatestTwo");
+      const btnClear = document.getElementById("btnCompareRevClearAll");
+
+      if (!modal || !listEl || !btnConfirm) {
+        const fallback = allRevsAsc.slice(-2).map(r => r.quote_no);
+        resolve(fallback);
+        return;
+      }
+
+      if (baseInfoEl) baseInfoEl.textContent = `單號：${baseNo}（共 ${allRevsAsc.length} 個版次）`;
+
+      const revsDesc = [...allRevsAsc].sort((a, b) => getQuoteBaseMeta(b).revision - getQuoteBaseMeta(a).revision);
+      const defaultSet = new Set(
+        Array.isArray(preselectedNos) && preselectedNos.length >= 2
+          ? preselectedNos.slice(0, REV_DIFF_MAX_SELECTED)
+          : revsDesc.slice(0, Math.min(2, revsDesc.length)).map(r => r.quote_no)
+      );
+
+      listEl.innerHTML = revsDesc.map((q) => {
+        const meta = getQuoteBaseMeta(q);
+        const qDate = String(q.quote_date || "-").replace(/\//g, "-");
+        const amt = Math.round(Number(q.subtotal) || 0).toLocaleString();
+        const st = String(q.status || "追蹤中").trim();
+        const checked = defaultSet.has(q.quote_no);
+        const trashTag = Number(q.is_deleted) === 1 ? " [垃圾桶]" : "";
+        return `
+          <label class="rev-select-item${checked ? " is-checked" : ""}">
+            <input type="checkbox" class="chk-compare-rev-item" value="${escapeHtml(q.quote_no)}"${checked ? " checked" : ""} />
+            <div class="rev-select-item-meta">
+              <div class="rev-select-item-top">
+                <span class="rev-select-item-ver">版次 ${escapeHtml(meta.revStr)}${escapeHtml(trashTag)}</span>
+                <span class="rev-select-item-amt">未稅 $${escapeHtml(amt)}</span>
+              </div>
+              <div class="rev-select-item-sub">
+                <span>${escapeHtml(qDate)}</span>
+                <span>${escapeHtml(st)}</span>
+              </div>
+            </div>
+          </label>
+        `;
+      }).join("");
+
+      const getCheckedNos = () => Array.from(listEl.querySelectorAll(".chk-compare-rev-item:checked")).map(el => el.value);
+
+      const syncSelectionState = () => {
+        const chks = Array.from(listEl.querySelectorAll(".chk-compare-rev-item"));
+        let count = 0;
+        chks.forEach(chk => {
+          const row = chk.closest(".rev-select-item");
+          if (row) row.classList.toggle("is-checked", chk.checked);
+          if (chk.checked) count += 1;
+        });
+        btnConfirm.textContent = count > 0 ? `確定比對（已選 ${count} 版）` : "確定比對";
+        if (count < 2) {
+          btnConfirm.disabled = true;
+          if (hintEl) {
+            hintEl.textContent = `請至少勾選 2 個版次進行比對（單次最多 ${REV_DIFF_MAX_SELECTED} 版）`;
+            hintEl.classList.add("is-error");
+          }
+        } else if (count > REV_DIFF_MAX_SELECTED) {
+          btnConfirm.disabled = true;
+          if (hintEl) {
+            hintEl.textContent = `單次最多可比對 ${REV_DIFF_MAX_SELECTED} 個版次，請取消部分勾選`;
+            hintEl.classList.add("is-error");
+          }
+        } else {
+          btnConfirm.disabled = false;
+          if (hintEl) {
+            hintEl.textContent = count === 2
+              ? "將以雙版對決表格顯示差異"
+              : `將以 ${count} 版橫向矩陣並排顯示差異`;
+            hintEl.classList.remove("is-error");
+          }
+        }
+      };
+
+      const onListChange = () => syncSelectionState();
+      const onSelectAll = () => {
+        const chks = Array.from(listEl.querySelectorAll(".chk-compare-rev-item"));
+        chks.forEach((chk, idx) => { chk.checked = idx < REV_DIFF_MAX_SELECTED; });
+        syncSelectionState();
+        if (chks.length > REV_DIFF_MAX_SELECTED) {
+          showAuthToast(`版次超過上限，已自動選取最新 ${REV_DIFF_MAX_SELECTED} 個版次`);
+        }
+      };
+      const onLatestTwo = () => {
+        const chks = Array.from(listEl.querySelectorAll(".chk-compare-rev-item"));
+        chks.forEach((chk, idx) => { chk.checked = idx < 2; });
+        syncSelectionState();
+      };
+      const onClearAll = () => {
+        listEl.querySelectorAll(".chk-compare-rev-item").forEach(chk => { chk.checked = false; });
+        syncSelectionState();
+      };
+
+      const cleanup = () => {
+        modal.classList.add("hidden");
+        listEl.removeEventListener("change", onListChange);
+        if (btnSelectAll) btnSelectAll.removeEventListener("click", onSelectAll);
+        if (btnLatestTwo) btnLatestTwo.removeEventListener("click", onLatestTwo);
+        if (btnClear) btnClear.removeEventListener("click", onClearAll);
+        if (btnClose) btnClose.removeEventListener("click", onCancel);
+        if (btnCancel) btnCancel.removeEventListener("click", onCancel);
+        btnConfirm.removeEventListener("click", onConfirm);
+      };
+
+      const onCancel = () => { cleanup(); resolve(null); };
+      const onConfirm = () => {
+        const chosen = getCheckedNos();
+        if (chosen.length < 2 || chosen.length > REV_DIFF_MAX_SELECTED) return;
+        cleanup();
+        resolve(chosen);
+      };
+
+      listEl.addEventListener("change", onListChange);
+      if (btnSelectAll) btnSelectAll.addEventListener("click", onSelectAll);
+      if (btnLatestTwo) btnLatestTwo.addEventListener("click", onLatestTwo);
+      if (btnClear) btnClear.addEventListener("click", onClearAll);
+      if (btnClose) btnClose.addEventListener("click", onCancel);
+      if (btnCancel) btnCancel.addEventListener("click", onCancel);
+      btnConfirm.addEventListener("click", onConfirm);
+
+      syncSelectionState();
+      modal.classList.remove("hidden");
+    });
+  }
+
+  // 計算雙版／多版次差異模型（僅使用型號、數量、客戶單價、小計；嚴禁帶入經銷價、折數或成本）
+  function computeMultiRevisionDiffModel(baseNo, revisionsDetailsAsc) {
+    const revisions = [...revisionsDetailsAsc]
+      .sort((a, b) => getQuoteBaseMeta(a.header || a).revision - getQuoteBaseMeta(b.header || b).revision)
+      .map(detail => {
+        const hdr = detail.header || detail;
+        const rawItems = Array.isArray(detail.items) ? detail.items : [];
+        const meta = getQuoteBaseMeta(hdr);
+        const itemMap = new Map();
+        const orderedKeys = [];
+        const modelSeenCount = new Map();
+        let sumSub = 0;
+
+        rawItems.forEach(it => {
+          const modelNo = String(it?.model_no || "").trim();
+          if (!modelNo || modelNo === "[小計]") return;
+          const cnt = (modelSeenCount.get(modelNo) || 0) + 1;
+          modelSeenCount.set(modelNo, cnt);
+          const matchKey = cnt === 1 ? modelNo : `${modelNo}__dup_${cnt}`;
+          const qty = Number(it?.quantity) || 0;
+          const unitPrice = Math.round(Number(it?.final_unit_price) || 0);
+          const rowSub = it?.row_subtotal != null
+            ? Math.round(Number(it.row_subtotal) || 0)
+            : Math.round(unitPrice * qty);
+          sumSub += rowSub;
+          orderedKeys.push(matchKey);
+          itemMap.set(matchKey, {
+            matchKey,
+            model_no: modelNo,
+            dup_index: cnt,
+            quantity: qty,
+            unit_price: unitPrice,
+            subtotal: rowSub
+          });
+        });
+
+        const subtotal = hdr.subtotal != null && !isNaN(Number(hdr.subtotal))
+          ? Math.round(Number(hdr.subtotal))
+          : Math.round(sumSub);
+
+        return {
+          quoteNo: meta.quoteNo,
+          revStr: meta.revStr,
+          revision: meta.revision,
+          quoteDate: String(hdr.quote_date || "-").replace(/\//g, "-"),
+          customerName: String(hdr.customer_name || "").trim(),
+          projectName: String(hdr.project_name || "").trim(),
+          subtotal,
+          itemMap,
+          orderedKeys
+        };
+      });
+
+    // 依最新版 -> 最舊版順序建立聯集（新增與現行品項優先置頂，舊版已刪品項接在後方）
+    const unionKeys = [];
+    const seenKeys = new Set();
+    for (let r = revisions.length - 1; r >= 0; r--) {
+      revisions[r].orderedKeys.forEach(k => {
+        if (!seenKeys.has(k)) {
+          seenKeys.add(k);
+          unionKeys.push(k);
+        }
+      });
+    }
+
+    const firstRev = revisions[0];
+    const lastRev = revisions[revisions.length - 1];
+    let addedCount = 0;
+    let deletedCount = 0;
+    let changedCount = 0;
+    let sameCount = 0;
+
+    const rows = unionKeys.map((key) => {
+      const cells = revisions.map((revObj, idx) => {
+        const cur = revObj.itemMap.get(key) || null;
+        const prev = idx > 0 ? (revisions[idx - 1].itemMap.get(key) || null) : null;
+        const qtyChanged = idx > 0 && Boolean(cur) !== Boolean(prev)
+          ? true
+          : (idx > 0 && cur && prev && cur.quantity !== prev.quantity);
+        const priceChanged = idx > 0 && cur && prev && cur.unit_price !== prev.unit_price;
+        const subChanged = idx > 0 && Boolean(cur) !== Boolean(prev)
+          ? true
+          : (idx > 0 && cur && prev && cur.subtotal !== prev.subtotal);
+        return {
+          item: cur,
+          qtyChanged,
+          priceChanged,
+          subChanged
+        };
+      });
+
+      const sampleItem = cells.find(c => c.item)?.item;
+      const modelLabel = sampleItem
+        ? (sampleItem.dup_index > 1 ? `${sampleItem.model_no} (${sampleItem.dup_index})` : sampleItem.model_no)
+        : key;
+
+      const firstItem = cells[0].item;
+      const lastItem = cells[cells.length - 1].item;
+      let statusKey = "same";
+      let statusLabel = "不變";
+
+      if (!firstItem && lastItem) {
+        statusKey = "added";
+        statusLabel = "新增";
+        addedCount += 1;
+      } else if (firstItem && !lastItem) {
+        statusKey = "deleted";
+        statusLabel = "刪除";
+        deletedCount += 1;
+      } else if (!firstItem && !lastItem) {
+        // 僅出現於中間版次（中途新增後又刪除）
+        statusKey = "changed";
+        statusLabel = "中途變更";
+        changedCount += 1;
+      } else {
+        const anyMiddleDiff = cells.some(c =>
+          !c.item ||
+          c.item.quantity !== firstItem.quantity ||
+          c.item.unit_price !== firstItem.unit_price ||
+          c.item.subtotal !== firstItem.subtotal
+        );
+        if (anyMiddleDiff) {
+          statusKey = "changed";
+          statusLabel = "變更";
+          changedCount += 1;
+        } else {
+          statusKey = "same";
+          statusLabel = "不變";
+          sameCount += 1;
+        }
+      }
+
+      const firstSub = firstItem ? firstItem.subtotal : 0;
+      const lastSub = lastItem ? lastItem.subtotal : 0;
+      const diffSubtotal = lastSub - firstSub;
+
+      return {
+        key,
+        modelLabel,
+        cells,
+        firstItem,
+        lastItem,
+        diffSubtotal,
+        statusKey,
+        statusLabel
+      };
+    });
+
+    const totalDiff = lastRev.subtotal - firstRev.subtotal;
+    const totalDiffPct = formatSignedPct(totalDiff, firstRev.subtotal);
+
+    return {
+      baseNo,
+      customerName: lastRev.customerName || firstRev.customerName || "-",
+      projectName: lastRev.projectName && lastRev.projectName !== "標準設備報價" ? lastRev.projectName : (firstRev.projectName && firstRev.projectName !== "標準設備報價" ? firstRev.projectName : "-"),
+      revisions,
+      rows,
+      addedCount,
+      deletedCount,
+      changedCount,
+      sameCount,
+      firstTotal: firstRev.subtotal,
+      lastTotal: lastRev.subtotal,
+      totalDiff,
+      totalDiffPct,
+      isMulti: revisions.length >= 3
+    };
+  }
+
+  function renderRevisionDiffTableHtml(model, filterMode = "all") {
+    const visibleRows = filterMode === "changed"
+      ? model.rows.filter(r => r.statusKey !== "same")
+      : model.rows;
+
+    if (visibleRows.length === 0) {
+      return `<div style="padding:28px; text-align:center; color:var(--text-secondary);">目前篩選條件下無品項資料。</div>`;
+    }
+
+    if (!model.isMulti) {
+      const rowsHtml = visibleRows.map((row, idx) => {
+        const oldIt = row.firstItem;
+        const newIt = row.lastItem;
+        const diffCls = row.diffSubtotal > 0 ? "rev-diff-amt-up" : (row.diffSubtotal < 0 ? "rev-diff-amt-down" : "rev-diff-amt-flat");
+        const qtyDiff = Boolean(oldIt && newIt && oldIt.quantity !== newIt.quantity);
+        const priceDiff = Boolean(oldIt && newIt && oldIt.unit_price !== newIt.unit_price);
+        return `
+          <tr class="rev-row-${row.statusKey}">
+            <td class="col-rev-idx">${idx + 1}</td>
+            <td class="col-rev-model">${escapeHtml(row.modelLabel)}</td>
+            <td class="rev-num">${oldIt ? escapeHtml(oldIt.quantity.toLocaleString()) : "-"}</td>
+            <td class="rev-num${qtyDiff ? " rev-cell-diff" : ""}">${newIt ? escapeHtml(newIt.quantity.toLocaleString()) : "-"}</td>
+            <td class="rev-num">${oldIt ? escapeHtml(oldIt.unit_price.toLocaleString()) : "-"}</td>
+            <td class="rev-num${priceDiff ? " rev-cell-diff" : ""}">${newIt ? escapeHtml(newIt.unit_price.toLocaleString()) : "-"}</td>
+            <td class="rev-num">${oldIt ? escapeHtml(oldIt.subtotal.toLocaleString()) : "-"}</td>
+            <td class="rev-num">${newIt ? escapeHtml(newIt.subtotal.toLocaleString()) : "-"}</td>
+            <td class="rev-num ${diffCls}">${escapeHtml(formatSignedMoney(row.diffSubtotal))}</td>
+            <td class="rev-center"><span class="rev-status-badge ${row.statusKey}">${escapeHtml(row.statusLabel)}</span></td>
+          </tr>
+        `;
+      }).join("");
+
+      return `
+        <table class="rev-diff-table">
+          <thead>
+            <tr>
+              <th class="col-rev-idx">#</th>
+              <th class="col-rev-model">型號</th>
+              <th>舊版數量</th>
+              <th>新版數量</th>
+              <th>舊版單價</th>
+              <th>新版單價</th>
+              <th>舊版小計</th>
+              <th>新版小計</th>
+              <th>小計差異</th>
+              <th>狀態</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      `;
+    }
+
+    // 3 版以上橫向並排矩陣模式
+    const verHdrCols = model.revisions.map(rv =>
+      `<th colspan="3" class="rev-ver-divider">版次 ${escapeHtml(rv.revStr)} (${escapeHtml(rv.quoteDate)})</th>`
+    ).join("");
+    const subHdrCols = model.revisions.map(() =>
+      `<th class="rev-ver-divider">數量</th><th>單價</th><th>小計</th>`
+    ).join("");
+
+    const rowsHtml = visibleRows.map((row, idx) => {
+      const cellsHtml = row.cells.map(c => {
+        const it = c.item;
+        return `
+          <td class="rev-num rev-ver-divider${c.qtyChanged ? " rev-cell-diff" : ""}">${it ? escapeHtml(it.quantity.toLocaleString()) : "-"}</td>
+          <td class="rev-num${c.priceChanged ? " rev-cell-diff" : ""}">${it ? escapeHtml(it.unit_price.toLocaleString()) : "-"}</td>
+          <td class="rev-num${c.subChanged ? " rev-cell-diff" : ""}">${it ? escapeHtml(it.subtotal.toLocaleString()) : "-"}</td>
+        `;
+      }).join("");
+      const diffCls = row.diffSubtotal > 0 ? "rev-diff-amt-up" : (row.diffSubtotal < 0 ? "rev-diff-amt-down" : "rev-diff-amt-flat");
+      return `
+        <tr class="rev-row-${row.statusKey}">
+          <td class="col-rev-idx">${idx + 1}</td>
+          <td class="col-rev-model">${escapeHtml(row.modelLabel)}</td>
+          ${cellsHtml}
+          <td class="rev-num rev-ver-divider ${diffCls}">${escapeHtml(formatSignedMoney(row.diffSubtotal))}</td>
+          <td class="rev-center"><span class="rev-status-badge ${row.statusKey}">${escapeHtml(row.statusLabel)}</span></td>
+        </tr>
+      `;
+    }).join("");
+
+    return `
+      <table class="rev-diff-table">
+        <thead>
+          <tr>
+            <th class="col-rev-idx" rowspan="2">#</th>
+            <th class="col-rev-model" rowspan="2">型號</th>
+            ${verHdrCols}
+            <th rowspan="2" class="rev-ver-divider">首尾差異</th>
+            <th rowspan="2">狀態</th>
+          </tr>
+          <tr class="rev-sub-hdr">${subHdrCols}</tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    `;
+  }
+
+  function printRevisionDiffPdf(model, filterMode = "all") {
+    const sheet = document.getElementById("revDiffPrintSheet");
+    if (!sheet) {
+      window.print();
+      return;
+    }
+
+    const visibleRows = filterMode === "changed"
+      ? model.rows.filter(r => r.statusKey !== "same")
+      : model.rows;
+
+    const firstRev = model.revisions[0];
+    const lastRev = model.revisions[model.revisions.length - 1];
+    const diffSignCls = model.totalDiff > 0 ? "rdp-diff-up" : (model.totalDiff < 0 ? "rdp-diff-down" : "");
+    const verSummaryHtml = model.isMulti
+      ? model.revisions.map(rv => `版次 ${escapeHtml(rv.revStr)} (${escapeHtml(rv.quoteDate)})：${rv.subtotal.toLocaleString()} 元`).join(" ｜ ")
+      : `舊版未稅合計：${firstRev.subtotal.toLocaleString()} 元 ｜ 新版未稅合計：${lastRev.subtotal.toLocaleString()} 元`;
+
+    const pathLineHtml = model.isMulti
+      ? `比對版次：${model.revisions.map(rv => `${escapeHtml(rv.quoteNo)} (${escapeHtml(rv.quoteDate)})`).join(" → ")}`
+      : `舊版單號：${escapeHtml(firstRev.quoteNo)} (${escapeHtml(firstRev.quoteDate)})　→　新版單號：${escapeHtml(lastRev.quoteNo)} (${escapeHtml(lastRev.quoteDate)})`;
+
+    let tableHtml = "";
+    if (!model.isMulti) {
+      const bodyRows = visibleRows.map(row => {
+        const oldIt = row.firstItem;
+        const newIt = row.lastItem;
+        const dCls = row.diffSubtotal > 0 ? "rdp-diff-up" : (row.diffSubtotal < 0 ? "rdp-diff-down" : "");
+        return `
+          <tr class="rdp-row-${row.statusKey}">
+            <td class="rdp-model">${escapeHtml(row.modelLabel)}</td>
+            <td class="rdp-num">${oldIt ? escapeHtml(oldIt.quantity.toLocaleString()) : "-"}</td>
+            <td class="rdp-num">${newIt ? escapeHtml(newIt.quantity.toLocaleString()) : "-"}</td>
+            <td class="rdp-num">${oldIt ? escapeHtml(oldIt.unit_price.toLocaleString()) : "-"}</td>
+            <td class="rdp-num">${newIt ? escapeHtml(newIt.unit_price.toLocaleString()) : "-"}</td>
+            <td class="rdp-num">${oldIt ? escapeHtml(oldIt.subtotal.toLocaleString()) : "-"}</td>
+            <td class="rdp-num">${newIt ? escapeHtml(newIt.subtotal.toLocaleString()) : "-"}</td>
+            <td class="rdp-num ${dCls}">${escapeHtml(formatSignedMoney(row.diffSubtotal))}</td>
+            <td class="rdp-center">${escapeHtml(row.statusLabel)}</td>
+          </tr>
+        `;
+      }).join("");
+      tableHtml = `
+        <table class="rdp-table">
+          <thead>
+            <tr>
+              <th style="width:26%;">型號</th>
+              <th>舊版數量</th>
+              <th>新版數量</th>
+              <th>舊版單價</th>
+              <th>新版單價</th>
+              <th>舊版小計</th>
+              <th>新版小計</th>
+              <th>小計差異</th>
+              <th style="width:8%;">狀態</th>
+            </tr>
+          </thead>
+          <tbody>${bodyRows}</tbody>
+        </table>
+      `;
+    } else {
+      const verTh = model.revisions.map(rv => `<th colspan="3">版次 ${escapeHtml(rv.revStr)} (${escapeHtml(rv.quoteDate)})</th>`).join("");
+      const subTh = model.revisions.map(() => `<th>數量</th><th>單價</th><th>小計</th>`).join("");
+      const bodyRows = visibleRows.map(row => {
+        const dCls = row.diffSubtotal > 0 ? "rdp-diff-up" : (row.diffSubtotal < 0 ? "rdp-diff-down" : "");
+        const cells = row.cells.map(c => {
+          const it = c.item;
+          return `
+            <td class="rdp-num${c.qtyChanged ? " rdp-cell-diff" : ""}">${it ? escapeHtml(it.quantity.toLocaleString()) : "-"}</td>
+            <td class="rdp-num${c.priceChanged ? " rdp-cell-diff" : ""}">${it ? escapeHtml(it.unit_price.toLocaleString()) : "-"}</td>
+            <td class="rdp-num${c.subChanged ? " rdp-cell-diff" : ""}">${it ? escapeHtml(it.subtotal.toLocaleString()) : "-"}</td>
+          `;
+        }).join("");
+        return `
+          <tr class="rdp-row-${row.statusKey}">
+            <td class="rdp-model">${escapeHtml(row.modelLabel)}</td>
+            ${cells}
+            <td class="rdp-num ${dCls}">${escapeHtml(formatSignedMoney(row.diffSubtotal))}</td>
+            <td class="rdp-center">${escapeHtml(row.statusLabel)}</td>
+          </tr>
+        `;
+      }).join("");
+      tableHtml = `
+        <table class="rdp-table">
+          <thead>
+            <tr>
+              <th rowspan="2">型號</th>
+              ${verTh}
+              <th rowspan="2">首尾差異</th>
+              <th rowspan="2">狀態</th>
+            </tr>
+            <tr>${subTh}</tr>
+          </thead>
+          <tbody>${bodyRows}</tbody>
+        </table>
+      `;
+    }
+
+    sheet.innerHTML = `
+      <h1 class="rdp-title">士林電機FA產品報價單 — 版次比對報告</h1>
+      <div class="rdp-meta-box">
+        <div>${pathLineHtml}</div>
+        <div>專案名稱：${escapeHtml(model.projectName)}　　客戶名稱：${escapeHtml(model.customerName)}</div>
+        <div>${verSummaryHtml} ｜ <span class="${diffSignCls}">差異金額：${escapeHtml(formatSignedMoney(model.totalDiff))} 元 ${escapeHtml(model.totalDiffPct)}</span></div>
+        <div>品項異動統計：新增 ${model.addedCount} 項 ／ 刪除 ${model.deletedCount} 項 ／ 變更 ${model.changedCount} 項 ／ 不變 ${model.sameCount} 項${filterMode === "changed" ? "（目前僅匯出有異動品項）" : ""}</div>
+      </div>
+      ${tableHtml}
+    `;
+
+    const revJoined = model.revisions.map(rv => rv.revStr).join("_vs_");
+    const safeFileName = `版次比對_${model.baseNo}_${revJoined}`.replace(/[\\/:*?"<>|\r\n\t]/g, "").trim().slice(0, 120);
+    const oldTitle = document.title;
+    document.title = safeFileName;
+    sheet.classList.toggle("print-landscape", model.isMulti);
+    sheet.classList.add("print-active");
+    showAuthToast("請於列印視窗選擇「另存為 PDF」");
+
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      document.title = oldTitle;
+      sheet.classList.remove("print-active", "print-landscape");
+      sheet.innerHTML = "";
+    };
+    window.addEventListener("afterprint", cleanup, { once: true });
+    setTimeout(cleanup, 60000);
+    window.print();
+  }
+
+  function showRevisionDiffModal(model) {
+    const modal = document.getElementById("modalRevisionDiff");
+    const subtitleEl = document.getElementById("lblRevDiffSubtitle");
+    const summaryEl = document.getElementById("revDiffSummaryBox");
+    const tableWrap = document.getElementById("revDiffTableWrap");
+    const countEl = document.getElementById("lblRevDiffRowCount");
+    const btnAll = document.getElementById("btnRevDiffFilterAll");
+    const btnChanged = document.getElementById("btnRevDiffFilterChanged");
+    const btnReselect = document.getElementById("btnRevDiffReselect");
+    const btnExport = document.getElementById("btnExportRevDiffPdf");
+    const btnCloseTop = document.getElementById("btnCloseRevDiffModal");
+    const btnCloseFoot = document.getElementById("btnCloseRevDiffFooter");
+
+    if (!modal || !summaryEl || !tableWrap) return;
+
+    let filterMode = "all";
+    const firstRev = model.revisions[0];
+    const lastRev = model.revisions[model.revisions.length - 1];
+    const diffCls = model.totalDiff > 0 ? "rev-diff-amt-up" : (model.totalDiff < 0 ? "rev-diff-amt-down" : "rev-diff-amt-flat");
+
+    if (subtitleEl) {
+      subtitleEl.textContent = `${model.baseNo} ｜ ${model.customerName}（已選 ${model.revisions.length} 版）`;
+    }
+
+    const pathHtml = model.isMulti
+      ? model.revisions.map((rv, idx) => {
+          const isLast = idx === model.revisions.length - 1;
+          return `<span class="rev-diff-path-ver${isLast ? " is-new" : ""}">版次 ${escapeHtml(rv.revStr)} (${escapeHtml(rv.quoteDate)})</span>`;
+        }).join("<span>→</span>")
+      : `<span>舊版：${escapeHtml(firstRev.quoteNo)} (${escapeHtml(firstRev.quoteDate)})</span><span>→</span><span class="rev-diff-path-ver is-new">新版：${escapeHtml(lastRev.quoteNo)} (${escapeHtml(lastRev.quoteDate)})</span>`;
+
+    const totalsHtml = model.isMulti
+      ? model.revisions.map(rv => `<span class="rev-diff-ver-pill">版次 ${escapeHtml(rv.revStr)} 未稅：<strong>${rv.subtotal.toLocaleString()}</strong> 元</span>`).join("") +
+        `<span class="rev-diff-ver-pill">首尾差異：<span class="${diffCls}">${escapeHtml(formatSignedMoney(model.totalDiff))} 元 ${escapeHtml(model.totalDiffPct)}</span></span>`
+      : `<span>舊版合計 (未稅)：<strong>${firstRev.subtotal.toLocaleString()}</strong> 元</span><span>｜</span>` +
+        `<span>新版合計 (未稅)：<strong>${lastRev.subtotal.toLocaleString()}</strong> 元</span><span>｜</span>` +
+        `<span>總金額差異：<span class="${diffCls}">${escapeHtml(formatSignedMoney(model.totalDiff))} 元 ${escapeHtml(model.totalDiffPct)}</span></span>`;
+
+    summaryEl.innerHTML = `
+      <div class="rev-diff-path-line">${pathHtml}</div>
+      <div class="rev-diff-totals-line">${totalsHtml}</div>
+      <div class="rev-diff-stats-line">
+        <span>異動摘要：</span>
+        <span class="rev-stat-item"><span class="rev-dot added"></span>新增品項 ${model.addedCount} 項</span>
+        <span class="rev-stat-item"><span class="rev-dot deleted"></span>刪除品項 ${model.deletedCount} 項</span>
+        <span class="rev-stat-item"><span class="rev-dot changed"></span>單價／數量變更 ${model.changedCount} 項</span>
+        <span class="rev-stat-item"><span class="rev-dot same"></span>內容不變 ${model.sameCount} 項</span>
+      </div>
+    `;
+
+    const refreshTable = () => {
+      tableWrap.innerHTML = renderRevisionDiffTableHtml(model, filterMode);
+      const shownCount = filterMode === "changed"
+        ? model.rows.filter(r => r.statusKey !== "same").length
+        : model.rows.length;
+      if (countEl) countEl.textContent = `顯示 ${shownCount} / ${model.rows.length} 項`;
+      if (btnAll) btnAll.classList.toggle("active", filterMode === "all");
+      if (btnChanged) btnChanged.classList.toggle("active", filterMode === "changed");
+    };
+
+    const cleanup = () => {
+      modal.classList.add("hidden");
+      if (btnAll) btnAll.removeEventListener("click", onFilterAll);
+      if (btnChanged) btnChanged.removeEventListener("click", onFilterChanged);
+      if (btnReselect) btnReselect.removeEventListener("click", onReselect);
+      if (btnExport) btnExport.removeEventListener("click", onExport);
+      if (btnCloseTop) btnCloseTop.removeEventListener("click", onClose);
+      if (btnCloseFoot) btnCloseFoot.removeEventListener("click", onClose);
+    };
+
+    const onFilterAll = () => { filterMode = "all"; refreshTable(); };
+    const onFilterChanged = () => { filterMode = "changed"; refreshTable(); };
+    const onClose = () => { cleanup(); };
+    const onExport = () => { printRevisionDiffPdf(model, filterMode); };
+    const onReselect = async () => {
+      if (!revDiffCurrentContext) return;
+      cleanup();
+      const ctx = revDiffCurrentContext;
+      const chosenNos = await promptSelectCompareRevisions(ctx.baseNo, ctx.allRevsAsc, ctx.selectedNos);
+      if (!chosenNos) {
+        showRevisionDiffModal(model);
+        return;
+      }
+      await loadAndDisplayRevisionDiff(ctx.baseNo, ctx.allRevsAsc, chosenNos);
+    };
+
+    if (btnAll) btnAll.addEventListener("click", onFilterAll);
+    if (btnChanged) btnChanged.addEventListener("click", onFilterChanged);
+    if (btnReselect) btnReselect.addEventListener("click", onReselect);
+    if (btnExport) btnExport.addEventListener("click", onExport);
+    if (btnCloseTop) btnCloseTop.addEventListener("click", onClose);
+    if (btnCloseFoot) btnCloseFoot.addEventListener("click", onClose);
+
+    refreshTable();
+    modal.classList.remove("hidden");
+  }
+
+  async function loadAndDisplayRevisionDiff(baseNo, allRevsAsc, chosenQuoteNos) {
+    const chosenSet = new Set(chosenQuoteNos);
+    const chosenList = allRevsAsc
+      .filter(q => chosenSet.has(q.quote_no))
+      .sort((a, b) => getQuoteBaseMeta(a).revision - getQuoteBaseMeta(b).revision);
+
+    if (chosenList.length < 2) {
+      showAuthToast("至少需選取 2 個版次進行比對");
+      return;
+    }
+
+    const activeSales = getActiveSalesName();
+    try {
+      const details = await Promise.all(chosenList.map(async (q) => {
+        const resp = await fetch(`/api/quotations/${encodeURIComponent(q.quote_no)}`);
+        if (!resp.ok) {
+          throw new Error(`讀取報價單「${q.quote_no}」明細失敗`);
+        }
+        const data = await resp.json();
+        const hdr = data.header || data;
+        const owner = String(hdr.sales_name || "").trim();
+        if (owner && activeSales && owner !== activeSales) {
+          throw new Error(`[權限不足] 報價單「${q.quote_no}」不屬於目前檢視業務`);
+        }
+        return data;
+      }));
+
+      revDiffCurrentContext = {
+        baseNo,
+        allRevsAsc,
+        selectedNos: chosenList.map(q => q.quote_no)
+      };
+      const model = computeMultiRevisionDiffModel(baseNo, details);
+      showRevisionDiffModal(model);
+    } catch (err) {
+      showAuthToast(`版次比對載入失敗：${err.message}`);
+    }
+  }
+
+  async function openRevisionCompareFlow() {
+    const selectedNos = Array.from(p3SelectedQuoteNos || []);
+    if (selectedNos.length === 0) {
+      showAuthToast("請先點選一筆報價單，再點擊版次比對。");
+      return;
+    }
+
+    const selectedObjs = selectedNos
+      .map(no => p3FilteredQuotesCache.find(q => q && q.quote_no === no))
+      .filter(Boolean);
+
+    if (selectedObjs.length === 0) {
+      showAuthToast("請先點選一筆報價單，再點擊版次比對。");
+      return;
+    }
+
+    const metas = selectedObjs.map(q => getQuoteBaseMeta(q));
+    const uniqueBases = Array.from(new Set(metas.map(m => m.baseNo)));
+    if (uniqueBases.length > 1) {
+      showAuthToast("請勾選同一張單號的不同版次進行比對（目前選取了多張不同單號）");
+      return;
+    }
+
+    const targetMeta = metas[0];
+    const activeSales = getActiveSalesName();
+    const includeDeleted = Boolean(isTrashViewActive);
+
+    try {
+      const resp = await fetch(`/api/quotations?sales_name=${encodeURIComponent(activeSales)}&include_deleted=${includeDeleted ? "true" : "false"}&limit=9999`);
+      if (!resp.ok) throw new Error("讀取報價單版次清單失敗");
+      const allMyQuotes = await resp.json();
+
+      const seenNo = new Set();
+      const allRevsAsc = (Array.isArray(allMyQuotes) ? allMyQuotes : [])
+        .filter(q => {
+          if (!q || !q.quote_no) return false;
+          if (seenNo.has(q.quote_no)) return false;
+          if (!includeDeleted && Number(q.is_deleted) === 1) return false;
+          const owner = String(q.sales_name || "").trim();
+          if (owner && activeSales && owner !== activeSales) return false;
+          const qm = getQuoteBaseMeta(q);
+          if (targetMeta.prefix && targetMeta.sequence > 0) {
+            return qm.prefix === targetMeta.prefix && qm.sequence === targetMeta.sequence;
+          }
+          return qm.baseNo === targetMeta.baseNo;
+        })
+        .map(q => { seenNo.add(q.quote_no); return q; })
+        .sort((a, b) => getQuoteBaseMeta(a).revision - getQuoteBaseMeta(b).revision);
+
+      if (allRevsAsc.length < 2) {
+        showAuthToast(`此報價單（${targetMeta.baseNo}）目前僅有 1 個版次，無其他版次可進行比對。`);
+        return;
+      }
+
+      // 若使用者已在列表勾選 2 個以上同單號版次，直接開啟比對；否則彈出多選版次視窗（預設最新兩版）
+      if (selectedObjs.length >= 2) {
+        const directNos = selectedObjs.slice(0, REV_DIFF_MAX_SELECTED).map(q => q.quote_no);
+        if (selectedObjs.length > REV_DIFF_MAX_SELECTED) {
+          showAuthToast(`單次最多比對 ${REV_DIFF_MAX_SELECTED} 版，已先選取前 ${REV_DIFF_MAX_SELECTED} 筆`);
+        }
+        await loadAndDisplayRevisionDiff(targetMeta.baseNo, allRevsAsc, directNos);
+        return;
+      }
+
+      const chosenNos = await promptSelectCompareRevisions(targetMeta.baseNo, allRevsAsc, null);
+      if (!chosenNos) return;
+      await loadAndDisplayRevisionDiff(targetMeta.baseNo, allRevsAsc, chosenNos);
+    } catch (err) {
+      showAuthToast(`讀取版次清單失敗：${err.message}`);
+    }
   }
 
   function formatStatusBadgeP3(rawStatus) {
@@ -34298,8 +35085,40 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-21）｜修復報價單進版無作用，補齊進版／覆蓋原單詢問視窗與成功提示</span>
-        <span class="help-changelog-tag">最新版本・雙端報價單進版與覆蓋流程一致化</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-21）｜實作報價單版次比對、升級多版次並排矩陣與獨立 PDF 報告</span>
+        <span class="help-changelog-tag">最新版本・對標電腦版並支援 2～12 版多選比較</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>補齊「版次比對」實質功能</strong>：先前的「報價單管理」中，<code>#btnCompareQuoteRevisions</code> 僅跳出金額提示訊息，無法檢視不同版次之間的品項增刪、數量與單價差異。<br>
+          2. <strong>進階支援多版次同時比較與 PDF 匯出</strong>：除了完整對齊電腦版雙版對決表格（舊版 vs 新版）與 PDF 報告外，另升級為可勾選 2～12 個版次進行橫向並排矩陣比對，並支援在「顯示全部品項／僅看有異動」之間即時切換。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：新增 <code>#modalSelectCompareRevs</code>（多選版次視窗）、<code>#modalRevisionDiff</code>（比對結果視窗）與獨立列印容器 <code>#revDiffPrintSheet</code>；更新靜態資源載入參數為 <code>20261221_v1_6_3</code>。<br>
+          2. <code>web/css/style.css</code>：新增 <code>.rev-*</code> 與獨立列印 <code>.rdp-*</code> 樣式（含深淺雙主題、手機橫向滑動與左側固定型號欄、雙版直式 A4／3 版以上自動橫式 A4 列印），完全未觸碰 <code>#quotePrintSheet</code> 與 <code>#dashPrintSheet</code>。<br>
+          3. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.6.3</code>；新增 <code>getQuoteBaseMeta</code>、<code>formatSignedMoney</code>、<code>formatSignedPct</code>、<code>promptSelectCompareRevisions</code>、<code>computeMultiRevisionDiffModel</code>、<code>renderRevisionDiffTableHtml</code>、<code>printRevisionDiffPdf</code>、<code>showRevisionDiffModal</code>、<code>loadAndDisplayRevisionDiff</code> 與 <code>openRevisionCompareFlow</code>，並將 <code>#btnCompareQuoteRevisions</code> 改為呼叫 <code>openRevisionCompareFlow</code>。<br>
+          4. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.6.3</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>純唯讀與敏感欄位隔離</strong>：比對畫面與匯出 PDF 僅呈現型號、數量、客戶單價、小計、差異與狀態，絕不輸出經銷價、折數、成本或毛利；讀取前亦核對每筆版次所屬業務姓名等於目前業務。<br>
+          2. <strong>重複型號與小計列保護</strong>：自動略過 <code>[小計]</code> 分隔列；同版次若出現相同型號多列，以出現順序建立獨立鍵值（例如 <code>(2)</code>）避免漏比對。<br>
+          3. <strong>效能與列印安全</strong>：限制單次最多選取 12 版次防止瀏覽器負擔過重；所有動態字串皆經 <code>escapeHtml</code> 跳脫，PDF 列印結束後立即清空 <code>#revDiffPrintSheet</code> 並還原 <code>document.title</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 版次比對 PDF 必須持續使用獨立容器 <code>#revDiffPrintSheet</code> 與 <code>.rdp-*</code> 樣式，嚴禁與客戶報價單 <code>#quotePrintSheet</code> 規則混用。<br>
+          2. 本次為純前端唯讀功能，未異動 Python 後端或 <code>cloud_backend/cloud_gateway.gs</code>，無須重新部署 Google Apps Script。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.6.2（2026-12-21）｜修復報價單進版無作用，補齊進版／覆蓋原單詢問視窗與成功提示</span>
+        <span class="help-changelog-tag">歷史版本・雙端報價單進版與覆蓋流程一致化</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261218_v1_6_1" />
+  <link rel="stylesheet" href="css/style.css?v=20261221_v1_6_2" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -3492,6 +3492,58 @@
         </div>
       </div>
 
+      <!-- 報價單儲存方式選擇對話框（對齊電腦版：進版／覆蓋原單／取消） -->
+      <div id="modalSaveQuoteAction" class="modal-overlay hidden">
+        <div class="fluent-dialog" style="max-width: 460px; max-height: calc(100dvh - 32px); overflow-y: auto; padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));">
+          <div class="dialog-header"
+            style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border-light); padding-bottom:10px;">
+            <h3 style="margin:0; font-size:1.05rem; font-weight:700; color:var(--text-primary);">儲存報價單</h3>
+            <button type="button" id="btnCloseSaveQuoteActionModal"
+              style="background:none; border:none; font-size:1.25rem; cursor:pointer; color:var(--text-secondary); padding:4px 8px;">&times;</button>
+          </div>
+          <div class="dialog-body" style="padding:16px 0; display:flex; flex-direction:column; gap:10px;">
+            <p id="lblSaveQuoteActionMessage"
+              style="margin:0; font-size:0.95rem; line-height:1.6; color:var(--text-primary);">
+              這是一張已存在的報價單，請選擇儲存方式：
+            </p>
+            <div id="lblSaveQuoteActionDetail"
+              style="font-size:0.86rem; line-height:1.6; color:var(--text-secondary); padding:10px 12px; border-radius:6px; border:1px solid var(--border-light); background:var(--surface-hover, rgba(0,0,0,0.03));">
+            </div>
+            <div id="lblSaveQuoteActionWarn" class="hidden"
+              style="font-size:0.85rem; line-height:1.55; color:#b45309; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.45); border-radius:6px; padding:8px 12px;">
+            </div>
+          </div>
+          <div class="dialog-footer"
+            style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; border-top:1px solid var(--border-light); padding-top:12px;">
+            <button type="button" id="btnSaveQuoteActionRevise" class="fluent-btn primary">儲存並進版</button>
+            <button type="button" id="btnSaveQuoteActionOverwrite" class="fluent-btn">儲存(覆蓋原單)</button>
+            <button type="button" id="btnSaveQuoteActionCancel" class="fluent-btn secondary">取消</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 報價單儲存成功提示對話框 -->
+      <div id="modalQuoteSaveSuccess" class="modal-overlay hidden">
+        <div class="fluent-dialog" style="max-width: 400px; max-height: calc(100dvh - 32px); overflow-y: auto; padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));">
+          <div class="dialog-header"
+            style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border-light); padding-bottom:10px;">
+            <h3 style="margin:0; font-size:1.05rem; font-weight:700; color:var(--text-primary);">成功</h3>
+            <button type="button" id="btnCloseQuoteSaveSuccessModal"
+              style="background:none; border:none; font-size:1.25rem; cursor:pointer; color:var(--text-secondary); padding:4px 8px;">&times;</button>
+          </div>
+          <div class="dialog-body" style="padding:18px 0;">
+            <p id="lblQuoteSaveSuccessMessage"
+              style="margin:0; font-size:0.95rem; line-height:1.65; color:var(--text-primary); word-break:break-word;">
+              報價單已儲存成功！
+            </p>
+          </div>
+          <div class="dialog-footer"
+            style="display:flex; justify-content:flex-end; gap:8px; border-top:1px solid var(--border-light); padding-top:12px;">
+            <button type="button" id="btnQuoteSaveSuccessOk" class="fluent-btn primary" style="min-width:88px;">確定</button>
+          </div>
+        </div>
+      </div>
+
       <!-- 刪除專案申請單二次確認對話框 -->
       <div id="modalConfirmDeleteSpecialApp" class="modal-overlay hidden">
         <div class="fluent-dialog" style="max-width: 420px;">
@@ -5727,13 +5779,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261218_v1_6_1"></script>
+  <script src="js/app.js?v=20261221_v1_6_2"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261218_v1_6_1')
+        navigator.serviceWorker.register('./sw.js?v=20261221_v1_6_2')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

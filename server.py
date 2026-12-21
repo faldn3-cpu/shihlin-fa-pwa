@@ -161,6 +161,8 @@ class QuotationCreate(BaseModel):
     sequence: Optional[int] = None
     revision: Optional[int] = None
     manual_mode: bool = False
+    save_mode: Optional[str] = None
+    base_quote_no: Optional[str] = None
     sales_name: str = ""
     deal_id: Optional[int] = None
     quote_date: str
@@ -603,6 +605,8 @@ def api_save_quotation(quote_data: QuotationCreate):
                 "suggested_quote_no": dup_err.suggested_quote_no,
             },
         )
+    except PermissionError as perm_err:
+        raise HTTPException(status_code=403, detail=str(perm_err))
     except ValueError as val_err:
         raise HTTPException(status_code=400, detail=str(val_err))
     return {

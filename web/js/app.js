@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.6.1";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-18 10:25:00";
-  const SYSTEM_APP_RELEASE_NOTES = "排除首頁檢視業務選單與三階梯管理表之非業務人員、移除年度目標表贅字標籤、三階梯與年度表全面改採整數顯示並重塑微軟三色分區表頭排版";
+  const SYSTEM_APP_VERSION = "v1.6.2";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-21 12:10:00";
+  const SYSTEM_APP_RELEASE_NOTES = "修復網頁版開啟既有報價單時進版無作用之問題，完整對齊電腦版「儲存並進版／儲存(覆蓋原單)／取消」詢問視窗、成功提示框與防越權及成交狀態保護";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -1690,6 +1690,8 @@ document.addEventListener("DOMContentLoaded", () => {
         const sName = normalizeSales(header.sales_name);
         const bucket = ensureQuoteBucket(store, sName);
         const isManualMode = Boolean(header.manual_mode);
+        const saveMode = String(header.save_mode || "").trim().toLowerCase();
+        const baseQuoteNo = String(header.base_quote_no || "").trim();
         let prefix = String(header.prefix || "QUOTE").trim();
         const allQuotes = Object.values(store.quotations_by_sales).flat();
         const seqLedger = ensureStoreSeqLedger(store);
@@ -1697,7 +1699,127 @@ document.addEventListener("DOMContentLoaded", () => {
         let rev = 0;
         let quoteNo = "";
 
-        if (isManualMode) {
+        const buildQuoteItems = (targetQuoteNo) => (Array.isArray(header.items) ? header.items : []).map((it, idx) => ({
+          quote_no: targetQuoteNo,
+          item_index: idx + 1,
+          model_no: it.model_no || "",
+          spec: it.spec || "",
+          dealer_price: Number(it.dealer_price) || 0,
+          discount_pct: it.discount_pct != null ? Number(it.discount_pct) : null,
+          expected_price: it.expected_price != null ? Number(it.expected_price) : null,
+          final_unit_price: Number(it.final_unit_price) || 0,
+          quantity: Number(it.quantity) || 1,
+          row_subtotal: Number(it.row_subtotal) || 0,
+          note_lead_time: it.note_lead_time || "",
+          is_won: 0,
+          is_lost: 0,
+          item_status: "pending",
+          lost_reason: null
+        }));
+
+        const sanitizeQuoteAttachmentsMeta = (rawAtts) => {
+          if (!Array.isArray(rawAtts)) return [];
+          return rawAtts
+            .filter(a => a && typeof a === "object" && String(a.file_id || "").trim())
+            .slice(0, 4)
+            .map(a => ({
+              file_id: String(a.file_id || "").trim(),
+              file_name: String(a.file_name || "").trim(),
+              mime_type: String(a.mime_type || "image/jpeg").trim(),
+              owner_sales: normalizeSales(a.owner_sales || sName)
+            }));
+        };
+
+        const nowStr = new Date().toISOString().slice(0, 19).replace("T", " ");
+
+        // 分支一：使用者明確選擇「儲存(覆蓋原單)」
+        if (saveMode === "overwrite" && baseQuoteNo) {
+          const target = allQuotes.find(q => q && String(q.quote_no || "").trim() === baseQuoteNo && Number(q.is_deleted) !== 1);
+          if (!target) {
+            return jsonResponse({ detail: `找不到可覆蓋的原報價單「${baseQuoteNo}」（可能已移至垃圾桶）` }, 404);
+          }
+          if (normalizeSales(target.sales_name) !== sName) {
+            return jsonResponse({ detail: "[權限不足] 僅可覆蓋本人建立之報價單" }, 403);
+          }
+          // 僅更新可編輯表頭與明細；保留原單號、版次、狀態與成交／失注紀錄避免洗白
+          target.quote_date = header.quote_date || target.quote_date || nowStr.slice(0, 10);
+          target.valid_date = header.valid_date || target.valid_date || nowStr.slice(0, 10);
+          target.customer_name = header.customer_name || "";
+          target.tax_id = header.tax_id || "";
+          target.contact_name = header.contact_name || "";
+          target.phone = header.phone || "";
+          target.fax = header.fax || "";
+          target.delivery_address = header.delivery_address || "";
+          target.payment_terms = header.payment_terms || "";
+          target.project_name = header.project_name || "";
+          target.project_type = header.project_type || "一次性專案";
+          target.subtotal = Number(header.subtotal) || 0;
+          target.tax_rate = Number(header.tax_rate) || 5.0;
+          target.tax_amount = Number(header.tax_amount) || 0;
+          target.grand_total = Number(header.grand_total) || 0;
+          target.updated_at = nowStr;
+          target._modified = true;
+          if (Array.isArray(header.attachments)) {
+            target.attachments = sanitizeQuoteAttachmentsMeta(header.attachments);
+          }
+          target.items = buildQuoteItems(target.quote_no);
+
+          if (target.customer_name) {
+            saveCustomerScoped(store, {
+              name: target.customer_name,
+              owner_sales: sName,
+              tax_id: target.tax_id,
+              contact_name: target.contact_name,
+              phone: target.phone,
+              fax: target.fax,
+              address: target.delivery_address,
+              payment_terms: target.payment_terms
+            });
+          } else {
+            persistLocalDelta(store);
+          }
+
+          return jsonResponse({
+            status: "success",
+            quote_no: target.quote_no,
+            owner_sales: sName,
+            save_mode: "overwrite",
+            message: `報價單 ${target.quote_no} 已儲存成功！`
+          });
+        }
+
+        // 分支二：使用者選擇「儲存並進版」
+        if (saveMode === "revise" && baseQuoteNo) {
+          const baseTarget = allQuotes.find(q => q && String(q.quote_no || "").trim() === baseQuoteNo && Number(q.is_deleted) !== 1);
+          if (!baseTarget) {
+            return jsonResponse({ detail: `找不到可進版的原報價單「${baseQuoteNo}」（可能已移至垃圾桶）` }, 404);
+          }
+          if (normalizeSales(baseTarget.sales_name) !== sName) {
+            return jsonResponse({ detail: "[權限不足] 僅可進版修改本人建立之報價單" }, 403);
+          }
+          let basePrefix = String(baseTarget.prefix || "").trim();
+          let baseSeq = parseInt(baseTarget.sequence, 10) || 0;
+          if (!basePrefix || baseSeq <= 0) {
+            const bm = baseQuoteNo.match(/^(.*)-(\d+)-(?:Rev)?(\d+)$/i);
+            if (bm) {
+              basePrefix = bm[1].trim();
+              baseSeq = parseInt(bm[2], 10) || 0;
+            }
+          }
+          if (!basePrefix || baseSeq <= 0) {
+            return jsonResponse({ detail: `原報價單「${baseQuoteNo}」單號格式無法解析，無法自動進版` }, 400);
+          }
+          const baseSeqKey = `${basePrefix}-${String(baseSeq).padStart(3, "0")}`;
+          const baseSeqOwner = seqLedger.seq_owners?.[baseSeqKey];
+          if (baseSeqOwner && baseSeqOwner !== sName) {
+            return jsonResponse({ detail: "[權限不足] 此報價單流水號不屬於目前業務人員" }, 403);
+          }
+          const alloc = allocateGlobalUniqueQuoteNo(seqLedger, sName, basePrefix, baseSeq, bucket);
+          prefix = alloc.prefix;
+          seq = alloc.sequence;
+          rev = alloc.revision;
+          quoteNo = alloc.quote_no;
+        } else if (isManualMode) {
           prefix = String(header.prefix || "").trim().replace(/-/g, "_");
           if (!prefix) {
             return jsonResponse({ detail: "自行輸入模式下，單號前綴不可為空白" }, 400);
@@ -1776,43 +1898,12 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         bucket.forEach(q => {
-          if (q.prefix === prefix && Number(q.sequence) === seq) {
+          if (q && String(q.prefix || "").trim() === prefix && Number(q.sequence) === seq) {
             q.is_latest = 0;
             q._modified = true;
           }
         });
-        const items = (Array.isArray(header.items) ? header.items : []).map((it, idx) => ({
-          quote_no: quoteNo,
-          item_index: idx + 1,
-          model_no: it.model_no || "",
-          spec: it.spec || "",
-          dealer_price: Number(it.dealer_price) || 0,
-          discount_pct: it.discount_pct != null ? Number(it.discount_pct) : null,
-          expected_price: it.expected_price != null ? Number(it.expected_price) : null,
-          final_unit_price: Number(it.final_unit_price) || 0,
-          quantity: Number(it.quantity) || 1,
-          row_subtotal: Number(it.row_subtotal) || 0,
-          note_lead_time: it.note_lead_time || "",
-          is_won: 0,
-          is_lost: 0,
-          item_status: "pending",
-          lost_reason: null
-        }));
-
-        const sanitizeQuoteAttachmentsMeta = (rawAtts) => {
-          if (!Array.isArray(rawAtts)) return [];
-          return rawAtts
-            .filter(a => a && typeof a === "object" && String(a.file_id || "").trim())
-            .slice(0, 4)
-            .map(a => ({
-              file_id: String(a.file_id || "").trim(),
-              file_name: String(a.file_name || "").trim(),
-              mime_type: String(a.mime_type || "image/jpeg").trim(),
-              owner_sales: normalizeSales(a.owner_sales || sName)
-            }));
-        };
-
-        const nowStr = new Date().toISOString().slice(0, 19).replace("T", " ");
+        const items = buildQuoteItems(quoteNo);
         const newQuote = {
           id: computeNextId(allQuotes),
           quote_no: quoteNo,
@@ -1871,7 +1962,13 @@ document.addEventListener("DOMContentLoaded", () => {
           persistLocalDelta(store);
         }
 
-        return jsonResponse({ status: "success", quote_no: quoteNo, message: `報價單儲存成功：單號【${quoteNo}】` });
+        return jsonResponse({
+          status: "success",
+          quote_no: quoteNo,
+          owner_sales: sName,
+          save_mode: saveMode || (isManualMode ? "manual" : "new"),
+          message: `報價單 ${quoteNo} 已儲存成功！`
+        });
       }
 
       if (pathname.startsWith("/api/quotations/")) {
@@ -25177,7 +25274,125 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // 電腦端「儲存報價」：正式寫入資料庫 quotation_header + quotation_item (Append-Only)
+  // 安全拆解三段式報價單號（前綴、流水號、版次）
+  function parseQuoteNoParts(fullQuoteNo, fallbackRev = 0) {
+    const raw = String(fullQuoteNo || "").trim();
+    if (!raw) return null;
+    const m = raw.match(/^(.*)-(\d+)-(?:Rev)?(\d+)$/i);
+    if (m && m[1]) {
+      const seqNum = parseInt(m[2], 10);
+      const revNum = parseInt(m[3], 10);
+      if (!isNaN(seqNum) && seqNum > 0 && !isNaN(revNum) && revNum >= 0) {
+        return {
+          prefix: m[1].trim(),
+          sequence: seqNum,
+          seqStr: String(seqNum).padStart(3, "0"),
+          revision: revNum,
+          revStr: String(revNum).padStart(2, "0")
+        };
+      }
+    }
+    const { baseNo, revStr } = splitQuoteNoAndRev(raw, fallbackRev);
+    const lastDash = baseNo.lastIndexOf("-");
+    if (lastDash > 0) {
+      const prefix = baseNo.slice(0, lastDash).trim();
+      const seqNum = parseInt(baseNo.slice(lastDash + 1), 10);
+      const revNum = parseInt(revStr, 10) || 0;
+      if (prefix && !isNaN(seqNum) && seqNum > 0) {
+        return {
+          prefix,
+          sequence: seqNum,
+          seqStr: String(seqNum).padStart(3, "0"),
+          revision: revNum,
+          revStr: String(revNum).padStart(2, "0")
+        };
+      }
+    }
+    return null;
+  }
+
+  // 彈出「儲存並進版／儲存(覆蓋原單)／取消」選擇視窗（對齊電腦版）
+  function promptSaveQuoteAction({ existingQuoteNo, nextQuoteNo, existingStatus }) {
+    return new Promise((resolve) => {
+      const modal = document.getElementById("modalSaveQuoteAction");
+      const detailEl = document.getElementById("lblSaveQuoteActionDetail");
+      const warnEl = document.getElementById("lblSaveQuoteActionWarn");
+      const btnClose = document.getElementById("btnCloseSaveQuoteActionModal");
+      const btnRevise = document.getElementById("btnSaveQuoteActionRevise");
+      const btnOverwrite = document.getElementById("btnSaveQuoteActionOverwrite");
+      const btnCancel = document.getElementById("btnSaveQuoteActionCancel");
+
+      if (!modal || !btnRevise || !btnOverwrite || !btnCancel) {
+        resolve("revise");
+        return;
+      }
+
+      if (detailEl) {
+        detailEl.innerHTML =
+          `目前原單號：<strong>${escapeHtml(existingQuoteNo)}</strong><br>` +
+          `儲存並進版將產生：<strong>${escapeHtml(nextQuoteNo)}</strong>（保留原單）<br>` +
+          `儲存(覆蓋原單)將直接更新：<strong>${escapeHtml(existingQuoteNo)}</strong>（不保留舊明細）`;
+      }
+
+      const stText = String(existingStatus || "追蹤中").trim();
+      if (warnEl) {
+        if (stText && stText !== "追蹤中") {
+          warnEl.textContent = `提醒：原單目前狀態為「${stText}」。若選擇「儲存(覆蓋原單)」，系統將保留原本狀態與成交／失注紀錄，不會將其重設為追蹤中。`;
+          warnEl.classList.remove("hidden");
+        } else {
+          warnEl.textContent = "";
+          warnEl.classList.add("hidden");
+        }
+      }
+
+      const cleanup = () => {
+        modal.classList.add("hidden");
+        if (btnClose) btnClose.removeEventListener("click", onCancel);
+        btnRevise.removeEventListener("click", onRevise);
+        btnOverwrite.removeEventListener("click", onOverwrite);
+        btnCancel.removeEventListener("click", onCancel);
+      };
+
+      const onRevise = () => { cleanup(); resolve("revise"); };
+      const onOverwrite = () => { cleanup(); resolve("overwrite"); };
+      const onCancel = () => { cleanup(); resolve("cancel"); };
+
+      if (btnClose) btnClose.addEventListener("click", onCancel);
+      btnRevise.addEventListener("click", onRevise);
+      btnOverwrite.addEventListener("click", onOverwrite);
+      btnCancel.addEventListener("click", onCancel);
+      modal.classList.remove("hidden");
+    });
+  }
+
+  // 彈出報價單儲存成功確認視窗（對齊電腦版）
+  function showQuoteSaveSuccessDialog(messageText) {
+    return new Promise((resolve) => {
+      const modal = document.getElementById("modalQuoteSaveSuccess");
+      const msgEl = document.getElementById("lblQuoteSaveSuccessMessage");
+      const btnClose = document.getElementById("btnCloseQuoteSaveSuccessModal");
+      const btnOk = document.getElementById("btnQuoteSaveSuccessOk");
+
+      if (!modal || !msgEl || !btnOk) {
+        showAuthToast(messageText);
+        resolve();
+        return;
+      }
+
+      msgEl.textContent = messageText;
+      const cleanup = () => {
+        modal.classList.add("hidden");
+        if (btnClose) btnClose.removeEventListener("click", onOk);
+        btnOk.removeEventListener("click", onOk);
+      };
+      const onOk = () => { cleanup(); resolve(); };
+      if (btnClose) btnClose.addEventListener("click", onOk);
+      btnOk.addEventListener("click", onOk);
+      modal.classList.remove("hidden");
+    });
+  }
+
+  // 電腦端「儲存報價」：正式寫入資料庫 quotation_header + quotation_item（支援進版／覆蓋原單）
   async function saveFormalQuotation() {
     const payload = collectCurrentQuoteFormData();
     if (!payload) return;
@@ -25199,6 +25414,62 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     try {
+      // 若畫面上為已存在之報價單，先確認原單狀態並詢問「進版／覆蓋原單／取消」
+      if (currentBaseQuoteNo) {
+        const existingResp = await fetch(`/api/quotations/${encodeURIComponent(currentBaseQuoteNo)}`);
+        if (!existingResp.ok) {
+          throw new Error(`找不到原報價單「${currentBaseQuoteNo}」，可能已移至垃圾桶`);
+        }
+        const existingData = await existingResp.json();
+        const existingHeader = existingData.header || existingData;
+        if (Number(existingHeader.is_deleted) === 1) {
+          throw new Error(`原報價單「${currentBaseQuoteNo}」已移至垃圾桶，無法覆蓋或進版`);
+        }
+        const ownerSales = String(existingHeader.sales_name || "").trim();
+        if (ownerSales && ownerSales !== String(payload.sales_name || "").trim()) {
+          throw new Error(`[權限不足] 報價單「${currentBaseQuoteNo}」屬於「${ownerSales}」，僅本人可進版或覆蓋`);
+        }
+
+        const baseParts = parseQuoteNoParts(existingHeader.quote_no || currentBaseQuoteNo, existingHeader.revision);
+        let previewNextQuoteNo = currentBaseQuoteNo;
+        if (baseParts) {
+          let maxRev = baseParts.revision;
+          try {
+            const listResp = await fetch(`/api/quotations?sales_name=${encodeURIComponent(payload.sales_name)}&include_deleted=true&limit=9999`);
+            if (listResp.ok) {
+              const allMyQuotes = await listResp.json();
+              if (Array.isArray(allMyQuotes)) {
+                allMyQuotes.forEach(q => {
+                  if (!q) return;
+                  const qp = String(q.prefix || "").trim();
+                  const qSeq = parseInt(q.sequence, 10) || 0;
+                  if (qp === baseParts.prefix && qSeq === baseParts.sequence) {
+                    maxRev = Math.max(maxRev, parseInt(q.revision, 10) || 0);
+                  }
+                });
+              }
+            }
+          } catch (listErr) {}
+          previewNextQuoteNo = `${baseParts.prefix}-${baseParts.seqStr}-${String(maxRev + 1).padStart(2, "0")}`;
+        }
+
+        const chosenAction = await promptSaveQuoteAction({
+          existingQuoteNo: currentBaseQuoteNo,
+          nextQuoteNo: previewNextQuoteNo,
+          existingStatus: existingHeader.status || "追蹤中"
+        });
+        if (chosenAction === "cancel") {
+          return;
+        }
+        payload.save_mode = chosenAction;
+        payload.base_quote_no = currentBaseQuoteNo;
+        if (baseParts) {
+          payload.prefix = baseParts.prefix;
+          payload.sequence = baseParts.sequence;
+          payload.revision = baseParts.revision;
+        }
+      }
+
       const candidates = await detectManualOrModifiedQuoteProducts(payload);
       if (candidates.length > 0) {
         const decision = await promptSaveManualProductsToPersonal(candidates);
@@ -25278,14 +25549,14 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       const result = await resp.json();
       currentBaseQuoteNo = result.quote_no;
-      const savedMatch = String(result.quote_no || "").trim().match(/^(.*)-(\d+)-(?:Rev)?(\d+)$/i);
-      if (savedMatch) {
+      const savedParts = parseQuoteNoParts(result.quote_no, 0);
+      if (savedParts) {
         const prefixEl = document.getElementById("quotePrefixInput");
         const seqEl = document.getElementById("quoteSeqInput");
         const revEl = document.getElementById("quoteRevInput");
-        if (prefixEl) prefixEl.value = savedMatch[1];
-        if (seqEl) seqEl.value = String(parseInt(savedMatch[2], 10) || 1).padStart(3, "0");
-        if (revEl) revEl.value = String(parseInt(savedMatch[3], 10) || 0).padStart(2, "0");
+        if (prefixEl) prefixEl.value = savedParts.prefix;
+        if (seqEl) seqEl.value = savedParts.seqStr;
+        if (revEl) revEl.value = savedParts.revStr;
       }
       updateQuoteNoPreview({ forceAuto: false, refreshSeq: false });
 
@@ -25396,7 +25667,10 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       }
 
-      showAuthToast(attachWarnMsg ? `已儲存報價單「${result.quote_no}」${attachWarnMsg}` : `已儲存報價單「${result.quote_no}」`);
+      const saveOkMsg = attachWarnMsg
+        ? `報價單 ${result.quote_no} 已儲存成功！\n${attachWarnMsg}`
+        : `報價單 ${result.quote_no} 已儲存成功！`;
+      await showQuoteSaveSuccessDialog(saveOkMsg);
     } catch (err) {
       console.error("儲存報價單失敗:", err);
       showAuthToast(`儲存失敗：${err.message}`);
@@ -26919,14 +27193,22 @@ document.addEventListener("DOMContentLoaded", () => {
       if (addrInput) addrInput.value = header.delivery_address || "";
 
       if (header.quote_no) {
-        const { baseNo, revStr } = splitQuoteNoAndRev(header.quote_no, header.revision);
-        const parts = baseNo.split("-");
+        const parsedQ = parseQuoteNoParts(header.quote_no, header.revision);
         const prefixInput = document.getElementById("quotePrefixInput");
-        if (prefixInput && parts.length > 0) prefixInput.value = parts[0];
         const seqInput = document.getElementById("quoteSeqInput");
-        if (seqInput && parts.length > 1) seqInput.value = parts[1];
         const revInput = document.getElementById("quoteRevInput");
-        if (revInput) revInput.value = revStr || "00";
+        if (parsedQ) {
+          if (prefixInput) prefixInput.value = parsedQ.prefix;
+          if (seqInput) seqInput.value = parsedQ.seqStr;
+          if (revInput) revInput.value = parsedQ.revStr;
+        } else {
+          const { baseNo, revStr } = splitQuoteNoAndRev(header.quote_no, header.revision);
+          const parts = baseNo.split("-");
+          if (prefixInput && parts.length > 0) prefixInput.value = parts[0];
+          if (seqInput && parts.length > 1) seqInput.value = parts[1];
+          if (revInput) revInput.value = revStr || "00";
+        }
+        updateQuoteNoPreview({ forceAuto: false, refreshSeq: false });
       }
 
       const detailCard = document.getElementById("customerDetailCard");
@@ -34016,8 +34298,41 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-18）｜排除非業務人員名單、移除贅字標籤、三階梯表改整數與微軟三色分區排版</span>
-        <span class="help-changelog-tag">最新版本・表頭精準對齊、純整數零尾差與三色分區一目了然</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-21）｜修復報價單進版無作用，補齊進版／覆蓋原單詢問視窗與成功提示</span>
+        <span class="help-changelog-tag">最新版本・雙端報價單進版與覆蓋流程一致化</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>開啟舊報價單後儲存未正確進版</strong>：先前的 <code>collectCurrentQuoteFormData()</code> 在載入既有單據（<code>currentBaseQuoteNo</code> 有值）時，會將流水號與版次設為空白，導致系統誤判為全新開單並配發下一流水號，原單版次欄位完全無法進版。<br>
+          2. <strong>補齊電腦版三選一詢問與儲存成功確認視窗</strong>：點擊「儲存報價」時若為已存在單據，先彈出「儲存並進版／儲存(覆蓋原單)／取消」對話框；儲存完成後更新單號三欄並彈出「報價單 [單號] 已儲存成功！」視窗。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：新增 <code>#modalSaveQuoteAction</code> 與 <code>#modalQuoteSaveSuccess</code> 兩個支援 <code>100dvh</code> 及 iPhone 安全邊距之對話框；更新靜態資源載入參數為 <code>20261221_v1_6_2</code>。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.6.2</code>；新增 <code>parseQuoteNoParts</code>、<code>promptSaveQuoteAction</code>、<code>showQuoteSaveSuccessDialog</code>；強化 <code>loadQuotationToForm</code>、<code>saveFormalQuotation</code> 與內建 <code>POST /api/quotations</code>（新增 <code>save_mode: "overwrite" | "revise"</code> 分支）。<br>
+          3. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.6.2</code>。<br>
+          4. <code>data_access.py</code> 與 <code>server.py</code>：<code>QuotationCreate</code> 與 <code>save_quotation</code> 同步支援選填參數 <code>save_mode</code> 與 <code>base_quote_no</code>（未帶參數時維持預設安全進版行為）。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>防越權與垃圾桶保護</strong>：<code>overwrite</code> 與 <code>revise</code> 分支皆強制驗證原單非垃圾桶刪除狀態且所屬業務等於目前登入業務，防止竄改或誤動他人報價單。<br>
+          2. <strong>覆蓋原單保留既有狀態與成交紀錄</strong>：執行覆蓋更新時僅更新可編輯表頭與明細，強制保留原本的 <code>status</code>、<code>is_won</code>、<code>won_amount</code>、<code>won_date</code>、<code>is_lost</code>、<code>lost_reason</code>、<code>deal_id</code> 與 <code>created_at</code>；若原單非「追蹤中」，詢問視窗會額外顯示提醒文字。<br>
+          3. <strong>進版防撞號</strong>：即使開啟舊版次（如 <code>00</code>，但已有 <code>01</code>），選擇「儲存並進版」仍自動取該前綴與流水號目前最大版次 +1（產生 <code>02</code>），絕不覆蓋其他已存在版次。<br>
+          4. <strong>雲端同步相容</strong>：<code>cloud_backend/cloud_gateway.gs</code> 原已依 <code>quote_no</code> 合併並以較新 <code>updated_at</code>／<code>_modified</code> 為準，無須重新部署 GAS。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. <code>已驗證功能清單.md</code> 原訂報價單預設採 Append-Only（進版保留舊單）；「儲存(覆蓋原單)」僅在使用者於彈窗明確點選時才會執行。<br>
+          2. 日後若於前端新增載入舊單入口，務必正確設定 <code>currentBaseQuoteNo</code> 並同步更新單號三欄，以確保儲存時能觸發進版／覆蓋詢問流程。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.6.1（2026-12-18）｜排除非業務人員名單、移除贅字標籤、三階梯表改整數與微軟三色分區排版</span>
+        <span class="help-changelog-tag">歷史版本・表頭精準對齊、純整數零尾差與三色分區一目了然</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

@@ -1773,9 +1773,10 @@ def generate_next_quote_no(prefix: str, sequence: Optional[int] = None) -> Tuple
 
 def save_quotation(header: Dict[str, Any], items: List[Dict[str, Any]]) -> str:
     """
-    儲存報價單 (鐵律：Append-Only，嚴禁 UPDATE 覆寫舊報價資料，並綁定 sales_name)
-    若傳入之單號已存在或要求新版次，自動以 Revision + 1 另存新筆資料；
-    若為自行輸入模式 (manual_mode=True)，採用手填流水號與版次，遇有效重複單號拋出 DuplicateQuotationNoError。
+    儲存報價單（預設 Append-Only 安全進版，並綁定 sales_name）：
+    - save_mode="overwrite" 且提供 base_quote_no：僅在明確授權且屬於本人之未刪除原單時更新表頭與明細（保留原狀態與成交紀錄）
+    - save_mode="revise" 且提供 base_quote_no：依原單前綴與流水號自動取最大版次 + 1 另存新版次
+    - manual_mode=True：採用手填流水號與版次，遇有效重複單號拋出 DuplicateQuotationNoError
     回傳值：實際存入之唯一報價單號 quote_no
     """
     conn = get_connection()
@@ -1783,8 +1784,84 @@ def save_quotation(header: Dict[str, Any], items: List[Dict[str, Any]]) -> str:
         cursor = conn.cursor()
         sales_name = str(header.get("sales_name") or "曾維崧").strip()
         is_manual = bool(header.get("manual_mode"))
+        save_mode = str(header.get("save_mode") or "").strip().lower()
+        base_quote_no = str(header.get("base_quote_no") or "").strip()
 
-        if is_manual:
+        # 分支一：使用者明確選擇「儲存(覆蓋原單)」
+        if save_mode == "overwrite" and base_quote_no:
+            existing_row = cursor.execute(
+                "SELECT id, quote_no, sales_name FROM quotation_header WHERE quote_no = ? AND COALESCE(is_deleted, 0) = 0",
+                (base_quote_no,),
+            ).fetchone()
+            if not existing_row:
+                raise ValueError(f"找不到可覆蓋的原報價單「{base_quote_no}」（可能已移至垃圾桶）")
+            if str(existing_row["sales_name"] or "").strip() != sales_name:
+                raise PermissionError("[權限不足] 僅可覆蓋本人建立之報價單")
+
+            header_id = existing_row["id"]
+            # 僅更新可編輯表頭與明細，強制保留原單號、版次、狀態與成交／失注紀錄
+            cursor.execute("""
+            UPDATE quotation_header SET
+                quote_date = ?, valid_date = ?, customer_name = ?, tax_id = ?,
+                contact_name = ?, phone = ?, fax = ?, delivery_address = ?,
+                payment_terms = ?, project_name = ?, project_type = ?,
+                subtotal = ?, tax_rate = ?, tax_amount = ?, grand_total = ?,
+                updated_at = datetime('now', 'localtime')
+            WHERE id = ?
+            """, (
+                header.get("quote_date", str(date.today())),
+                header.get("valid_date", str(date.today())),
+                header["customer_name"],
+                header.get("tax_id", ""),
+                header.get("contact_name", ""),
+                header.get("phone", ""),
+                header.get("fax", ""),
+                header.get("delivery_address", ""),
+                header.get("payment_terms", ""),
+                header.get("project_name", ""),
+                header.get("project_type", "一次性專案"),
+                float(header.get("subtotal", 0.0)),
+                float(header.get("tax_rate", 5.0)),
+                float(header.get("tax_amount", 0.0)),
+                float(header.get("grand_total", 0.0)),
+                header_id,
+            ))
+            cursor.execute("DELETE FROM quotation_item WHERE header_id = ?", (header_id,))
+            for idx, itm in enumerate(items, start=1):
+                cursor.execute("""
+                INSERT INTO quotation_item (
+                    header_id, quote_no, item_index, model_no, spec, dealer_price,
+                    discount_pct, expected_price, final_unit_price, quantity,
+                    row_subtotal, note_lead_time
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """, (
+                    header_id, existing_row["quote_no"], idx,
+                    itm["model_no"],
+                    itm.get("spec", ""),
+                    float(itm.get("dealer_price", 0.0)),
+                    float(itm["discount_pct"]) if itm.get("discount_pct") is not None else None,
+                    float(itm["expected_price"]) if itm.get("expected_price") is not None else None,
+                    float(itm.get("final_unit_price", 0.0)),
+                    float(itm.get("quantity", 1.0)),
+                    float(itm.get("row_subtotal", 0.0)),
+                    itm.get("note_lead_time", "")
+                ))
+            conn.commit()
+            return existing_row["quote_no"]
+
+        # 分支二：使用者選擇「儲存並進版」
+        if save_mode == "revise" and base_quote_no:
+            existing_row = cursor.execute(
+                "SELECT prefix, sequence, sales_name FROM quotation_header WHERE quote_no = ? AND COALESCE(is_deleted, 0) = 0",
+                (base_quote_no,),
+            ).fetchone()
+            if not existing_row:
+                raise ValueError(f"找不到可進版的原報價單「{base_quote_no}」（可能已移至垃圾桶）")
+            if str(existing_row["sales_name"] or "").strip() != sales_name:
+                raise PermissionError("[權限不足] 僅可進版修改本人建立之報價單")
+            prefix = str(existing_row["prefix"]).strip()
+            quote_no, seq, rev = generate_next_quote_no(prefix, sequence=int(existing_row["sequence"]))
+        elif is_manual:
             prefix = str(header.get("prefix") or "").strip().replace("-", "_")
             if not prefix:
                 raise ValueError("自行輸入模式下，單號前綴不可為空白")

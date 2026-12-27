@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.6.7";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-27 21:41:00";
-  const SYSTEM_APP_RELEASE_NOTES = "緊急修復 v1.6.6 重複宣告 QUOTE_UNDO_MAX 導致整份腳本無法啟動與登入按鈕失效之問題，並將 HTML 舊版寫死備用文字 v1.1.16 改為「載入中...」";
+  const SYSTEM_APP_VERSION = "v1.6.8";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-27 21:58:00";
+  const SYSTEM_APP_RELEASE_NOTES = "移除重複衝突的復原與右鍵選單程式碼，統一接回既有 40 步 Excel 復原引擎（含步數提示與工具列按鈕復原），確保連續 Ctrl+Z / Ctrl+Y 順暢復原";
 
   /**
    * 全站共用 iOS Safari 相容時間解析：將空白分隔之 "YYYY-MM-DD HH:mm:ss" 轉為標準 "T" 格式後解析
@@ -19243,12 +19243,21 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // 7. 表格下方動作按鈕 (+ 新增產品明細, + 插入方案小計, 舊單匯入, 智慧BOM, 重整經銷價)
     const btnAddNew = document.getElementById("btnAddNewItem");
-    if (btnAddNew) btnAddNew.addEventListener("click", () => addBlankItem());
+    if (btnAddNew) btnAddNew.addEventListener("click", () => {
+      if (typeof runWithExcelUndoCheckpoint === "function") runWithExcelUndoCheckpoint("新增產品明細", () => addBlankItem());
+      else addBlankItem();
+    });
     const btnInsertSub = document.getElementById("btnInsertSubtotal");
-    if (btnInsertSub) btnInsertSub.addEventListener("click", () => insertSubtotalRow());
+    if (btnInsertSub) btnInsertSub.addEventListener("click", () => {
+      if (typeof runWithExcelUndoCheckpoint === "function") runWithExcelUndoCheckpoint("插入方案小計", () => insertSubtotalRow());
+      else insertSubtotalRow();
+    });
 
     const btnAddItem = document.getElementById("btnAddItem");
-    if (btnAddItem) btnAddItem.addEventListener("click", () => addBlankItem());
+    if (btnAddItem) btnAddItem.addEventListener("click", () => {
+      if (typeof runWithExcelUndoCheckpoint === "function") runWithExcelUndoCheckpoint("新增產品明細", () => addBlankItem());
+      else addBlankItem();
+    });
 
     const btnImportOld = document.getElementById("btnImportOldQuote");
     if (btnImportOld) btnImportOld.addEventListener("click", openImportOldQuoteModal);
@@ -19814,13 +19823,12 @@ document.addEventListener("DOMContentLoaded", () => {
     // 20. 使用說明 (Page 9)：2 大子分頁與 10 大說明主題切換
     setupQuotationHelpTabsAndEvents();
 
-    // 21. 新建報價單 Excel 快捷鍵、右鍵選單與四大頁面表格點擊排序
-    setupQuoteEditorShortcutsAndContextMenu();
+    // 21. 統一接回既有 40 步 Excel 復原全域接手與四大頁面表格點擊排序
+    setupQuoteEditorUndoFallback();
     setupUniversalQuoteTableSortings();
   }
 
   function resetQuotationEditor() {
-    clearQuoteUndoRedoStacks();
     const desktopTableBody = document.getElementById("quoteDesktopTableBody");
     const itemsContainer = document.getElementById("itemsContainer");
     if (desktopTableBody) desktopTableBody.innerHTML = "";
@@ -26810,14 +26818,9 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // ============================================================================
-  // 通用表頭排序與新建報價單 Excel 快捷鍵／滑鼠右鍵功能選單 (v1.6.5)
+  // 通用表頭排序與既有 40 步 Excel 復原全域安全接手 (v1.6.8)
   // ============================================================================
-  let quoteUndoStack = [];
-  let quoteRedoStack = [];
-  let quoteUndoApplying = false;
-  let quoteCtxTargetRow = null;
-  let quoteCtxTargetField = null;
-  let quoteShortcutsBound = false;
+  let quoteUndoFallbackBound = false;
   let quoteSortingsBound = false;
 
   // 各大頁面跨分頁排序狀態
@@ -26825,11 +26828,6 @@ document.addEventListener("DOMContentLoaded", () => {
   let p3TrashSortState = { key: "deleted_at", dir: "desc" };
   let p5SortState = { key: "", dir: "desc" };
   let p6SortState = { key: "", dir: "asc" };
-
-  function clearQuoteUndoRedoStacks() {
-    quoteUndoStack = [];
-    quoteRedoStack = [];
-  }
 
   function parseComparableSortVal(rawVal) {
     if (rawVal === null || rawVal === undefined) return { empty: true, type: "empty", val: "" };
@@ -27101,385 +27099,29 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  function snapshotQuoteEditorRows() {
-    const tbody = document.getElementById("quoteDesktopTableBody");
-    if (!tbody) return [];
-    const snap = [];
-    Array.from(tbody.querySelectorAll("tr")).forEach(tr => {
-      if (tr.classList.contains("subtotal-divider-row")) {
-        const title = tr.querySelector(".subtotal-title-input")?.value || "--- 方案小計 ---";
-        const note = tr.querySelector(".subtotal-note-input")?.value || "";
-        snap.push({ type: "subtotal", title, note });
-      } else if (tr.classList.contains("desktop-item-row")) {
-        const iid = tr.getAttribute("data-itemid");
-        if (!iid) return;
-        const mRow = document.getElementById(iid);
-        const dpRaw = (getCellVal(document.getElementById(`d-${iid}-dealer-price`)) || document.getElementById(`${iid}-dealer-price`)?.value || "").replace(/[^0-9.]/g, "");
-        const priceRaw = (document.getElementById(`${iid}-unit-price-num`)?.value || document.getElementById(`d-${iid}-price`)?.value || "").replace(/,/g, "");
-        snap.push({
-          type: "item",
-          data: {
-            model_no: document.getElementById(`d-${iid}-model-input`)?.value || "",
-            sku: document.getElementById(`${iid}-sku`)?.value || "",
-            spec: getCellVal(document.getElementById(`d-${iid}-spec`)) || mRow?.dataset?.spec || "",
-            stock_qty: mRow?.dataset?.stock !== undefined && mRow?.dataset?.stock !== "" ? Number(mRow.dataset.stock) : "",
-            dealer_price: dpRaw ? parseFloat(dpRaw) : "",
-            discount_pct: document.getElementById(`d-${iid}-discount`)?.value || "",
-            final_unit_price: priceRaw ? parseFloat(priceRaw) : "",
-            quantity: document.getElementById(`d-${iid}-qty`)?.value || "1",
-            note_lead_time: document.getElementById(`d-${iid}-delivery`)?.value || ""
-          }
-        });
-      }
-    });
-    return snap;
-  }
+  // 輕量全域 Ctrl+Z / Ctrl+Y 安全接手：僅在原本 40 步 Excel 引擎未先處理且游標不在外部輸入框時轉呼叫 excelUndo / excelRedo
+  function setupQuoteEditorUndoFallback() {
+    if (quoteUndoFallbackBound) return;
+    quoteUndoFallbackBound = true;
 
-  // Excel 級多步復原／重做引擎（上限 100 步：一般欄位採單格 Delta 差異與 1.2 秒智慧合併，極省記憶體）
-  const QUOTE_UNDO_MAX = 100;
-  const QUOTE_UNDO_COALESCE_MS = 1200;
-  let quoteLastFocusedCellMeta = null;
-
-  function getQuoteRowIndex(tr) {
-    const tbody = document.getElementById("quoteDesktopTableBody");
-    if (!tbody || !tr) return -1;
-    return Array.from(tbody.querySelectorAll("tr.desktop-item-row, tr.subtotal-divider-row")).indexOf(tr);
-  }
-
-  function getQuoteFieldElementByRowAndKey(rowIdx, fieldKey) {
-    const tbody = document.getElementById("quoteDesktopTableBody");
-    if (!tbody || rowIdx < 0) return null;
-    const tr = tbody.querySelectorAll("tr.desktop-item-row, tr.subtotal-divider-row")[rowIdx];
-    if (!tr || !tr.classList.contains("desktop-item-row")) return null;
-    const iid = tr.getAttribute("data-itemid");
-    if (!iid) return null;
-    const elId = fieldKey === "model" ? `d-${iid}-model-input` : `d-${iid}-${fieldKey}`;
-    return document.getElementById(elId);
-  }
-
-  function focusQuoteEditorCell(rowIdx, fieldKey) {
-    try {
-      const el = getQuoteFieldElementByRowAndKey(rowIdx, fieldKey || "qty");
-      if (el && typeof el.focus === "function") {
-        el.focus();
-        if (typeof el.select === "function") el.select();
-        return;
-      }
-      const tbody = document.getElementById("quoteDesktopTableBody");
-      const tr = tbody ? tbody.querySelectorAll("tr.desktop-item-row")[Math.max(0, rowIdx)] : null;
-      const fallback = tr ? tr.querySelector("input:not([readonly]), textarea") : null;
-      if (fallback && typeof fallback.focus === "function") fallback.focus();
-    } catch (e) {}
-  }
-
-  function pushQuoteCellDelta(rowIdx, fieldKey, beforeVal, afterVal) {
-    if (quoteUndoApplying || rowIdx < 0 || beforeVal === afterVal) return;
-    const now = Date.now();
-    const top = quoteUndoStack.length > 0 ? quoteUndoStack[quoteUndoStack.length - 1] : null;
-    if (
-      top &&
-      top.kind === "cell" &&
-      top.rowIdx === rowIdx &&
-      top.field === fieldKey &&
-      (now - top.ts) <= QUOTE_UNDO_COALESCE_MS
-    ) {
-      top.after = afterVal;
-      top.ts = now;
-      if (top.before === top.after) {
-        quoteUndoStack.pop();
-      }
-      quoteRedoStack = [];
-      return;
-    }
-    quoteUndoStack.push({ kind: "cell", rowIdx, field: fieldKey, before: beforeVal, after: afterVal, ts: now });
-    if (quoteUndoStack.length > QUOTE_UNDO_MAX) quoteUndoStack.shift();
-    quoteRedoStack = [];
-  }
-
-  function pushQuoteUndoSnapshot(focusRowIdx = -1, focusField = "qty") {
-    if (quoteUndoApplying) return null;
-    const snap = snapshotQuoteEditorRows();
-    const beforeJson = JSON.stringify(snap);
-    const entry = {
-      kind: "full",
-      before: beforeJson,
-      after: null,
-      rowIdx: focusRowIdx,
-      field: focusField,
-      ts: Date.now()
-    };
-    quoteUndoStack.push(entry);
-    if (quoteUndoStack.length > QUOTE_UNDO_MAX) quoteUndoStack.shift();
-    quoteRedoStack = [];
-    return entry;
-  }
-
-  function finalizeQuoteFullSnapshot(entry) {
-    if (!entry || entry.kind !== "full") return;
-    entry.after = JSON.stringify(snapshotQuoteEditorRows());
-    if (entry.before === entry.after) {
-      const idx = quoteUndoStack.indexOf(entry);
-      if (idx >= 0) quoteUndoStack.splice(idx, 1);
-    }
-  }
-
-  function applyQuoteCellDelta(rowIdx, fieldKey, targetVal) {
-    const el = getQuoteFieldElementByRowAndKey(rowIdx, fieldKey);
-    if (!el) return false;
-    quoteUndoApplying = true;
-    try {
-      if ("value" in el) {
-        el.value = targetVal;
-        el.dispatchEvent(new Event("input", { bubbles: true }));
-        el.dispatchEvent(new Event("change", { bubbles: true }));
-      } else {
-        el.textContent = targetVal;
-        el.dispatchEvent(new Event("input", { bubbles: true }));
-      }
-      calculateTotal();
-      focusQuoteEditorCell(rowIdx, fieldKey);
-      return true;
-    } finally {
-      quoteUndoApplying = false;
-    }
-  }
-
-  function restoreQuoteEditorFromSnapshot(jsonStr, focusRowIdx = 0, focusField = "qty") {
-    const tbody = document.getElementById("quoteDesktopTableBody");
-    const itemsContainer = document.getElementById("itemsContainer");
-    if (!tbody || !itemsContainer) return;
-    let snap = [];
-    try { snap = JSON.parse(jsonStr); } catch (e) { return; }
-    if (!Array.isArray(snap)) return;
-
-    quoteUndoApplying = true;
-    try {
-      tbody.innerHTML = "";
-      itemsContainer.innerHTML = "";
-      quoteItemCount = 0;
-      snap.forEach(entry => {
-        if (!entry) return;
-        if (entry.type === "subtotal") {
-          insertSubtotalRow(entry.title || "--- 方案小計 ---", { note: entry.note || "" });
-        } else {
-          addBlankItem(entry.data || null, { skipRecalc: true });
-        }
-      });
-      if (snap.length === 0) addBlankItem(null, { skipRecalc: true });
-      refreshItemIndices();
-      calculateTotal();
-      focusQuoteEditorCell(Math.max(0, focusRowIdx), focusField || "qty");
-    } finally {
-      quoteUndoApplying = false;
-    }
-  }
-
-  function performQuoteUndo() {
-    if (quoteUndoStack.length === 0) {
-      showAuthToast("目前沒有可復原的步驟");
-      return;
-    }
-    const entry = quoteUndoStack.pop();
-    if (entry.kind === "cell") {
-      const ok = applyQuoteCellDelta(entry.rowIdx, entry.field, entry.before);
-      if (ok) {
-        quoteRedoStack.push(entry);
-        showAuthToast(`已復原（剩餘可復原 ${quoteUndoStack.length} 步）`, 1800);
-      } else {
-        showAuthToast("目標列已異動，已略過此復原步驟");
-      }
-      return;
-    }
-    // 結構性異動快照
-    if (!entry.after) entry.after = JSON.stringify(snapshotQuoteEditorRows());
-    quoteRedoStack.push(entry);
-    restoreQuoteEditorFromSnapshot(entry.before, entry.rowIdx, entry.field);
-    showAuthToast(`已復原（剩餘可復原 ${quoteUndoStack.length} 步）`, 1800);
-  }
-
-  function performQuoteRedo() {
-    if (quoteRedoStack.length === 0) {
-      showAuthToast("目前沒有可重做的步驟");
-      return;
-    }
-    const entry = quoteRedoStack.pop();
-    if (entry.kind === "cell") {
-      const ok = applyQuoteCellDelta(entry.rowIdx, entry.field, entry.after);
-      if (ok) {
-        quoteUndoStack.push(entry);
-        showAuthToast(`已重做（剩餘可重做 ${quoteRedoStack.length} 步）`, 1800);
-      } else {
-        showAuthToast("目標列已異動，已略過此重做步驟");
-      }
-      return;
-    }
-    quoteUndoStack.push(entry);
-    restoreQuoteEditorFromSnapshot(entry.after, entry.rowIdx, entry.field);
-    showAuthToast(`已重做（剩餘可重做 ${quoteRedoStack.length} 步）`, 1800);
-  }
-
-  function readQuoteRowFieldValue(tr, fieldKey) {
-    if (!tr || !tr.classList.contains("desktop-item-row")) return "";
-    const iid = tr.getAttribute("data-itemid");
-    if (!iid) return "";
-    if (fieldKey === "model") return document.getElementById(`d-${iid}-model-input`)?.value || "";
-    if (fieldKey === "qty") return document.getElementById(`d-${iid}-qty`)?.value || "";
-    if (fieldKey === "spec") return getCellVal(document.getElementById(`d-${iid}-spec`)) || "";
-    if (fieldKey === "dealer-price") return getCellVal(document.getElementById(`d-${iid}-dealer-price`)) || "";
-    if (fieldKey === "discount") return document.getElementById(`d-${iid}-discount`)?.value || "";
-    if (fieldKey === "price") return document.getElementById(`d-${iid}-price`)?.value || "";
-    if (fieldKey === "delivery") return document.getElementById(`d-${iid}-delivery`)?.value || "";
-    return "";
-  }
-
-  function fillDownQuoteCellFromAbove(targetTr, fieldKey) {
-    if (!targetTr || !targetTr.classList.contains("desktop-item-row")) {
-      showAuthToast("請先在明細列點選要填滿的欄位");
-      return false;
-    }
-    let prevTr = targetTr.previousElementSibling;
-    while (prevTr && !prevTr.classList.contains("desktop-item-row")) {
-      prevTr = prevTr.previousElementSibling;
-    }
-    if (!prevTr) {
-      showAuthToast("上方沒有可向下填滿的明細列");
-      return false;
-    }
-    const effectiveField = fieldKey || "delivery";
-    const val = readQuoteRowFieldValue(prevTr, effectiveField);
-    const iid = targetTr.getAttribute("data-itemid");
-    if (!iid) return false;
-    const elId = effectiveField === "model" ? `d-${iid}-model-input` : `d-${iid}-${effectiveField}`;
-    const targetEl = document.getElementById(elId);
-    if (!targetEl) {
-      showAuthToast("此欄位不支援向下填滿");
-      return false;
-    }
-    const beforeVal = readQuoteRowFieldValue(targetTr, effectiveField);
-    const rowIdx = getQuoteRowIndex(targetTr);
-    if ("value" in targetEl) {
-      targetEl.value = val;
-      targetEl.dispatchEvent(new Event("input", { bubbles: true }));
-      targetEl.dispatchEvent(new Event("change", { bubbles: true }));
-    } else {
-      targetEl.textContent = val;
-      targetEl.dispatchEvent(new Event("input", { bubbles: true }));
-    }
-    pushQuoteCellDelta(rowIdx, effectiveField, beforeVal, val);
-    calculateTotal();
-    focusQuoteEditorCell(rowIdx, effectiveField);
-    showAuthToast("已向下填滿上方欄位值");
-    return true;
-  }
-
-  function detectQuoteFieldKeyFromElement(el) {
-    if (!el || !el.id) return "delivery";
-    if (el.id.endsWith("-model-input")) return "model";
-    if (el.id.endsWith("-qty")) return "qty";
-    if (el.id.endsWith("-spec")) return "spec";
-    if (el.id.endsWith("-dealer-price")) return "dealer-price";
-    if (el.id.endsWith("-discount")) return "discount";
-    if (el.id.endsWith("-price")) return "price";
-    if (el.id.endsWith("-delivery")) return "delivery";
-    return "delivery";
-  }
-
-  function setupQuoteEditorShortcutsAndContextMenu() {
-    if (quoteShortcutsBound) return;
-    quoteShortcutsBound = true;
-
-    const tbody = document.getElementById("quoteDesktopTableBody");
-    const menu = document.getElementById("quoteRowContextMenu");
-    if (!tbody) return;
-
-    const closeMenu = () => { if (menu) menu.classList.add("hidden"); };
-
-    // 進入儲存格時記錄初始值（僅在「單格改動」時寫入輕量 Delta，連續輸入 1.2 秒自動合併為一步）
-    tbody.addEventListener("focusin", (e) => {
-      const tr = e.target.closest("tr.desktop-item-row");
-      if (!tr) {
-        quoteLastFocusedCellMeta = null;
-        return;
-      }
-      const fieldKey = detectQuoteFieldKeyFromElement(e.target);
-      const rowIdx = getQuoteRowIndex(tr);
-      const curVal = readQuoteRowFieldValue(tr, fieldKey);
-      quoteLastFocusedCellMeta = {
-        rowIdx,
-        field: fieldKey,
-        lastVal: curVal,
-        el: e.target
-      };
-    });
-
-    const handleCellMutation = (e) => {
-      if (quoteUndoApplying) return;
-      const tr = e.target.closest("tr.desktop-item-row");
-      if (!tr) return;
-      const fieldKey = detectQuoteFieldKeyFromElement(e.target);
-      const rowIdx = getQuoteRowIndex(tr);
-      const newVal = readQuoteRowFieldValue(tr, fieldKey);
-      if (
-        quoteLastFocusedCellMeta &&
-        quoteLastFocusedCellMeta.el === e.target &&
-        quoteLastFocusedCellMeta.rowIdx === rowIdx &&
-        quoteLastFocusedCellMeta.field === fieldKey
-      ) {
-        const prevVal = quoteLastFocusedCellMeta.lastVal;
-        if (prevVal !== newVal) {
-          pushQuoteCellDelta(rowIdx, fieldKey, prevVal, newVal);
-          quoteLastFocusedCellMeta.lastVal = newVal;
-        }
-      }
-    };
-    tbody.addEventListener("input", handleCellMutation);
-    tbody.addEventListener("change", handleCellMutation);
-
-    tbody.addEventListener("keydown", (e) => {
-      if (e.isComposing) return;
-      const ctrl = e.ctrlKey || e.metaKey;
-      const tr = e.target.closest("tr.desktop-item-row");
-      const key = String(e.key || "").toLowerCase();
-
-      if (e.key === "F2") {
-        if (!tr) return;
-        const targetField = e.target.matches("input, textarea, [contenteditable='true']")
-          ? e.target
-          : tr.querySelector("input:not([readonly]), textarea");
-        if (targetField) {
-          e.preventDefault();
-          targetField.focus();
-          if (typeof targetField.select === "function") targetField.select();
-        }
-        return;
-      }
-
-      if (ctrl && key === "d") {
-        if (!tr) return;
-        e.preventDefault();
-        const fKey = detectQuoteFieldKeyFromElement(e.target);
-        fillDownQuoteCellFromAbove(tr, fKey);
-      }
-    });
-
-    // 全域 Ctrl+Z / Ctrl+Y：即使焦點因重繪暫時跳出明細列仍可連續復原／重做高達 100 步
     document.addEventListener("keydown", (e) => {
-      if (e.isComposing) return;
+      if (e.defaultPrevented || e.isComposing || e.key === "Process" || e.keyCode === 229) return;
       const ctrl = e.ctrlKey || e.metaKey;
       if (!ctrl) return;
       const key = String(e.key || "").toLowerCase();
       if (key !== "z" && key !== "y") return;
 
-      // 僅在「報價單 > 新建報價」顯示且無彈窗開啟時攔截
       const panelQuotes = document.getElementById("panelQuotes");
       const createSec = document.getElementById("quoteCreateSection");
       if (!panelQuotes || panelQuotes.classList.contains("hidden")) return;
       if (!createSec || createSec.classList.contains("hidden")) return;
       if (document.querySelector(".modal-overlay:not(.hidden), .modal:not(.hidden)")) return;
 
-      // 若游標正停在表頭或外部輸入欄位，保留瀏覽器原生文字復原行為
       const activeEl = document.activeElement;
-      const inQuoteTable = Boolean(activeEl && tbody.contains(activeEl));
+      const tbody = document.getElementById("quoteDesktopTableBody");
+      const inQuoteTable = Boolean(activeEl && tbody && tbody.contains(activeEl));
+      const isProxy = Boolean(activeEl && activeEl.id === "excelProxyInput");
+      if (isProxy) return;
       const inOtherInput = Boolean(
         activeEl &&
         !inQuoteTable &&
@@ -27488,133 +27130,17 @@ document.addEventListener("DOMContentLoaded", () => {
       if (inOtherInput) return;
 
       if (key === "z" && !e.shiftKey) {
-        if (quoteUndoStack.length > 0) {
+        if (typeof excelUndo === "function") {
           e.preventDefault();
-          performQuoteUndo();
+          excelUndo();
         }
       } else if (key === "y" || (key === "z" && e.shiftKey)) {
-        if (quoteRedoStack.length > 0) {
+        if (typeof excelRedo === "function") {
           e.preventDefault();
-          performQuoteRedo();
+          excelRedo();
         }
       }
     });
-
-    if (menu) {
-      tbody.addEventListener("contextmenu", (e) => {
-        const tr = e.target.closest("tr.desktop-item-row, tr.subtotal-divider-row");
-        if (!tr) return;
-        e.preventDefault();
-        quoteCtxTargetRow = tr;
-        quoteCtxTargetField = detectQuoteFieldKeyFromElement(e.target);
-
-        const isItemRow = tr.classList.contains("desktop-item-row");
-        const dupBtn = menu.querySelector('[data-ctx-action="duplicate"]');
-        const fillBtn = menu.querySelector('[data-ctx-action="fill-down"]');
-        const undoBtn = menu.querySelector('[data-ctx-action="undo"]');
-        const redoBtn = menu.querySelector('[data-ctx-action="redo"]');
-        if (dupBtn) dupBtn.disabled = !isItemRow;
-        if (fillBtn) fillBtn.disabled = !isItemRow;
-        if (undoBtn) {
-          undoBtn.disabled = quoteUndoStack.length === 0;
-          undoBtn.textContent = quoteUndoStack.length > 0 ? `復原 (Ctrl+Z) · ${quoteUndoStack.length}步` : "復原 (Ctrl+Z)";
-        }
-        if (redoBtn) {
-          redoBtn.disabled = quoteRedoStack.length === 0;
-          redoBtn.textContent = quoteRedoStack.length > 0 ? `重做 (Ctrl+Y) · ${quoteRedoStack.length}步` : "重做 (Ctrl+Y)";
-        }
-
-        menu.classList.remove("hidden");
-        const mw = menu.offsetWidth || 210;
-        const mh = menu.offsetHeight || 290;
-        const x = Math.min(e.clientX, window.innerWidth - mw - 8);
-        const y = Math.min(e.clientY, window.innerHeight - mh - 8);
-        menu.style.left = `${Math.max(8, x)}px`;
-        menu.style.top = `${Math.max(8, y)}px`;
-      });
-
-      document.addEventListener("click", (e) => {
-        if (!menu.contains(e.target)) closeMenu();
-      });
-      document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") closeMenu();
-      });
-
-      menu.addEventListener("click", (e) => {
-        const btn = e.target.closest("[data-ctx-action]");
-        if (!btn || btn.disabled) return;
-        const action = btn.getAttribute("data-ctx-action");
-        const tr = quoteCtxTargetRow;
-        closeMenu();
-        if (!tr) return;
-        const rowIdx = getQuoteRowIndex(tr);
-
-        if (action === "insert-above") {
-          const snapEntry = pushQuoteUndoSnapshot(Math.max(0, rowIdx), quoteCtxTargetField);
-          addBlankItem(null, { insertBeforeRowEl: tr, skipRecalc: true });
-          syncMobileItemsOrderWithDesktop();
-          refreshItemIndices();
-          calculateTotal();
-          finalizeQuoteFullSnapshot(snapEntry);
-        } else if (action === "insert-below") {
-          const snapEntry = pushQuoteUndoSnapshot(Math.max(0, rowIdx + 1), quoteCtxTargetField);
-          addBlankItem(null, { insertBeforeRowEl: tr.nextElementSibling || null, skipRecalc: true });
-          syncMobileItemsOrderWithDesktop();
-          refreshItemIndices();
-          calculateTotal();
-          finalizeQuoteFullSnapshot(snapEntry);
-        } else if (action === "duplicate" && tr.classList.contains("desktop-item-row")) {
-          const iid = tr.getAttribute("data-itemid");
-          const mRow = iid ? document.getElementById(iid) : null;
-          const dpRaw = (getCellVal(document.getElementById(`d-${iid}-dealer-price`)) || "").replace(/[^0-9.]/g, "");
-          const priceRaw = (document.getElementById(`${iid}-unit-price-num`)?.value || document.getElementById(`d-${iid}-price`)?.value || "").replace(/,/g, "");
-          const snapEntry = pushQuoteUndoSnapshot(Math.max(0, rowIdx + 1), quoteCtxTargetField);
-          addBlankItem({
-            model_no: document.getElementById(`d-${iid}-model-input`)?.value || "",
-            sku: document.getElementById(`${iid}-sku`)?.value || "",
-            spec: getCellVal(document.getElementById(`d-${iid}-spec`)) || mRow?.dataset?.spec || "",
-            stock_qty: mRow?.dataset?.stock !== undefined && mRow?.dataset?.stock !== "" ? Number(mRow.dataset.stock) : "",
-            dealer_price: dpRaw ? parseFloat(dpRaw) : "",
-            discount_pct: document.getElementById(`d-${iid}-discount`)?.value || "",
-            final_unit_price: priceRaw ? parseFloat(priceRaw) : "",
-            quantity: document.getElementById(`d-${iid}-qty`)?.value || "1",
-            note_lead_time: document.getElementById(`d-${iid}-delivery`)?.value || ""
-          }, { insertBeforeRowEl: tr.nextElementSibling || null, skipRecalc: true });
-          syncMobileItemsOrderWithDesktop();
-          refreshItemIndices();
-          calculateTotal();
-          finalizeQuoteFullSnapshot(snapEntry);
-        } else if (action === "fill-down") {
-          fillDownQuoteCellFromAbove(tr, quoteCtxTargetField);
-        } else if (action === "insert-subtotal") {
-          const snapEntry = pushQuoteUndoSnapshot(Math.max(0, rowIdx), quoteCtxTargetField);
-          insertSubtotalRow("--- 方案小計 ---", { insertBeforeRowEl: tr.nextElementSibling || null });
-          refreshItemIndices();
-          calculateTotal();
-          finalizeQuoteFullSnapshot(snapEntry);
-        } else if (action === "undo") {
-          performQuoteUndo();
-        } else if (action === "redo") {
-          performQuoteRedo();
-        } else if (action === "delete") {
-          const snapEntry = pushQuoteUndoSnapshot(Math.max(0, rowIdx - 1), quoteCtxTargetField);
-          if (tr.classList.contains("desktop-item-row")) {
-            const iid = tr.getAttribute("data-itemid");
-            const mobileEl = iid ? document.getElementById(iid) : null;
-            tr.remove();
-            if (mobileEl) mobileEl.remove();
-          } else {
-            tr.remove();
-          }
-          if (tbody.querySelectorAll("tr.desktop-item-row").length === 0) {
-            addBlankItem(null, { skipRecalc: true });
-          }
-          refreshItemIndices();
-          calculateTotal();
-          finalizeQuoteFullSnapshot(snapEntry);
-        }
-      });
-    }
   }
 
   async function loadQuotationHistory(keyword = "", isTrash = false) {
@@ -36294,8 +35820,36 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-27）｜緊急修復重複宣告導致無法登入，並移除 HTML 舊版 v1.1.16 備用文字</span>
-        <span class="help-changelog-tag">緊急修復・恢復系統啟動與登入功能</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-27）｜統一接回既有 40 步 Excel 復原引擎，消除雙復原衝突</span>
+        <span class="help-changelog-tag">最新版本・穩定連續 40 步復原／重做與步數提示</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>解決 Ctrl+Z 只能復原約 3 次的問題</strong>：<code>v1.6.5／v1.6.6</code> 誤疊加了第二套 <code>quoteUndoStack</code> 與右鍵選單，與專案原本即有的 40 步 <code>excelTableState</code> Excel 引擎互相搶按鍵。本次移除重複層，全面統一使用既有 40 步引擎並加上剩餘步數提示。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.6.8</code>；移除重複之 <code>quoteUndoStack</code>／<code>quoteRedoStack</code>／<code>setupQuoteEditorShortcutsAndContextMenu</code>；新增輕量不搶按鍵之 <code>setupQuoteEditorUndoFallback</code>（統一呼叫 <code>excelUndo</code>／<code>excelRedo</code>）；於 <code>excelUndo</code>／<code>excelRedo</code> 補上剩餘步數提示；將工具列 <code>#btnAddNewItem</code>、<code>#btnAddItem</code>、<code>#btnInsertSubtotal</code> 納入 <code>runWithExcelUndoCheckpoint</code>。<br>
+          2. <code>web/index.html</code>：移除重複之 <code>#quoteRowContextMenu</code>（統一使用既有 <code>#excelContextMenu</code>）；靜態資源參數更新至 <code>20261227_v1_6_8</code>。<br>
+          3. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.6.8</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. 單一統一復原堆疊（上限 40 步），避免雙堆疊重複占用記憶體與按鍵衝突；切換帳號或重設報價單仍由既有 <code>resetExcelTableEngineState</code> 強制清空。<br>
+          2. 全域接手僅在 <code>!e.defaultPrevented</code>、非輸入法組字中、無彈窗開啟且非外部抬頭輸入框時生效，絕不搶走表格本身或瀏覽器原生的復原鍵。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 新建報價單明細表格所有 Excel 快捷鍵、貼上、填滿、右鍵選單與 40 步復原／重做一律集中於 <code>excelTableState</code>／<code>runWithExcelUndoCheckpoint</code>／<code>excelUndo</code>／<code>excelRedo</code>，切勿再另建第二套復原堆疊。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.6.7（2026-12-27）｜緊急修復重複宣告導致無法登入，並移除 HTML 舊版 v1.1.16 備用文字</span>
+        <span class="help-changelog-tag">歷史版本・恢復系統啟動與登入功能</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">
@@ -41571,21 +41125,29 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function excelUndo() {
-    if (excelTableState.undoStack.length === 0) return;
+    if (excelTableState.undoStack.length === 0) {
+      showAuthToast("目前沒有可復原的步驟", 1600);
+      return;
+    }
     commitExcelActiveEdit();
     const current = captureExcelTableSnapshot();
     const prev = excelTableState.undoStack.pop();
     excelTableState.redoStack.push(current);
     restoreExcelTableSnapshot(prev);
+    showAuthToast(`已復原（剩餘可復原 ${excelTableState.undoStack.length} 步）`, 1600);
   }
 
   function excelRedo() {
-    if (excelTableState.redoStack.length === 0) return;
+    if (excelTableState.redoStack.length === 0) {
+      showAuthToast("目前沒有可重做的步驟", 1600);
+      return;
+    }
     commitExcelActiveEdit();
     const current = captureExcelTableSnapshot();
     const nextSnap = excelTableState.redoStack.pop();
     excelTableState.undoStack.push(current);
     restoreExcelTableSnapshot(nextSnap);
+    showAuthToast(`已重做（剩餘可重做 ${excelTableState.redoStack.length} 步）`, 1600);
   }
 
   function resetExcelTableEngineState() {

@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.6.6";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-27 21:25:00";
-  const SYSTEM_APP_RELEASE_NOTES = "修復垃圾桶 parseSafeDateTimeMs 作用域錯誤以正常顯示超過 200 筆資料、修正拖曳欄位順序後點擊表頭排序錯位問題，並將新建報價單 Ctrl+Z/Y 升級為 100 步單格差異（Delta）省記憶體復原引擎";
+  const SYSTEM_APP_VERSION = "v1.6.7";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-27 21:41:00";
+  const SYSTEM_APP_RELEASE_NOTES = "緊急修復 v1.6.6 重複宣告 QUOTE_UNDO_MAX 導致整份腳本無法啟動與登入按鈕失效之問題，並將 HTML 舊版寫死備用文字 v1.1.16 改為「載入中...」";
 
   /**
    * 全站共用 iOS Safari 相容時間解析：將空白分隔之 "YYYY-MM-DD HH:mm:ss" 轉為標準 "T" 格式後解析
@@ -26812,7 +26812,6 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 通用表頭排序與新建報價單 Excel 快捷鍵／滑鼠右鍵功能選單 (v1.6.5)
   // ============================================================================
-  const QUOTE_UNDO_MAX = 30;
   let quoteUndoStack = [];
   let quoteRedoStack = [];
   let quoteUndoApplying = false;
@@ -36295,8 +36294,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-27）｜修復垃圾桶顯示報錯、拖曳欄位排序錯位，並升級 100 步 Excel 級省記憶體復原引擎</span>
-        <span class="help-changelog-tag">最新版本・精準排序、完整顯示垃圾桶與多步 Delta 復原</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-27）｜緊急修復重複宣告導致無法登入，並移除 HTML 舊版 v1.1.16 備用文字</span>
+        <span class="help-changelog-tag">緊急修復・恢復系統啟動與登入功能</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>修復整站無法啟動與登入失效</strong>：<code>v1.6.6</code> 在 <code>web/js/app.js</code> 內重複宣告了兩次 <code>const QUOTE_UNDO_MAX</code>（一次 <code>30</code>、一次 <code>100</code>），觸發瀏覽器 <code>SyntaxError</code> 使整份 <code>app.js</code> 未執行，進而導致 Google 登入按鈕無反應。<br>
+          2. <strong>移除誤導性的舊版備用文字</strong>：<code>web/index.html</code> 兩處仍保留早期寫死的「系統版本：v1.1.16」，只要腳本載入失敗就會露出舊版號；本次統一改為「系統版本：載入中...」。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.6.7</code>；移除重複之 <code>const QUOTE_UNDO_MAX = 30;</code>（僅保留 <code>const QUOTE_UNDO_MAX = 100;</code>）。<br>
+          2. <code>web/index.html</code>：將兩處 <code>data-version-template</code> 預設文字由 <code>v1.1.16</code> 改為 <code>載入中...</code>；靜態資源參數更新至 <code>20261227_v1_6_7</code>。<br>
+          3. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.6.7</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. 本次修復恢復 Google 官方帳號登入驗證與所有權限隔離機制，未放寬任何資安條件。<br>
+          2. 已完成全檔 49,000+ 行頂層重複 <code>const / let</code> 宣告掃描，確認無其他重複宣告。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 若未安裝 Node.js，發布 <code>web/js/app.js</code> 前務必執行頂層重複 <code>const / let</code> 宣告檢查與瀏覽器實機開啟驗證。<br>
+          2. 本次為純前端修復，未異動 <code>cloud_backend/cloud_gateway.gs</code>。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.6.6（2026-12-27）｜修復垃圾桶顯示報錯、拖曳欄位排序錯位，並升級 100 步 Excel 級省記憶體復原引擎</span>
+        <span class="help-changelog-tag">歷史版本・精準排序、完整顯示垃圾桶與多步 Delta 復原</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

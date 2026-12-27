@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261227_v1_6_6" />
+  <link rel="stylesheet" href="css/style.css?v=20261227_v1_6_7" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -2808,7 +2808,7 @@
 
           <div class="settings-version-tag">
             <span id="settingsFooterVersionText" class="version-text"
-              data-version-template="系統版本：{v}">系統版本：v1.1.16</span>
+              data-version-template="系統版本：{v}">系統版本：載入中...</span>
             <button id="btnClearCacheSettings" class="btn-clear-cache" type="button" title="清除快取並載入最新版">
               <svg class="icon-svg-xs" viewBox="0 0 24 24">
                 <path
@@ -5003,7 +5003,7 @@
 
       <div class="login-card-footer">
         <span class="login-security-badge">企業授權存取保護</span>
-        <span data-version-template="系統版本：{v}">系統版本：v1.1.16</span>
+        <span data-version-template="系統版本：{v}">系統版本：載入中...</span>
       </div>
     </div>
   </div>
@@ -5868,13 +5868,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261227_v1_6_6"></script>
+  <script src="js/app.js?v=20261227_v1_6_7"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261227_v1_6_6')
+        navigator.serviceWorker.register('./sw.js?v=20261227_v1_6_7')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

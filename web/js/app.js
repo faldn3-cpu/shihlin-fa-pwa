@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.6.3";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-21 12:55:00";
-  const SYSTEM_APP_RELEASE_NOTES = "實作報價單版次比對功能並升級支援多版次並排比對（2～12 版）、異動篩選、與獨立版次比對報告 A4 PDF 匯出";
+  const SYSTEM_APP_VERSION = "v1.6.4";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-27 20:15:00";
+  const SYSTEM_APP_RELEASE_NOTES = "啟用報價清單「清空所有資料」按鈕，須經二次確認視窗並手動輸入「清空所有報價單」確認字詞後，始可將本人全部有效報價單批次移至垃圾桶（可還原軟刪除）";
 
   // 報價單客戶排序方式白名單正規化（將歷史殘留值轉回有效預設選項，避免下拉選單空白）
   const VALID_QUOTE_CUSTOMER_SORT_MODES = ["依筆畫/字母排序", "依最近新增排序", "company_asc", "company_desc"];
@@ -1968,6 +1968,45 @@ document.addEventListener("DOMContentLoaded", () => {
           owner_sales: sName,
           save_mode: saveMode || (isManualMode ? "manual" : "new"),
           message: `報價單 ${quoteNo} 已儲存成功！`
+        });
+      }
+
+      if (pathname === "/api/quotations/batch-soft-delete" && upperMethod === "POST") {
+        const sName = normalizeSales(bodyObj?.sales_name);
+        const confirmPhrase = String(bodyObj?.confirm_phrase || "").trim();
+        if (!sName) {
+          return jsonResponse({ detail: "缺少業務身分，無法執行清空操作" }, 400);
+        }
+        if (confirmPhrase !== "清空所有報價單") {
+          return jsonResponse({ detail: "確認字詞不正確，已取消清空操作" }, 400);
+        }
+        const bucket = ensureQuoteBucket(store, sName);
+        const nowStr = new Date().toISOString().slice(0, 19).replace("T", " ");
+        let movedCount = 0;
+        let movedWonCount = 0;
+        bucket.forEach(q => {
+          if (!q || Number(q.is_deleted) === 1) return;
+          if (normalizeSales(q.sales_name) !== sName) return;
+          if (String(q.status || "").trim() === "已成交" || Number(q.is_won) === 1) {
+            movedWonCount += 1;
+          }
+          q.is_deleted = 1;
+          q.deleted_at = nowStr;
+          q.updated_at = nowStr;
+          q._modified = true;
+          movedCount += 1;
+        });
+        if (movedCount > 0) {
+          persistLocalDelta(store);
+        }
+        return jsonResponse({
+          status: "success",
+          owner_sales: sName,
+          moved_count: movedCount,
+          moved_won_count: movedWonCount,
+          message: movedCount > 0
+            ? `已將「${sName}」的全部 ${movedCount} 筆有效報價單移至垃圾桶`
+            : "目前沒有可移至垃圾桶的有效報價單"
         });
       }
 
@@ -19301,9 +19340,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const btnClearAllP3 = document.getElementById("btnClearAllQuotesP3");
     if (btnClearAllP3) {
-      btnClearAllP3.addEventListener("click", () => {
-        showAuthToast("為避免誤刪歷史報價單，請使用單筆「刪除選取項目」");
-      });
+      btnClearAllP3.addEventListener("click", handleClearAllQuotesWithPhrase);
     }
 
     // 11. 手機報價草稿覆核區 (Page 2) 重新整理、覆核轉正與清空按鈕
@@ -25683,6 +25720,144 @@ document.addEventListener("DOMContentLoaded", () => {
   let p3HistoryPage = 1;
   const P3_PAGE_SIZE = 50;
   let p3SelectedQuoteObj = null;
+
+  // 報價清單右下角「清空所有資料」：二次確認並要求手動輸入確認字詞後批次移至垃圾桶
+  const CLEAR_ALL_QUOTES_CONFIRM_PHRASE = "清空所有報價單";
+
+  function promptClearAllQuotesModal({ salesName, totalCount, wonCount }) {
+    return new Promise((resolve) => {
+      const modal = document.getElementById("modalClearAllQuotesConfirm");
+      const summaryEl = document.getElementById("lblClearAllQuotesSummary");
+      const wonWarnEl = document.getElementById("lblClearAllQuotesWonWarn");
+      const inputEl = document.getElementById("inputClearAllQuotesPhrase");
+      const btnClose = document.getElementById("btnCloseClearAllQuotesModal");
+      const btnCancel = document.getElementById("btnCancelClearAllQuotes");
+      const btnConfirm = document.getElementById("btnConfirmClearAllQuotes");
+
+      if (!modal || !inputEl || !btnConfirm) {
+        resolve(false);
+        return;
+      }
+
+      if (summaryEl) {
+        summaryEl.innerHTML =
+          `即將把目前業務「<strong>${escapeHtml(salesName)}</strong>」的全部 ` +
+          `<strong>${Number(totalCount || 0).toLocaleString()} 筆</strong> 有效報價單移至垃圾桶。`;
+      }
+      if (wonWarnEl) {
+        if (wonCount > 0) {
+          wonWarnEl.textContent = `特別提醒：其中包含 ${wonCount.toLocaleString()} 筆狀態為「已成交」的報價單，移至垃圾桶後將暫時不計入有效報表，但仍可從垃圾桶還原。`;
+          wonWarnEl.classList.remove("hidden");
+        } else {
+          wonWarnEl.textContent = "";
+          wonWarnEl.classList.add("hidden");
+        }
+      }
+
+      inputEl.value = "";
+      btnConfirm.disabled = true;
+
+      const syncConfirmBtn = () => {
+        btnConfirm.disabled = String(inputEl.value || "").trim() !== CLEAR_ALL_QUOTES_CONFIRM_PHRASE;
+      };
+
+      const cleanup = () => {
+        modal.classList.add("hidden");
+        inputEl.value = "";
+        btnConfirm.disabled = true;
+        inputEl.removeEventListener("input", syncConfirmBtn);
+        if (btnClose) btnClose.removeEventListener("click", onCancel);
+        if (btnCancel) btnCancel.removeEventListener("click", onCancel);
+        btnConfirm.removeEventListener("click", onConfirm);
+      };
+
+      const onCancel = () => { cleanup(); resolve(false); };
+      const onConfirm = () => {
+        if (String(inputEl.value || "").trim() !== CLEAR_ALL_QUOTES_CONFIRM_PHRASE) return;
+        cleanup();
+        resolve(true);
+      };
+
+      inputEl.addEventListener("input", syncConfirmBtn);
+      if (btnClose) btnClose.addEventListener("click", onCancel);
+      if (btnCancel) btnCancel.addEventListener("click", onCancel);
+      btnConfirm.addEventListener("click", onConfirm);
+
+      modal.classList.remove("hidden");
+      setTimeout(() => { try { inputEl.focus(); } catch (e) {} }, 60);
+    });
+  }
+
+  async function handleClearAllQuotesWithPhrase() {
+    if (isTrashViewActive) {
+      showAuthToast("目前位於垃圾桶檢視模式，無法執行清空操作");
+      return;
+    }
+
+    const activeSales = String(getActiveSalesName() || "").trim();
+    if (!activeSales) {
+      showAuthToast("尚未取得業務身分，請重新登入後再試");
+      return;
+    }
+
+    const btnClearAll = document.getElementById("btnClearAllQuotesP3");
+    if (btnClearAll) btnClearAll.disabled = true;
+
+    try {
+      const listResp = await fetch(`/api/quotations?sales_name=${encodeURIComponent(activeSales)}&include_deleted=false&limit=9999`);
+      if (!listResp.ok) throw new Error("讀取報價單清單失敗");
+      const allActive = await listResp.json();
+      const myActive = (Array.isArray(allActive) ? allActive : []).filter(q => {
+        if (!q || Number(q.is_deleted) === 1) return false;
+        const owner = String(q.sales_name || "").trim();
+        return !owner || owner === activeSales;
+      });
+
+      if (myActive.length === 0) {
+        showAuthToast("目前沒有可清空的有效報價單");
+        return;
+      }
+
+      const wonCount = myActive.filter(q =>
+        String(q.status || "").trim() === "已成交" || Number(q.is_won) === 1
+      ).length;
+
+      const confirmed = await promptClearAllQuotesModal({
+        salesName: activeSales,
+        totalCount: myActive.length,
+        wonCount
+      });
+      if (!confirmed) return;
+
+      if (btnClearAll) btnClearAll.textContent = "清空處理中...";
+      const resp = await fetch("/api/quotations/batch-soft-delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sales_name: activeSales,
+          confirm_phrase: CLEAR_ALL_QUOTES_CONFIRM_PHRASE
+        })
+      });
+      const resData = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(resData.detail || "批次移至垃圾桶失敗");
+      }
+
+      pendingDeleteQuoteNo = null;
+      pendingDeleteQuoteNos = [];
+      p3SelectedQuoteNos.clear();
+      p3SelectedQuoteObj = null;
+      showAuthToast(resData.message || `已將 ${resData.moved_count || 0} 筆報價單移至垃圾桶`, 4500);
+      loadQuotationHistory("", false);
+    } catch (err) {
+      showAuthToast(`清空失敗：${err.message}`);
+    } finally {
+      if (btnClearAll) {
+        btnClearAll.disabled = false;
+        btnClearAll.textContent = "清空所有資料";
+      }
+    }
+  }
 
   function splitQuoteNoAndRev(fullQuoteNo, revNum) {
     const raw = String(fullQuoteNo || "").trim();
@@ -35085,8 +35260,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-21）｜實作報價單版次比對、升級多版次並排矩陣與獨立 PDF 報告</span>
-        <span class="help-changelog-tag">最新版本・對標電腦版並支援 2～12 版多選比較</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-27）｜啟用報價清單「清空所有資料」二次確認字詞防護與單次批次軟刪除</span>
+        <span class="help-changelog-tag">最新版本・輸入確認字詞防誤觸與可還原垃圾桶</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>補齊「清空所有資料」實質功能</strong>：先前的「報價清單」右下角按鈕 <code>#btnClearAllQuotesP3</code> 僅顯示防誤刪提示而無實際動作；依使用者需求升級為「二次確認視窗＋手動輸入確認字詞」後，批次將本人全部有效報價單移至垃圾桶（可還原軟刪除）。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：新增 <code>#modalClearAllQuotesConfirm</code>（含 <code>#lblClearAllQuotesSummary</code>、<code>#lblClearAllQuotesWonWarn</code>、<code>#inputClearAllQuotesPhrase</code>、<code>#btnConfirmClearAllQuotes</code>，支援 <code>100dvh</code> 與 <code>16px</code> 輸入框字級）；更新靜態資源載入參數為 <code>20261227_v1_6_4</code>。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.6.4</code>；於內建引擎新增 <code>POST /api/quotations/batch-soft-delete</code>；新增 <code>promptClearAllQuotesModal</code> 與 <code>handleClearAllQuotesWithPhrase</code> 並接上 <code>#btnClearAllQuotesP3</code>。<br>
+          3. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.6.4</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>雙重確認字詞防誤觸</strong>：輸入框關閉自動填入（<code>autocomplete="off"</code>），須一字不差輸入「<code>清空所有報價單</code>」始解鎖確認按鈕，且於前端與內建 API 雙端重複驗證。<br>
+          2. <strong>跨業務隔離與已成交警示</strong>：強制僅操作目前登入業務本人儲存桶內未刪除之報價單；若包含「已成交」報價單，確認視窗將額外顯示醒目筆數警示。<br>
+          3. <strong>單次持久化與雲端同步</strong>：採用一次標記後執行單次 <code>persistLocalDelta</code> 與單次背景雲端同步，避免大量逐筆刪除導致排隊壅塞，且保留全部資料於垃圾桶供隨時還原。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 確認字詞常數集中於 <code>CLEAR_ALL_QUOTES_CONFIRM_PHRASE</code> 與內建 <code>POST /api/quotations/batch-soft-delete</code>，日後若調整字詞須兩處同步更新。<br>
+          2. 本次僅調整網頁版前端，未異動 Python 後端或 <code>cloud_backend/cloud_gateway.gs</code>，無須重新部署 Google Apps Script。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.6.3（2026-12-21）｜實作報價單版次比對、升級多版次並排矩陣與獨立 PDF 報告</span>
+        <span class="help-changelog-tag">歷史版本・對標電腦版並支援 2～12 版多選比較</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

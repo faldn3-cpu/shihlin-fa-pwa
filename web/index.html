@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261221_v1_6_3" />
+  <link rel="stylesheet" href="css/style.css?v=20261227_v1_6_4" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -3544,6 +3544,40 @@
         </div>
       </div>
 
+      <!-- 清空所有報價單二次確認與確認字詞輸入對話框 -->
+      <div id="modalClearAllQuotesConfirm" class="modal-overlay hidden">
+        <div class="fluent-dialog" style="max-width: 460px; max-height: calc(100dvh - 32px); overflow-y: auto; padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));">
+          <div class="dialog-header"
+            style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border-light); padding-bottom:10px;">
+            <h3 style="margin:0; font-size:1.05rem; font-weight:700; color:#dc2626;">清空所有報價單確認</h3>
+            <button type="button" id="btnCloseClearAllQuotesModal"
+              style="background:none; border:none; font-size:1.25rem; cursor:pointer; color:var(--text-secondary); padding:4px 8px;">&times;</button>
+          </div>
+          <div class="dialog-body" style="padding:16px 0; display:flex; flex-direction:column; gap:12px;">
+            <p id="lblClearAllQuotesSummary"
+              style="margin:0; font-size:0.95rem; line-height:1.6; color:var(--text-primary);">
+              即將把目前業務的全部有效報價單移至垃圾桶。
+            </p>
+            <div id="lblClearAllQuotesWonWarn" class="hidden"
+              style="font-size:0.86rem; line-height:1.55; color:#b45309; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.45); border-radius:6px; padding:8px 12px;">
+            </div>
+            <div style="font-size:0.85rem; line-height:1.55; color:var(--text-secondary);">
+              此操作不會永久刪除資料，移至垃圾桶後仍可至「檢視垃圾桶」還原。<br>
+              為避免誤觸，請在下方完整輸入確認字詞：<strong>清空所有報價單</strong>
+            </div>
+            <input type="text" id="inputClearAllQuotesPhrase" class="pyside-input"
+              style="width:100%; font-size:16px; padding:9px 12px; box-sizing:border-box;"
+              autocomplete="off" spellcheck="false" placeholder="請輸入：清空所有報價單" />
+          </div>
+          <div class="dialog-footer"
+            style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; border-top:1px solid var(--border-light); padding-top:12px;">
+            <button type="button" id="btnCancelClearAllQuotes" class="fluent-btn secondary">取消</button>
+            <button type="button" id="btnConfirmClearAllQuotes" class="fluent-btn danger"
+              style="background:#dc2626; color:#ffffff;" disabled>全部移至垃圾桶</button>
+          </div>
+        </div>
+      </div>
+
       <!-- 選擇比對版次對話框（支援多選 2～12 版，預設勾選最新兩版） -->
       <div id="modalSelectCompareRevs" class="modal-overlay hidden">
         <div class="fluent-dialog rev-select-dialog">
@@ -5834,13 +5868,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261221_v1_6_3"></script>
+  <script src="js/app.js?v=20261227_v1_6_4"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261221_v1_6_3')
+        navigator.serviceWorker.register('./sw.js?v=20261227_v1_6_4')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

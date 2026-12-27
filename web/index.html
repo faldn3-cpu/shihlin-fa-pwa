@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261227_v1_6_4" />
+  <link rel="stylesheet" href="css/style.css?v=20261227_v1_6_5" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -1048,7 +1048,7 @@
           <div id="p3TrashModeBanner" class="p3-trash-mode-banner hidden" role="status">
             <div class="p3-trash-banner-left">
               <span class="p3-trash-banner-tag">垃圾桶模式</span>
-              <span class="p3-trash-banner-desc">目前檢視已刪除的報價單（保留 30 天），勾選單據後可按左下角「還原」按鈕復原。</span>
+              <span class="p3-trash-banner-desc">目前檢視已刪除的報價單（依刪除日期由新到舊排序，滿 30 天將自動永久刪除），勾選單據後可按左下角「還原」按鈕復原。</span>
             </div>
             <button type="button" id="btnQuickExitTrashP3" class="p3-trash-quick-exit-btn">返回報價清單</button>
           </div>
@@ -5868,13 +5868,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261227_v1_6_4"></script>
+  <script src="js/app.js?v=20261227_v1_6_5"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261227_v1_6_4')
+        navigator.serviceWorker.register('./sw.js?v=20261227_v1_6_5')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);
@@ -5885,6 +5885,19 @@
       });
     }
   </script>
+  <!-- 新建報價單明細滑鼠右鍵功能選單 -->
+  <div id="quoteRowContextMenu" class="quote-row-ctx-menu hidden" role="menu">
+    <button type="button" class="quote-ctx-item" data-ctx-action="insert-above">在此列上方插入一列</button>
+    <button type="button" class="quote-ctx-item" data-ctx-action="insert-below">在此列下方插入一列</button>
+    <button type="button" class="quote-ctx-item" data-ctx-action="duplicate">複製此列明細</button>
+    <button type="button" class="quote-ctx-item" data-ctx-action="fill-down">向下填滿（同上列此欄）</button>
+    <button type="button" class="quote-ctx-item" data-ctx-action="insert-subtotal">插入方案小計列</button>
+    <div class="quote-ctx-divider"></div>
+    <button type="button" class="quote-ctx-item" data-ctx-action="undo">復原 (Ctrl+Z)</button>
+    <button type="button" class="quote-ctx-item" data-ctx-action="redo">重做 (Ctrl+Y)</button>
+    <div class="quote-ctx-divider"></div>
+    <button type="button" class="quote-ctx-item is-danger" data-ctx-action="delete">刪除此列</button>
+  </div>
   <div id="quotePrintSheet" aria-hidden="true"></div>
   <div id="dashPrintSheet" aria-hidden="true"></div>
   <div id="revDiffPrintSheet" aria-hidden="true"></div>

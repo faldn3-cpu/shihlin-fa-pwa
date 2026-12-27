@@ -18708,3 +18708,149 @@ html[data-theme="dark"] .rev-status-badge.same,
     font-weight: 700;
   }
 }
+
+/* ==========================================================================
+   v1.6.5 通用表格表頭點擊排序樣式與新建報價單滑鼠右鍵功能選單
+   ========================================================================== */
+th.sortable-th {
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.14s ease;
+}
+
+th.sortable-th:hover {
+  background-color: rgba(37, 99, 235, 0.1) !important;
+}
+
+html[data-theme="dark"] th.sortable-th:hover,
+[data-theme="dark"] th.sortable-th:hover {
+  background-color: rgba(96, 165, 250, 0.2) !important;
+}
+
+.sort-indicator {
+  display: inline-block;
+  margin-left: 4px;
+  font-size: 0.72em;
+  opacity: 0.45;
+  vertical-align: middle;
+}
+
+th.sortable-th.is-sorted-asc .sort-indicator,
+th.sortable-th.is-sorted-desc .sort-indicator {
+  opacity: 1;
+  color: #1d4ed8;
+}
+
+html[data-theme="dark"] th.sortable-th.is-sorted-asc .sort-indicator,
+[data-theme="dark"] th.sortable-th.is-sorted-asc .sort-indicator,
+html[data-theme="dark"] th.sortable-th.is-sorted-desc .sort-indicator,
+[data-theme="dark"] th.sortable-th.is-sorted-desc .sort-indicator {
+  color: #93c5fd;
+}
+
+.quote-trash-days-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: rgba(245, 158, 11, 0.15);
+  color: #b45309;
+  white-space: nowrap;
+}
+
+.quote-trash-days-badge.is-urgent {
+  background: rgba(220, 38, 38, 0.14);
+  color: #b91c1c;
+}
+
+html[data-theme="dark"] .quote-trash-days-badge,
+[data-theme="dark"] .quote-trash-days-badge {
+  background: rgba(245, 158, 11, 0.24);
+  color: #fde68a;
+}
+
+html[data-theme="dark"] .quote-trash-days-badge.is-urgent,
+[data-theme="dark"] .quote-trash-days-badge.is-urgent {
+  background: rgba(239, 68, 68, 0.26);
+  color: #fca5a5;
+}
+
+.quote-row-ctx-menu {
+  position: fixed;
+  z-index: 99999;
+  min-width: 190px;
+  padding: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border-light, #d1d5db);
+  background: var(--card-bg, #ffffff);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.quote-row-ctx-menu.hidden {
+  display: none !important;
+}
+
+.quote-ctx-item {
+  border: none;
+  background: transparent;
+  color: var(--text-primary, #1f2937);
+  text-align: left;
+  padding: 8px 12px;
+  border-radius: 5px;
+  font-size: 0.86rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.quote-ctx-item:hover:not(:disabled) {
+  background: rgba(37, 99, 235, 0.12);
+  color: #1d4ed8;
+}
+
+.quote-ctx-item:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.quote-ctx-item.is-danger {
+  color: #dc2626;
+}
+
+.quote-ctx-item.is-danger:hover:not(:disabled) {
+  background: rgba(220, 38, 38, 0.12);
+  color: #b91c1c;
+}
+
+.quote-ctx-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-light, #e5e7eb);
+}
+
+html[data-theme="dark"] .quote-row-ctx-menu,
+[data-theme="dark"] .quote-row-ctx-menu {
+  background: #2b2b2b;
+  border-color: #4b5563;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+html[data-theme="dark"] .quote-ctx-item,
+[data-theme="dark"] .quote-ctx-item {
+  color: #f8fafc;
+}
+
+html[data-theme="dark"] .quote-ctx-item:hover:not(:disabled),
+[data-theme="dark"] .quote-ctx-item:hover:not(:disabled) {
+  background: rgba(96, 165, 250, 0.22);
+  color: #93c5fd;
+}
+
+html[data-theme="dark"] .quote-ctx-item.is-danger,
+[data-theme="dark"] .quote-ctx-item.is-danger {
+  color: #fca5a5;
+}

@@ -1794,7 +1794,25 @@ function handleSyncSalesData(auth, req) {
     var incoming = req.payload || {};
     var reassignedQuotes = [];
 
-    // 1. 報價單經中央發號帳本防撞檢查後，採用 quote_no 唯一單號合併（保護 Append-Only 歷史版次）
+    // 1. 報價單經中央發號帳本防撞檢查後，採用 quote_no 唯一單號合併（並安全清理滿 30 天到期之垃圾桶單據）
+    var explicitDeletedQuotes = Array.isArray(req.explicit_deleted_quotes) ? req.explicit_deleted_quotes : [];
+    var expiredQuoteNoSet = {};
+    for (var dq = 0; dq < explicitDeletedQuotes.length; dq++) {
+      var delQNo = String(explicitDeletedQuotes[dq] || "").trim();
+      if (delQNo) expiredQuoteNoSet[delQNo] = true;
+    }
+    var isQuoteTrashExpired30Days = function(qObj) {
+      if (!qObj || Number(qObj.is_deleted) !== 1) return false;
+      var rawTs = String(qObj.deleted_at || "").trim();
+      if (!rawTs) return false;
+      var normalized = rawTs.indexOf("T") === -1 ? rawTs.replace(" ", "T") : rawTs;
+      var parsedMs = Date.parse(normalized);
+      if (!isFinite(parsedMs)) return false;
+      var nowMs = new Date().getTime();
+      if ((parsedMs - nowMs) > 86400000) return false;
+      return (nowMs - parsedMs) >= 30 * 86400000;
+    };
+
     if (Array.isArray(incoming.quotations)) {
       reassignedQuotes = ensureUniqueQuotesWithCentralLedger(
         folders.sharedFolder,
@@ -1805,11 +1823,22 @@ function handleSyncSalesData(auth, req) {
       var existingQuotes = Array.isArray(currentCloud.quotations) ? currentCloud.quotations : [];
       for (var i = 0; i < existingQuotes.length; i++) {
         var eq = existingQuotes[i];
-        if (eq && eq.quote_no) quoteMap[String(eq.quote_no)] = eq;
+        if (!eq || !eq.quote_no) continue;
+        var eqNo = String(eq.quote_no).trim();
+        // 僅在雲端仍標記為垃圾桶刪除狀態時才依到期名單移除，防止誤刪其他裝置已還原之單據
+        if (Number(eq.is_deleted) === 1 && (expiredQuoteNoSet[eqNo] || isQuoteTrashExpired30Days(eq))) {
+          continue;
+        }
+        quoteMap[eqNo] = eq;
       }
       for (var j = 0; j < incoming.quotations.length; j++) {
         var iq = incoming.quotations[j];
-        if (iq && iq.quote_no) quoteMap[String(iq.quote_no)] = iq;
+        if (!iq || !iq.quote_no) continue;
+        var iqNo = String(iq.quote_no).trim();
+        if (Number(iq.is_deleted) === 1 && (expiredQuoteNoSet[iqNo] || isQuoteTrashExpired30Days(iq))) {
+          continue;
+        }
+        quoteMap[iqNo] = iq;
       }
       var mergedQuotes = [];
       for (var qKey in quoteMap) {

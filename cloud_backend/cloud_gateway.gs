@@ -63,6 +63,8 @@ var SESSION_TOKEN_PREFIX = "sfsess1.";
 var SESSION_TOKEN_TTL_SECONDS = 28800; // 當日系統工作證最長效期（8 小時）
 var SESSION_SECRET_PROP_KEY = "SESSION_HMAC_SECRET";
 var PRODUCTS_VERSION_PROP_KEY = "PRODUCTS_MASTER_VERSION";
+var PRICE_SNAPSHOTS_FILE_NAME = "products_price_snapshots.json";
+var PRICE_SNAPSHOTS_VERSION_PROP_KEY = "PRODUCTS_PRICE_SNAPSHOTS_VERSION";
 
 /**
  * 供管理員首次部署前手動執行一次，觸發 Google 官方權限授權視窗
@@ -226,6 +228,18 @@ function doPost(e) {
 
     if (action === "admin_upload_products_master") {
       return handleAdminUploadProductsMaster(auth, req);
+    }
+
+    if (action === "get_price_snapshots") {
+      return handleGetPriceSnapshots(auth, req);
+    }
+
+    if (action === "admin_archive_price_snapshot") {
+      return handleAdminArchivePriceSnapshot(auth, req);
+    }
+
+    if (action === "admin_delete_price_snapshot") {
+      return handleAdminDeletePriceSnapshot(auth, req);
     }
 
     if (action === "admin_upload_forecast_base") {
@@ -555,6 +569,60 @@ function getProductsMasterVersion_(sharedFolder, forceRefresh) {
     }
   } catch (e) {}
   return ver;
+}
+
+/**
+ * 取得歷年牌價年度快照檔版本碼（僅檢查時間與大小）
+ */
+function getPriceSnapshotsVersion_(sharedFolder, forceRefresh) {
+  var cache = CacheService.getScriptCache();
+  if (!forceRefresh) {
+    var cachedVer = cache.get("price_snapshots_ver");
+    if (cachedVer) {
+      return cachedVer === "__NONE__" ? "" : cachedVer;
+    }
+  }
+  var files = sharedFolder.getFilesByName(PRICE_SNAPSHOTS_FILE_NAME);
+  var ver = "";
+  if (files.hasNext()) {
+    var f = files.next();
+    ver = "ps_" + String(f.getLastUpdated().getTime()) + "_" + String(f.getSize());
+  }
+  try {
+    cache.put("price_snapshots_ver", ver ? ver : "__NONE__", 300);
+    if (ver) {
+      PropertiesService.getScriptProperties().setProperty(PRICE_SNAPSHOTS_VERSION_PROP_KEY, ver);
+    }
+  } catch (e) {}
+  return ver;
+}
+
+/**
+ * 將產品陣列壓縮為精簡年度快照對照表：{ "MODEL_NO": [list_price, dealer_price] }
+ */
+function buildSlimPriceSnapshotItems_(productsArr) {
+  var items = {};
+  var count = 0;
+  var arr = Array.isArray(productsArr) ? productsArr : [];
+  for (var i = 0; i < arr.length; i++) {
+    var p = arr[i];
+    if (!p) continue;
+    var model = String(p.model_no || "").trim().toUpperCase();
+    if (!model) continue;
+    var lp = Number(p.list_price) || 0;
+    var dp = Number(p.dealer_price) || 0;
+    if (lp <= 0 && dp <= 0) continue;
+    items[model] = [Math.round(lp), Math.round(dp)];
+    count++;
+  }
+  return { items: items, count: count };
+}
+
+function normalizeSnapshotYear_(rawYear) {
+  var y = String(rawYear || "").replace(/[^0-9]/g, "").slice(0, 4);
+  var yn = parseInt(y, 10);
+  if (!y || isNaN(yn) || yn < 2000 || yn > 2100) return "";
+  return String(yn);
 }
 
 /**
@@ -1118,6 +1186,7 @@ function createEmptySalesBucket(salesName) {
     quotations: [],
     drafts: [],
     special_products: [],
+    personal_price_history: {},
     daily_reports: [],
     opportunities: [],
     deals: [],
@@ -2067,6 +2136,40 @@ function handleSyncSalesData(auth, req) {
       }
     }
 
+    if (incoming.personal_price_history && typeof incoming.personal_price_history === "object" && !Array.isArray(incoming.personal_price_history)) {
+      var prevHist = (currentCloud.personal_price_history && typeof currentCloud.personal_price_history === "object" && !Array.isArray(currentCloud.personal_price_history))
+        ? Object.assign({}, currentCloud.personal_price_history)
+        : {};
+      var incomingHistKeys = Object.keys(incoming.personal_price_history);
+      for (var hk = 0; hk < incomingHistKeys.length; hk++) {
+        var mKey = String(incomingHistKeys[hk] || "").trim().toUpperCase();
+        if (!mKey) continue;
+        var incArr = incoming.personal_price_history[incomingHistKeys[hk]];
+        if (!Array.isArray(incArr) || incArr.length === 0) continue;
+        var oldArr = Array.isArray(prevHist[mKey]) ? prevHist[mKey].slice() : [];
+        var seenYears = {};
+        for (var oy = 0; oy < oldArr.length; oy++) {
+          if (oldArr[oy] && oldArr[oy].year) seenYears[String(oldArr[oy].year)] = oy;
+        }
+        for (var iy = 0; iy < incArr.length; iy++) {
+          var rec = incArr[iy];
+          if (!rec || !rec.year) continue;
+          var ry = String(rec.year);
+          if (seenYears[ry] === undefined) {
+            oldArr.push({
+              year: ry,
+              list_price: Number(rec.list_price) || 0,
+              dealer_price: Number(rec.dealer_price) || 0,
+              updated_at: String(rec.updated_at || new Date().toISOString())
+            });
+            seenYears[ry] = oldArr.length - 1;
+          }
+        }
+        prevHist[mKey] = oldArr;
+      }
+      currentCloud.personal_price_history = prevHist;
+    }
+
     if (targetSales === auth.salesName && incoming.quotation_prefs && typeof incoming.quotation_prefs === "object") {
       var prefKeys = [
         "supplier_info",
@@ -2303,9 +2406,44 @@ function handleAdminUploadProductsMaster(auth, req) {
   try {
     var folders = ensureCloudFolderStructure();
     var nowIso = new Date().toISOString();
+    var priceYear = normalizeSnapshotYear_(req.price_year || new Date().getFullYear());
+    var archivedPrevYear = "";
+
+    // 若管理員要求覆蓋前先自動封存現行版本，先寫入歷年牌價快照檔
+    if (req.archive_previous_year) {
+      var prevYearNorm = normalizeSnapshotYear_(req.archive_previous_year);
+      if (prevYearNorm) {
+        var existingMaster = readJsonFileInFolder(folders.sharedFolder, "products_master.json", null);
+        if (existingMaster && Array.isArray(existingMaster.products) && existingMaster.products.length > 0) {
+          var snapStorePrev = readJsonFileInFolder(folders.sharedFolder, PRICE_SNAPSHOTS_FILE_NAME, {
+            current_year: prevYearNorm,
+            updated_at: nowIso,
+            snapshots: {}
+          });
+          if (!snapStorePrev.snapshots || typeof snapStorePrev.snapshots !== "object") snapStorePrev.snapshots = {};
+          var slimPrev = buildSlimPriceSnapshotItems_(existingMaster.products);
+          snapStorePrev.snapshots[prevYearNorm] = {
+            year: prevYearNorm,
+            label: prevYearNorm + "年度牌價",
+            updated_at: nowIso,
+            updated_by: auth.email,
+            count: slimPrev.count,
+            items: slimPrev.items
+          };
+          snapStorePrev.updated_at = nowIso;
+          if (priceYear) snapStorePrev.current_year = priceYear;
+          writeJsonFileInFolder(folders.sharedFolder, PRICE_SNAPSHOTS_FILE_NAME, snapStorePrev);
+          CacheService.getScriptCache().remove("price_snapshots_ver");
+          getPriceSnapshotsVersion_(folders.sharedFolder, true);
+          archivedPrevYear = prevYearNorm;
+        }
+      }
+    }
+
     writeJsonFileInFolder(folders.sharedFolder, "products_master.json", {
       updated_at: nowIso,
       updated_by: auth.email,
+      price_year: priceYear,
       count: products.length,
       products: products
     });
@@ -2315,9 +2453,198 @@ function handleAdminUploadProductsMaster(auth, req) {
       status: "ok",
       root_folder: folders.rootName,
       product_count: products.length,
+      price_year: priceYear,
+      archived_previous_year: archivedPrevYear,
       products_version: refreshedProdVer,
       updated_at: nowIso,
-      msg: "已將公司發行牌價表（共 " + products.length + " 筆）同步寫入正式雲端資料庫。"
+      msg: "已將公司發行牌價表（共 " + products.length + " 筆）同步寫入正式雲端資料庫。" + (archivedPrevYear ? "（已自動封存 " + archivedPrevYear + " 年度牌價）" : "")
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 所有已登入人員可讀取：歷年公司發行牌價年度快照（供年度漲跌對比與報價提醒）
+ */
+function handleGetPriceSnapshots(auth, req) {
+  var folders = ensureCloudFolderStructure();
+  var ver = getPriceSnapshotsVersion_(folders.sharedFolder, false);
+  var knownVer = String(req.known_version || "").trim();
+  if (ver && knownVer && knownVer === ver) {
+    return createJsonOutput({
+      status: "ok",
+      unchanged: true,
+      version: ver
+    });
+  }
+  var snapStore = readJsonFileInFolder(folders.sharedFolder, PRICE_SNAPSHOTS_FILE_NAME, {
+    current_year: "",
+    updated_at: "",
+    snapshots: {}
+  });
+  return createJsonOutput({
+    status: "ok",
+    unchanged: false,
+    version: ver,
+    current_year: String(snapStore.current_year || ""),
+    updated_at: String(snapStore.updated_at || ""),
+    snapshots: (snapStore.snapshots && typeof snapStore.snapshots === "object") ? snapStore.snapshots : {}
+  });
+}
+
+/**
+ * 管理員專用：封存現行或指定補匯入之歷年公司發行牌價年度快照
+ */
+function handleAdminArchivePriceSnapshot(auth, req) {
+  if (auth.role !== "admin") {
+    return createJsonOutput({
+      status: "error",
+      code: 403,
+      msg: "[權限不足] 僅限系統管理員可封存或補匯入歷年牌價表。"
+    });
+  }
+  var year = normalizeSnapshotYear_(req.year);
+  if (!year) {
+    return createJsonOutput({
+      status: "error",
+      code: 400,
+      msg: "[資料防呆] 請輸入有效的四位數西元年度（例如 2026）。"
+    });
+  }
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    return createJsonOutput({
+      status: "error",
+      code: 429,
+      msg: "[系統忙碌] 雲端鎖定排隊中，請稍候再試。"
+    });
+  }
+  try {
+    var folders = ensureCloudFolderStructure();
+    var nowIso = new Date().toISOString();
+    var snapStore = readJsonFileInFolder(folders.sharedFolder, PRICE_SNAPSHOTS_FILE_NAME, {
+      current_year: "",
+      updated_at: nowIso,
+      snapshots: {}
+    });
+    if (!snapStore.snapshots || typeof snapStore.snapshots !== "object") snapStore.snapshots = {};
+
+    var itemsObj = {};
+    var count = 0;
+    if (req.items && typeof req.items === "object" && !Array.isArray(req.items)) {
+      var rawKeys = Object.keys(req.items);
+      for (var i = 0; i < rawKeys.length; i++) {
+        var mk = String(rawKeys[i] || "").trim().toUpperCase();
+        var pair = req.items[rawKeys[i]];
+        if (!mk || !Array.isArray(pair) || pair.length < 2) continue;
+        var lp = Math.round(Number(pair[0]) || 0);
+        var dp = Math.round(Number(pair[1]) || 0);
+        if (lp <= 0 && dp <= 0) continue;
+        itemsObj[mk] = [lp, dp];
+        count++;
+      }
+    } else if (Array.isArray(req.products) && req.products.length > 0) {
+      var slim = buildSlimPriceSnapshotItems_(req.products);
+      itemsObj = slim.items;
+      count = slim.count;
+    } else {
+      var master = readJsonFileInFolder(folders.sharedFolder, "products_master.json", null);
+      if (!master || !Array.isArray(master.products) || master.products.length === 0) {
+        return createJsonOutput({
+          status: "error",
+          code: 400,
+          msg: "[資料防呆] 雲端目前沒有可封存的公司發行牌價表。"
+        });
+      }
+      var slimMaster = buildSlimPriceSnapshotItems_(master.products);
+      itemsObj = slimMaster.items;
+      count = slimMaster.count;
+    }
+
+    if (count === 0) {
+      return createJsonOutput({
+        status: "error",
+        code: 400,
+        msg: "[資料防呆] 無有效的牌價或經銷價資料可供封存。"
+      });
+    }
+
+    snapStore.snapshots[year] = {
+      year: year,
+      label: String(req.label || (year + "年度牌價")).trim(),
+      updated_at: nowIso,
+      updated_by: auth.email,
+      count: count,
+      items: itemsObj
+    };
+    snapStore.updated_at = nowIso;
+    if (req.set_as_current_year) {
+      snapStore.current_year = year;
+    }
+    writeJsonFileInFolder(folders.sharedFolder, PRICE_SNAPSHOTS_FILE_NAME, snapStore);
+    CacheService.getScriptCache().remove("price_snapshots_ver");
+    var refreshedVer = getPriceSnapshotsVersion_(folders.sharedFolder, true);
+    return createJsonOutput({
+      status: "ok",
+      year: year,
+      count: count,
+      version: refreshedVer,
+      updated_at: nowIso,
+      msg: "已封存 " + year + " 年度公司牌價快照（共 " + count + " 筆）。"
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 管理員專用：刪除指定年度之公司牌價快照
+ */
+function handleAdminDeletePriceSnapshot(auth, req) {
+  if (auth.role !== "admin") {
+    return createJsonOutput({
+      status: "error",
+      code: 403,
+      msg: "[權限不足] 僅限系統管理員可刪除歷年牌價快照。"
+    });
+  }
+  var year = normalizeSnapshotYear_(req.year);
+  if (!year) {
+    return createJsonOutput({
+      status: "error",
+      code: 400,
+      msg: "[資料防呆] 無效的年度參數。"
+    });
+  }
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    return createJsonOutput({
+      status: "error",
+      code: 429,
+      msg: "[系統忙碌] 雲端鎖定排隊中，請稍候再試。"
+    });
+  }
+  try {
+    var folders = ensureCloudFolderStructure();
+    var nowIso = new Date().toISOString();
+    var snapStore = readJsonFileInFolder(folders.sharedFolder, PRICE_SNAPSHOTS_FILE_NAME, {
+      current_year: "",
+      updated_at: nowIso,
+      snapshots: {}
+    });
+    if (snapStore.snapshots && Object.prototype.hasOwnProperty.call(snapStore.snapshots, year)) {
+      delete snapStore.snapshots[year];
+      snapStore.updated_at = nowIso;
+      writeJsonFileInFolder(folders.sharedFolder, PRICE_SNAPSHOTS_FILE_NAME, snapStore);
+      CacheService.getScriptCache().remove("price_snapshots_ver");
+    }
+    var refreshedVer = getPriceSnapshotsVersion_(folders.sharedFolder, true);
+    return createJsonOutput({
+      status: "ok",
+      year: year,
+      version: refreshedVer,
+      msg: "已刪除 " + year + " 年度牌價快照。"
     });
   } finally {
     lock.releaseLock();

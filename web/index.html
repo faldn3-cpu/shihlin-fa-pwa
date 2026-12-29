@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261227_v1_6_8" />
+  <link rel="stylesheet" href="css/style.css?v=20261229_v1_7_0" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -1295,6 +1295,9 @@
               <input type="text" id="inputAnalysisModel" class="pyside-input" placeholder="請輸入產品名稱關鍵字..."
                 style="flex:1;">
               <input type="text" id="inputAnalysisCustomer" class="pyside-input hidden" placeholder="客戶名稱篩選">
+              <select id="selAnalysisYear" class="pyside-input p5-year-select" title="篩選報價年度">
+                <option value="">全部年度</option>
+              </select>
               <button type="button" id="btnRunPriceAnalysis" class="btn-pyside-blue"
                 style="width:100px; height:36px;">搜尋</button>
               <div id="analysisCurrentFocusBadge" class="pyside-p5-focus-badge">目前尚未選擇項目</div>
@@ -1313,7 +1316,7 @@
                     <th class="resizable-th" style="width:70px;">取單數<span class="col-resizer"></span></th>
                     <th class="resizable-th" style="width:100px;">成交單價<span class="col-resizer"></span></th>
                     <th class="resizable-th" style="width:95px;">歷史折數(%)<span class="col-resizer"></span></th>
-                    <th class="resizable-th" style="width:100px;">26年經銷價<span class="col-resizer"></span></th>
+                    <th class="resizable-th" id="thAnalysisCurrentDealerPrice" style="width:105px;">當年度經銷價<span class="col-resizer"></span></th>
                     <th class="resizable-th" style="width:95px;">換算折數(%)<span class="col-resizer"></span></th>
                     <th class="resizable-th" style="width:90px;">差異金額<span class="col-resizer"></span></th>
                     <th class="resizable-th" style="width:85px;">價差率(%)<span class="col-resizer"></span></th>
@@ -1400,12 +1403,23 @@
           </fieldset>
 
           <div class="pyside-p7-left-pane" style="flex:1; gap:10px;">
-            <div class="pyside-p7-search-row">
+            <div class="pyside-p7-search-row p7-search-compare-row">
               <label for="inputQuoteProdMgmtSearch" class="pyside-p3-label">搜尋:</label>
               <input type="text" id="inputQuoteProdMgmtSearch" class="pyside-input"
-                placeholder="搜尋個人牌價表與公司發行牌價表（型號或規格）..." style="flex:1;">
+                placeholder="搜尋個人牌價表與公司發行牌價表（型號或規格）..." style="flex:1; min-width:160px;">
+              <select id="selP7CompareYear" class="pyside-input p7-compare-select" title="選擇要對比的歷年牌價年度">
+                <option value="">不對比歷年</option>
+              </select>
+              <select id="selP7CompareFilter" class="pyside-input p7-compare-select hidden" title="依價格漲跌狀態篩選">
+                <option value="all">全部項目</option>
+                <option value="up">漲價項目</option>
+                <option value="down">降價項目</option>
+                <option value="same">價格不變</option>
+                <option value="new">歷年無資料</option>
+              </select>
               <button type="button" id="btnQuoteProdMgmtSearch" class="btn-pyside-outline hidden">搜尋</button>
             </div>
+            <div id="p7CompareSummaryBar" class="p7-compare-summary-bar hidden"></div>
 
             <!-- 上方獨立表格區塊：個人牌價表（含停用區與獨立高度拉桿） -->
             <div class="p7-personal-table-section">
@@ -1428,6 +1442,8 @@
                       <th class="resizable-th" style="width:220px;">產品型號<span class="col-resizer"></span></th>
                       <th class="resizable-th" style="width:105px;">牌價<span class="col-resizer"></span></th>
                       <th class="resizable-th" style="width:105px;">經銷價<span class="col-resizer"></span></th>
+                      <th class="resizable-th hidden" id="thP7PersonalCmpPrice" style="width:110px;">歷年經銷價<span class="col-resizer"></span></th>
+                      <th class="resizable-th hidden" id="thP7PersonalCmpDiff" style="width:115px;">漲跌幅<span class="col-resizer"></span></th>
                       <th class="resizable-th" id="thProdMgmtSpecOrDate" style="width:300px;">規格<span
                           class="col-resizer"></span></th>
                       <th class="resizable-th" id="thProdMgmtMtoOrDays" style="width:105px;">訂購品<span
@@ -1471,6 +1487,8 @@
                       <th class="resizable-th" style="width:220px;">產品型號<span class="col-resizer"></span></th>
                       <th class="resizable-th" style="width:105px;">牌價<span class="col-resizer"></span></th>
                       <th class="resizable-th" style="width:105px;">經銷價<span class="col-resizer"></span></th>
+                      <th class="resizable-th hidden" id="thP7StdCmpPrice" style="width:110px;">歷年經銷價<span class="col-resizer"></span></th>
+                      <th class="resizable-th hidden" id="thP7StdCmpDiff" style="width:115px;">漲跌幅<span class="col-resizer"></span></th>
                       <th class="resizable-th" style="width:300px;">規格<span class="col-resizer"></span></th>
                       <th class="resizable-th" style="width:105px;">訂購品<span class="col-resizer"></span></th>
                     </tr>
@@ -2865,10 +2883,19 @@
 
           <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
             <input type="file" id="inputAdminStdProdExcelFile" accept=".xlsx,.xls,.csv" style="display:none;" />
+            <input type="file" id="inputAdminSnapshotExcelFile" accept=".xlsx,.xls,.csv" style="display:none;" />
             <button type="button" id="btnAdminImportStdProducts" class="fluent-btn primary">匯入公司發行牌價表 (Excel)</button>
+            <button type="button" id="btnAdminArchiveCurrentPrices" class="fluent-btn">封存現行牌價為年度基準</button>
+            <button type="button" id="btnAdminImportSnapshotExcel" class="fluent-btn">補匯入歷年牌價 (Excel)</button>
           </div>
           <div id="adminStdProductsStatusBanner" class="cloud-gateway-status-box" style="margin-top: 12px;">
             支援標準牌價表 Excel 欄位：規格(型號)、牌價、經銷價、說明、訂購品(V)。匯入後將即時同步至正式雲端資料庫，供全體業務共用。
+          </div>
+          <div class="admin-snapshots-panel">
+            <div class="admin-snapshots-header">已封存歷年牌價年度</div>
+            <div id="adminPriceSnapshotsList" class="admin-snapshots-list">
+              <div class="admin-snapshots-empty">尚未封存任何年度牌價快照。換發新年度牌價前，建議先點擊「封存現行牌價為年度基準」。</div>
+            </div>
           </div>
         </div>
 
@@ -3456,9 +3483,21 @@
               style="background:none; border:none; font-size:1.2rem; cursor:pointer; color:var(--text-secondary);">&times;</button>
           </div>
           <div class="dialog-body" style="padding:14px 0;">
-            <p id="lblConfirmStdProdMsg" style="margin:0; font-size:0.92rem; line-height:1.6; color:var(--text-primary);">
+            <p id="lblConfirmStdProdMsg" style="margin:0 0 12px 0; font-size:0.92rem; line-height:1.6; color:var(--text-primary);">
               確定覆寫更新全公司共用發行牌價表嗎？
             </p>
+            <div class="std-prod-year-options">
+              <label class="std-prod-year-field">
+                <span>本次匯入牌價年度</span>
+                <input type="number" id="inputConfirmStdProdYear" class="form-control" min="2000" max="2100" step="1" />
+              </label>
+              <label class="std-prod-archive-check">
+                <input type="checkbox" id="chkConfirmStdProdAutoArchive" checked />
+                <span>覆蓋前先將目前舊牌價封存為</span>
+                <input type="number" id="inputConfirmStdProdPrevYear" class="form-control std-prev-year-input" min="2000" max="2100" step="1" />
+                <span>年度基準</span>
+              </label>
+            </div>
           </div>
           <div class="dialog-footer"
             style="display:flex; justify-content:flex-end; gap:8px; border-top:1px solid var(--border-light); padding-top:12px;">
@@ -5867,14 +5906,56 @@
     </div>
   </div>
 
+  <!-- 新建報價單：不跳頁浮動歷年比價視窗 -->
+  <div id="modalQuickPriceCompare" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="qpcModalTitle">
+    <div class="fluent-dialog qpc-dialog">
+      <div class="dialog-header qpc-header">
+        <div>
+          <h3 id="qpcModalTitle" class="qpc-title">歷年價格與牌價對比</h3>
+          <div id="qpcModalSubtitle" class="qpc-subtitle">-</div>
+        </div>
+        <div class="qpc-header-actions">
+          <button type="button" id="btnQpcOpenFullTab" class="fluent-btn">開啟完整歷史單價分頁</button>
+          <button type="button" id="btnCloseQpcModal" class="qpc-close-btn" aria-label="關閉">&times;</button>
+        </div>
+      </div>
+      <div id="qpcModalBody" class="qpc-body"></div>
+      <div class="dialog-footer qpc-footer">
+        <span id="qpcFooterNote" class="qpc-footer-note">僅顯示您帳號權限內的報價與個人牌價紀錄</span>
+        <button type="button" id="btnQpcCloseBottom" class="fluent-btn primary">關閉</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 管理員：封存現行或補匯入歷年牌價年度對話框 -->
+  <div id="modalArchivePriceSnapshot" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="fluent-dialog" style="max-width:440px;">
+      <div class="dialog-header" style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border-light); padding-bottom:10px;">
+        <h3 id="lblArchiveSnapTitle" style="margin:0; font-size:1.02rem; font-weight:700; color:var(--text-primary);">封存牌價年度基準</h3>
+        <button type="button" id="btnCloseArchiveSnapModal" style="background:none; border:none; font-size:1.25rem; cursor:pointer; color:var(--text-secondary);">&times;</button>
+      </div>
+      <div class="dialog-body" style="padding:14px 0; display:flex; flex-direction:column; gap:10px;">
+        <p id="lblArchiveSnapDesc" style="margin:0; font-size:0.9rem; line-height:1.55; color:var(--text-secondary);"></p>
+        <label style="display:flex; flex-direction:column; gap:6px; font-size:0.9rem; font-weight:600; color:var(--text-primary);">
+          <span>西元年度（例如 2026）</span>
+          <input type="number" id="inputArchiveSnapYear" class="form-control" min="2000" max="2100" step="1" />
+        </label>
+      </div>
+      <div class="dialog-footer" style="display:flex; justify-content:flex-end; gap:8px; border-top:1px solid var(--border-light); padding-top:12px;">
+        <button type="button" id="btnCancelArchiveSnap" class="fluent-btn secondary">取消</button>
+        <button type="button" id="btnConfirmArchiveSnap" class="fluent-btn primary">確認封存</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261227_v1_6_8"></script>
+  <script src="js/app.js?v=20261229_v1_7_0"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261227_v1_6_8')
+        navigator.serviceWorker.register('./sw.js?v=20261229_v1_7_0')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

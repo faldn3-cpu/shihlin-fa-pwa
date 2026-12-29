@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.6.8";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-27 21:58:00";
-  const SYSTEM_APP_RELEASE_NOTES = "移除重複衝突的復原與右鍵選單程式碼，統一接回既有 40 步 Excel 復原引擎（含步數提示與工具列按鈕復原），確保連續 Ctrl+Z / Ctrl+Y 順暢復原";
+  const SYSTEM_APP_VERSION = "v1.7.0";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-29 18:10:00";
+  const SYSTEM_APP_RELEASE_NOTES = "新增歷年牌價年度封存與價格對比模組：管理員可封存現行／補匯入歷年牌價並在換年匯入前自動備份；產品與牌價頁支援跨年度漲跌幅對比與篩選；新建報價單新增不跳頁浮動比價視窗、維持毛利建議價一鍵套用與橫幅異動提醒；歷史單價分頁改以當年度最新經銷價精準重算折數並新增年度篩選與雙基準走勢圖";
 
   /**
    * 全站共用 iOS Safari 相容時間解析：將空白分隔之 "YYYY-MM-DD HH:mm:ss" 轉為標準 "T" 格式後解析
@@ -223,6 +223,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const IDB_STORE_NAME = "pwa_delta_store";
   const IDB_KEY = "centralized_delta_v1";
   const IDB_INVENTORY_KEY = "inventory_snapshot_v1";
+  const IDB_PRICE_SNAPSHOTS_KEY = "price_snapshots_v1";
+  const PRICE_SNAPSHOTS_VER_LS_KEY = "shihlin_price_snapshots_version";
 
   function openShihlinIdb() {
     return new Promise((resolve) => {
@@ -597,6 +599,9 @@ document.addEventListener("DOMContentLoaded", () => {
         quotations_by_sales: {},
         drafts_by_sales: {},
         special_products_by_sales: {},
+        personal_price_history_by_sales: {},
+        price_snapshots: {},
+        price_snapshots_meta: { current_year: String(new Date().getFullYear()), updated_at: "", version: "" },
         daily_reports_by_sales: {},
         opportunities_by_sales: {},
         deals_by_sales: {},
@@ -666,6 +671,8 @@ document.addEventListener("DOMContentLoaded", () => {
           quotations_by_sales: deltaQuotations,
           drafts_by_sales: store.drafts_by_sales || {},
           special_products_by_sales: store.special_products_by_sales || {},
+          personal_price_history_by_sales: store.personal_price_history_by_sales || {},
+          price_snapshots_meta: store.price_snapshots_meta || { current_year: String(new Date().getFullYear()), updated_at: "", version: "" },
           daily_reports_by_sales: store.daily_reports_by_sales || {},
           opportunities_by_sales: store.opportunities_by_sales || {},
           deals_by_sales: store.deals_by_sales || {},
@@ -708,6 +715,375 @@ document.addEventListener("DOMContentLoaded", () => {
       } catch (err) {
         console.warn("[內建資料庫] 寫入瀏覽器本機儲存空間失敗:", err);
       }
+    }
+
+    // ========================================================================
+    // 歷年牌價年度快照與價格對比核心函式 (v1.7.0)
+    // ========================================================================
+    function normalizePriceSnapYear(rawYear) {
+      const y = String(rawYear || "").replace(/[^0-9]/g, "").slice(0, 4);
+      const yn = parseInt(y, 10);
+      if (!y || Number.isNaN(yn) || yn < 2000 || yn > 2100) return "";
+      return String(yn);
+    }
+
+    function getActiveCatalogYear(store) {
+      const metaY = normalizePriceSnapYear(store?.price_snapshots_meta?.current_year);
+      return metaY || String(new Date().getFullYear());
+    }
+
+    function buildSlimPriceSnapshotItems(productsArr) {
+      const items = {};
+      let count = 0;
+      const arr = Array.isArray(productsArr) ? productsArr : [];
+      for (let i = 0; i < arr.length; i += 1) {
+        const p = arr[i];
+        if (!p) continue;
+        const model = String(p.model_no || "").trim().toUpperCase();
+        if (!model) continue;
+        const lp = Number(p.list_price) || 0;
+        const dp = Number(p.dealer_price) || 0;
+        if (lp <= 0 && dp <= 0) continue;
+        items[model] = [Math.round(lp), Math.round(dp)];
+        count += 1;
+      }
+      return { items, count };
+    }
+
+    function buildSlimPriceSnapshotFromRows(rows) {
+      const items = {};
+      let count = 0;
+      const rowList = Array.isArray(rows) ? rows : [];
+      let headerIdxMap = null;
+      for (let idx = 0; idx < rowList.length; idx += 1) {
+        const row = rowList[idx];
+        let modelNo = "", lp = 0, dp = 0;
+        if (Array.isArray(row)) {
+          const cells = row.map(cleanBatchCell);
+          const compact = cells.map(c => c.replace(/\s+/g, ""));
+          if (idx === 0 && compact.some(c => ["規格(型號)", "規格", "型號", "牌價", "經銷價", "NO."].includes(c))) {
+            headerIdxMap = {};
+            compact.forEach((c, ci) => { if (c) headerIdxMap[c.toUpperCase()] = ci; });
+            continue;
+          }
+          const pick = (...names) => {
+            if (!headerIdxMap) return "";
+            for (const n of names) {
+              const pos = headerIdxMap[n.toUpperCase()];
+              if (pos !== undefined && pos < cells.length) return cells[pos];
+            }
+            return "";
+          };
+          modelNo = headerIdxMap ? pick("規格(型號)", "型號", "規格", "MODEL_NO") : (cells[1] || "");
+          lp = parseBatchNum(headerIdxMap ? pick("牌價", "LIST_PRICE") : (cells[2] || 0));
+          dp = parseBatchNum(headerIdxMap ? pick("經銷價", "DEALER_PRICE") : (cells[3] || 0));
+        } else if (row && typeof row === "object") {
+          const cleanObj = {};
+          Object.keys(row).forEach(k => { cleanObj[String(k).replace(/\s+/g, "")] = row[k]; });
+          modelNo = cleanBatchCell(cleanObj["規格(型號)"] || cleanObj["型號"] || cleanObj["規格"] || cleanObj.model_no);
+          lp = parseBatchNum(cleanObj["牌價"] || cleanObj.list_price);
+          dp = parseBatchNum(cleanObj["經銷價"] || cleanObj.dealer_price);
+        }
+        const key = String(modelNo || "").trim().toUpperCase();
+        if (!key || (lp <= 0 && dp <= 0)) continue;
+        items[key] = [Math.round(lp || (dp > 0 ? dp * 2 : 0)), Math.round(dp)];
+        count += 1;
+      }
+      return { items, count };
+    }
+
+    function persistPriceSnapshotsIdb(store) {
+      try {
+        if (!store.price_snapshots || typeof store.price_snapshots !== "object") store.price_snapshots = {};
+        if (!store.price_snapshots_meta || typeof store.price_snapshots_meta !== "object") {
+          store.price_snapshots_meta = { current_year: String(new Date().getFullYear()), updated_at: "", version: "" };
+        }
+        saveToShihlinIdb(IDB_PRICE_SNAPSHOTS_KEY, {
+          meta: store.price_snapshots_meta,
+          snapshots: store.price_snapshots
+        }).catch(() => {});
+        if (store.price_snapshots_meta.version) {
+          try { localStorage.setItem(PRICE_SNAPSHOTS_VER_LS_KEY, store.price_snapshots_meta.version); } catch (e) {}
+        }
+      } catch (e) {
+        console.warn("[內建資料庫] 儲存歷年牌價快照失敗:", e);
+      }
+    }
+
+    function listPriceSnapshotMeta(store) {
+      const snaps = (store && store.price_snapshots && typeof store.price_snapshots === "object") ? store.price_snapshots : {};
+      return Object.keys(snaps)
+        .filter(y => normalizePriceSnapYear(y) && snaps[y] && typeof snaps[y] === "object")
+        .sort((a, b) => Number(b) - Number(a))
+        .map(y => ({
+          year: y,
+          label: String(snaps[y].label || `${y}年度牌價`),
+          count: Number(snaps[y].count || Object.keys(snaps[y].items || {}).length || 0),
+          updated_at: String(snaps[y].updated_at || ""),
+          updated_by: String(snaps[y].updated_by || "")
+        }));
+    }
+
+    function ensurePersonalPriceHistBucket(store, salesName) {
+      if (!store.personal_price_history_by_sales || typeof store.personal_price_history_by_sales !== "object") {
+        store.personal_price_history_by_sales = {};
+      }
+      const s = normalizeSales(salesName);
+      if (!store.personal_price_history_by_sales[s] || typeof store.personal_price_history_by_sales[s] !== "object") {
+        store.personal_price_history_by_sales[s] = {};
+      }
+      return store.personal_price_history_by_sales[s];
+    }
+
+    function recordPersonalPriceHistoryBeforeEdit(store, salesName, modelNo, oldListPrice, oldDealerPrice, newListPrice, newDealerPrice) {
+      const oldLp = Math.round(Number(oldListPrice) || 0);
+      const oldDp = Math.round(Number(oldDealerPrice) || 0);
+      const newLp = Math.round(Number(newListPrice) || 0);
+      const newDp = Math.round(Number(newDealerPrice) || 0);
+      if (oldDp <= 0 && oldLp <= 0) return;
+      if (oldDp === newDp && oldLp === newLp) return;
+      const key = String(modelNo || "").trim().toUpperCase();
+      if (!key) return;
+      const bucket = ensurePersonalPriceHistBucket(store, salesName);
+      if (!Array.isArray(bucket[key])) bucket[key] = [];
+      const curYear = getActiveCatalogYear(store);
+      // 同一年度保留最原始基準價格，避免多次微調洗掉年初原始價格
+      if (!bucket[key].some(rec => rec && String(rec.year) === curYear)) {
+        bucket[key].push({
+          year: curYear,
+          list_price: oldLp || (oldDp > 0 ? oldDp * 2 : 0),
+          dealer_price: oldDp,
+          updated_at: new Date().toISOString()
+        });
+      }
+    }
+
+    function lookupCatalogCurrentPrice(store, salesName, modelNo) {
+      const key = String(modelNo || "").trim().toUpperCase();
+      if (!key) return { list_price: 0, dealer_price: 0, spec: "", source: "" };
+      const sName = salesName ? normalizeSales(salesName) : "";
+      if (sName) {
+        const spList = Array.isArray(store?.special_products_by_sales?.[sName]) ? store.special_products_by_sales[sName] : [];
+        const sp = spList.find(p => p && Number(p.is_deactivated) !== 1 && !p.is_archived && String(p.model_no || "").trim().toUpperCase() === key);
+        if (sp && Number(sp.dealer_price) > 0) {
+          return {
+            list_price: Math.round(Number(sp.list_price) || Number(sp.dealer_price) * 2),
+            dealer_price: Math.round(Number(sp.dealer_price) || 0),
+            spec: String(sp.spec || ""),
+            source: "個人牌價"
+          };
+        }
+      }
+      const stdList = Array.isArray(store?.products) ? store.products : [];
+      const std = stdList.find(p => p && String(p.model_no || "").trim().toUpperCase() === key);
+      if (std && Number(std.dealer_price) > 0) {
+        return {
+          list_price: Math.round(Number(std.list_price) || Number(std.dealer_price) * 2),
+          dealer_price: Math.round(Number(std.dealer_price) || 0),
+          spec: String(std.spec || ""),
+          source: "公司牌價"
+        };
+      }
+      return { list_price: 0, dealer_price: 0, spec: "", source: "" };
+    }
+
+    function lookupSnapshotPriceForModel(store, salesName, modelNo, yearStr, preferPersonal) {
+      const key = String(modelNo || "").trim().toUpperCase();
+      const y = normalizePriceSnapYear(yearStr);
+      if (!key || !y) return null;
+      if (preferPersonal && salesName) {
+        const s = normalizeSales(salesName);
+        const histMap = store?.personal_price_history_by_sales?.[s];
+        const histArr = (histMap && Array.isArray(histMap[key])) ? histMap[key] : [];
+        const found = histArr.find(r => r && String(r.year) === y);
+        if (found && (Number(found.dealer_price) > 0 || Number(found.list_price) > 0)) {
+          return {
+            list_price: Math.round(Number(found.list_price) || 0),
+            dealer_price: Math.round(Number(found.dealer_price) || 0),
+            source: "個人"
+          };
+        }
+      }
+      const snap = store?.price_snapshots?.[y];
+      const pair = snap && snap.items ? snap.items[key] : null;
+      if (Array.isArray(pair) && pair.length >= 2 && (Number(pair[0]) > 0 || Number(pair[1]) > 0)) {
+        return {
+          list_price: Math.round(Number(pair[0]) || 0),
+          dealer_price: Math.round(Number(pair[1]) || 0),
+          source: "公司"
+        };
+      }
+      return null;
+    }
+
+    function computePriceDiffInfo(currPrice, prevPrice) {
+      const curr = Number(currPrice) || 0;
+      const prev = Number(prevPrice) || 0;
+      if (prev <= 0) {
+        return { status: "new", diff_amt: null, diff_rate: null };
+      }
+      const diffAmt = Math.round(curr - prev);
+      const diffRate = (diffAmt / prev) * 100;
+      return {
+        status: diffAmt > 0 ? "up" : (diffAmt < 0 ? "down" : "same"),
+        diff_amt: diffAmt,
+        diff_rate: diffRate
+      };
+    }
+
+    function buildModelPriceCompareResult(store, opts = {}) {
+      const rawSales = String(opts.sales_name || "").trim();
+      const sName = rawSales && rawSales !== "ALL" ? normalizeSales(rawSales) : "";
+      const modelNo = String(opts.model_no || "").trim();
+      const modelKey = modelNo.toUpperCase();
+      const custName = String(opts.customer_name || "").trim();
+      const custKey = custName.toLowerCase();
+      const currentPrice = Number(opts.current_price) || 0;
+      const curYear = getActiveCatalogYear(store);
+      const curCat = lookupCatalogCurrentPrice(store, sName, modelNo);
+      const curDealer = curCat.dealer_price > 0 ? curCat.dealer_price : (Number(opts.row_dealer_price) || 0);
+      const curList = curCat.list_price > 0 ? curCat.list_price : (curDealer > 0 ? curDealer * 2 : 0);
+      const isPersonalCur = curCat.source === "個人牌價";
+
+      const snapMeta = listPriceSnapshotMeta(store);
+      const yearRows = [];
+      // 收集個人歷年紀錄中的額外年份（避免尚未封存公司年度時看不到個人修改紀錄）
+      const yearSet = new Set(snapMeta.map(m => m.year));
+      if (sName && store?.personal_price_history_by_sales?.[sName]?.[modelKey]) {
+        store.personal_price_history_by_sales[sName][modelKey].forEach(r => {
+          const ry = normalizePriceSnapYear(r?.year);
+          if (ry) yearSet.add(ry);
+        });
+      }
+      const sortedYears = Array.from(yearSet).sort((a, b) => Number(b) - Number(a));
+      sortedYears.forEach(y => {
+        const hit = lookupSnapshotPriceForModel(store, sName, modelNo, y, isPersonalCur);
+        if (!hit) return;
+        const diff = computePriceDiffInfo(curDealer, hit.dealer_price);
+        yearRows.push({
+          year: y,
+          label: `${y}年度`,
+          list_price: hit.list_price,
+          dealer_price: hit.dealer_price,
+          source: hit.source,
+          diff_amt: diff.diff_amt,
+          diff_rate: diff.diff_rate,
+          status: diff.status
+        });
+      });
+
+      // 查詢僅限當前業務權限內的歷史報價（嚴防跨業務價格外洩）
+      const quoteList = (!rawSales || rawSales === "ALL")
+        ? Object.values(store?.quotations_by_sales || {}).flat()
+        : ensureQuoteBucket(store, sName);
+
+      const sameModelQuotes = [];
+      quoteList.forEach(q => {
+        if (!q || Number(q.is_deleted) !== 0) return;
+        const qCust = String(q.customer_name || "").trim();
+        (q.items || []).forEach(it => {
+          if (!it || it.model_no === "[小計]") return;
+          if (String(it.model_no || "").trim().toUpperCase() !== modelKey) return;
+          const up = Number(it.final_unit_price) || 0;
+          if (up <= 0) return;
+          const oldDp = Number(it.dealer_price) || up;
+          sameModelQuotes.push({
+            quote_no: q.quote_no || "",
+            quote_date: String(q.quote_date || ""),
+            customer_name: qCust,
+            sales_name: q.sales_name || "",
+            status: q.status || "",
+            quantity: Number(it.quantity) || 1,
+            unit_price: up,
+            old_dealer_price: oldDp,
+            old_discount_pct: Number(it.discount_pct) || (oldDp > 0 ? (up / oldDp) * 100 : 100),
+            conv_discount_pct: curDealer > 0 ? (up / curDealer) * 100 : null
+          });
+        });
+      });
+      sameModelQuotes.sort((a, b) => String(b.quote_date || "").localeCompare(String(a.quote_date || "")));
+
+      const customerHistory = custKey
+        ? sameModelQuotes.filter(r => {
+            const rc = String(r.customer_name || "").toLowerCase();
+            return rc === custKey || rc.includes(custKey) || custKey.includes(rc);
+          })
+        : [];
+      const otherRows = custKey
+        ? sameModelQuotes.filter(r => {
+            const rc = String(r.customer_name || "").toLowerCase();
+            return !(rc === custKey || rc.includes(custKey) || custKey.includes(rc));
+          })
+        : sameModelQuotes;
+
+      const calcStats = (rows) => {
+        if (!rows || rows.length === 0) return { count: 0, min_price: 0, avg_price: 0, min_discount_pct: 0, recent_rows: [] };
+        const prices = rows.map(r => r.unit_price).filter(v => v > 0);
+        const discs = rows.map(r => (r.conv_discount_pct != null ? r.conv_discount_pct : r.old_discount_pct)).filter(v => v > 0);
+        return {
+          count: rows.length,
+          min_price: prices.length ? Math.min(...prices) : 0,
+          avg_price: prices.length ? Math.round(prices.reduce((a, b) => a + b, 0) / prices.length) : 0,
+          min_discount_pct: discs.length ? Math.min(...discs) : 0,
+          recent_rows: rows.slice(0, 8)
+        };
+      };
+
+      const otherStats = calcStats(otherRows);
+      const custLastPrice = customerHistory.length > 0 ? customerHistory[0].unit_price : 0;
+
+      // 取得最近一個「不同於今年」的封存年度（若全部只有同年則取第一筆作基準）
+      const prevSnap = yearRows.find(r => r.year !== curYear && r.dealer_price > 0) || yearRows.find(r => r.dealer_price > 0 && r.dealer_price !== curDealer) || null;
+      let suggestedPriceInfo = null;
+      if (prevSnap && curDealer > prevSnap.dealer_price) {
+        const refRow = customerHistory.length > 0 ? customerHistory[0] : (sameModelQuotes.length > 0 ? sameModelQuotes[0] : null);
+        const refPrice = customerHistory.length > 0 ? customerHistory[0].unit_price : otherStats.avg_price;
+        if (refPrice > 0) {
+          const ratio = curDealer / prevSnap.dealer_price;
+          suggestedPriceInfo = {
+            prev_year: prevSnap.year,
+            prev_dealer_price: prevSnap.dealer_price,
+            cur_dealer_price: curDealer,
+            dealer_increase_pct: ((curDealer - prevSnap.dealer_price) / prevSnap.dealer_price) * 100,
+            ref_price: refPrice,
+            ref_source: customerHistory.length > 0 ? "此客戶上次報價" : "歷史平均報價",
+            ref_date: refRow ? refRow.quote_date : "",
+            raw_suggested_price: Math.round(refPrice * ratio)
+          };
+        }
+      }
+
+      // 產生單行精簡橫幅警示標籤
+      let bannerAlert = null;
+      if (currentPrice > 0 && curDealer > 0 && currentPrice < curDealer) {
+        const pct = ((currentPrice - curDealer) / curDealer) * 100;
+        bannerAlert = { tone: "danger", label: `低於經銷價 ${pct.toFixed(1)}%` };
+      } else if (currentPrice > 0 && custLastPrice > 0 && currentPrice < custLastPrice) {
+        const pct = ((currentPrice - custLastPrice) / custLastPrice) * 100;
+        bannerAlert = { tone: "warn", label: `較上次低 ${Math.abs(pct).toFixed(1)}%` };
+      } else if (prevSnap && curDealer > prevSnap.dealer_price) {
+        const pct = ((curDealer - prevSnap.dealer_price) / prevSnap.dealer_price) * 100;
+        bannerAlert = { tone: "warn", label: `牌價漲 +${pct.toFixed(1)}%` };
+      }
+
+      return {
+        model_no: modelNo,
+        spec: curCat.spec || "",
+        customer_name: custName,
+        current_year: curYear,
+        current_price: currentPrice,
+        current_catalog: {
+          list_price: curList,
+          dealer_price: curDealer,
+          source: curCat.source || (curDealer > 0 ? "報價列" : "")
+        },
+        current_discount_pct: (currentPrice > 0 && curDealer > 0) ? (currentPrice / curDealer) * 100 : null,
+        snapshot_years: yearRows,
+        customer_history: customerHistory.slice(0, 20),
+        other_customers_stats: otherStats,
+        suggested_price_info: suggestedPriceInfo,
+        banner_alert: bannerAlert
+      };
     }
 
     const LEGACY_SEED_PURGE_KEY = "shihlin_purged_legacy_seed_v1_0_88";
@@ -878,6 +1254,7 @@ document.addEventListener("DOMContentLoaded", () => {
           [
             "drafts_by_sales",
             "special_products_by_sales",
+            "personal_price_history_by_sales",
             "deactivated_customers_by_sales",
             "daily_reports_by_sales",
             "opportunities_by_sales",
@@ -892,6 +1269,9 @@ document.addEventListener("DOMContentLoaded", () => {
               baseStore[bucket] = { ...baseStore[bucket], ...delta[bucket] };
             }
           });
+          if (delta.price_snapshots_meta && typeof delta.price_snapshots_meta === "object") {
+            baseStore.price_snapshots_meta = { ...baseStore.price_snapshots_meta, ...delta.price_snapshots_meta };
+          }
           if (delta.scoreboard_grids && typeof delta.scoreboard_grids === "object") {
             baseStore.scoreboard_grids = delta.scoreboard_grids;
           }
@@ -904,6 +1284,21 @@ document.addEventListener("DOMContentLoaded", () => {
           }
         } else {
           baseStore.settings._restored_multi_contact_del_v1072 = "1";
+        }
+
+        // 載入獨立 IndexedDB 歷年牌價年度快照（不占用 localStorage 5MB 配額）
+        try {
+          const loadedSnaps = await loadFromShihlinIdb(IDB_PRICE_SNAPSHOTS_KEY);
+          if (loadedSnaps && typeof loadedSnaps === "object") {
+            baseStore.price_snapshots = (loadedSnaps.snapshots && typeof loadedSnaps.snapshots === "object")
+              ? loadedSnaps.snapshots
+              : loadedSnaps;
+            if (loadedSnaps.meta && typeof loadedSnaps.meta === "object") {
+              baseStore.price_snapshots_meta = { ...baseStore.price_snapshots_meta, ...loadedSnaps.meta };
+            }
+          }
+        } catch (e) {
+          console.warn("[內建資料庫] 讀取歷年牌價快照失敗:", e);
         }
 
         await hydrateInventorySnapshotFromIdb();
@@ -2529,6 +2924,9 @@ document.addEventListener("DOMContentLoaded", () => {
         const parsedLimit = parseInt(params.get("limit") || "100", 10);
         const limit = Number.isFinite(parsedLimit) ? Math.min(50000, Math.max(1, parsedLimit)) : 100;
         const list = (!rawSales || rawSales === "ALL") ? Object.values(store.quotations_by_sales).flat() : ensureQuoteBucket(store, rawSales);
+        const curYear = getActiveCatalogYear(store);
+        const snapMeta = listPriceSnapshotMeta(store);
+        const prevSnapYearObj = snapMeta.find(m => m.year !== curYear) || null;
         const rows = [];
         list.filter(q => {
           if (Number(q.is_deleted) !== 0) return false;
@@ -2545,10 +2943,17 @@ document.addEventListener("DOMContentLoaded", () => {
           (q.items || []).forEach(it => {
             if (it.model_no === "[小計]") return;
             if (mk && ![it.model_no, it.spec].some(v => String(v || "").toLowerCase().includes(mk))) return;
+            const curCat = lookupCatalogCurrentPrice(store, q.sales_name || rawSales, it.model_no);
+            const prevSnap = prevSnapYearObj ? lookupSnapshotPriceForModel(store, q.sales_name || rawSales, it.model_no, prevSnapYearObj.year, curCat.source === "個人牌價") : null;
             rows.push({
               model_no: it.model_no,
               spec: it.spec,
               dealer_price: it.dealer_price,
+              current_dealer_price: curCat.dealer_price > 0 ? curCat.dealer_price : (Number(it.dealer_price) || 0),
+              current_price_source: curCat.source || "歷史紀錄",
+              current_year: curYear,
+              prev_snapshot_year: prevSnap ? prevSnapYearObj.year : "",
+              prev_snapshot_dealer_price: prevSnap ? prevSnap.dealer_price : 0,
               discount_pct: it.discount_pct,
               final_unit_price: it.final_unit_price,
               quantity: it.quantity,
@@ -2565,6 +2970,109 @@ document.addEventListener("DOMContentLoaded", () => {
         });
         rows.sort((a, b) => String(b.quote_date || "").localeCompare(String(a.quote_date || "")));
         return jsonResponse(rows.slice(0, limit));
+      }
+
+      // 6-B. 歷年牌價年度快照管理與單品比價 API (v1.7.0)
+      if (pathname === "/api/price-snapshots" && upperMethod === "GET") {
+        return jsonResponse({
+          current_year: getActiveCatalogYear(store),
+          version: String(store.price_snapshots_meta?.version || ""),
+          updated_at: String(store.price_snapshots_meta?.updated_at || ""),
+          snapshots: listPriceSnapshotMeta(store)
+        });
+      }
+
+      if (pathname === "/api/price-snapshots/archive-current" && upperMethod === "POST") {
+        const year = normalizePriceSnapYear(bodyObj?.year || getActiveCatalogYear(store));
+        if (!year) return jsonResponse({ detail: "請輸入有效的四位數西元年度" }, 400);
+        const slim = buildSlimPriceSnapshotItems(store.products);
+        if (slim.count === 0) return jsonResponse({ detail: "目前沒有可封存的公司發行牌價表" }, 400);
+        const nowIso = new Date().toISOString();
+        if (!store.price_snapshots || typeof store.price_snapshots !== "object") store.price_snapshots = {};
+        store.price_snapshots[year] = {
+          year,
+          label: `${year}年度牌價`,
+          updated_at: nowIso,
+          updated_by: String(bodyObj?.updated_by || getActiveSalesName() || ""),
+          count: slim.count,
+          items: slim.items
+        };
+        store.price_snapshots_meta = {
+          ...(store.price_snapshots_meta || {}),
+          updated_at: nowIso
+        };
+        persistPriceSnapshotsIdb(store);
+        persistLocalDelta(store);
+        return jsonResponse({
+          status: "success",
+          year,
+          count: slim.count,
+          items: slim.items,
+          snapshots: listPriceSnapshotMeta(store),
+          message: `已封存 ${year} 年度公司牌價快照（共 ${slim.count} 筆）`
+        });
+      }
+
+      if (pathname === "/api/price-snapshots/import" && upperMethod === "POST") {
+        const year = normalizePriceSnapYear(bodyObj?.year);
+        if (!year) return jsonResponse({ detail: "請輸入有效的四位數西元年度" }, 400);
+        const slim = buildSlimPriceSnapshotFromRows(bodyObj?.rows);
+        if (slim.count === 0) return jsonResponse({ detail: "檔案內無有效的牌價或經銷價資料" }, 400);
+        const nowIso = new Date().toISOString();
+        if (!store.price_snapshots || typeof store.price_snapshots !== "object") store.price_snapshots = {};
+        store.price_snapshots[year] = {
+          year,
+          label: `${year}年度牌價`,
+          updated_at: nowIso,
+          updated_by: String(bodyObj?.updated_by || getActiveSalesName() || ""),
+          count: slim.count,
+          items: slim.items
+        };
+        store.price_snapshots_meta = {
+          ...(store.price_snapshots_meta || {}),
+          updated_at: nowIso
+        };
+        persistPriceSnapshotsIdb(store);
+        persistLocalDelta(store);
+        return jsonResponse({
+          status: "success",
+          year,
+          count: slim.count,
+          items: slim.items,
+          snapshots: listPriceSnapshotMeta(store),
+          message: `已補匯入 ${year} 年度公司牌價快照（共 ${slim.count} 筆）`
+        });
+      }
+
+      if (pathname.startsWith("/api/price-snapshots/") && upperMethod === "DELETE") {
+        const year = normalizePriceSnapYear(decodeURIComponent(pathname.split("/").pop() || ""));
+        if (!year) return jsonResponse({ detail: "無效的年度" }, 400);
+        if (store.price_snapshots && Object.prototype.hasOwnProperty.call(store.price_snapshots, year)) {
+          delete store.price_snapshots[year];
+          store.price_snapshots_meta = {
+            ...(store.price_snapshots_meta || {}),
+            updated_at: new Date().toISOString()
+          };
+          persistPriceSnapshotsIdb(store);
+          persistLocalDelta(store);
+        }
+        return jsonResponse({
+          status: "success",
+          year,
+          snapshots: listPriceSnapshotMeta(store),
+          message: `已刪除 ${year} 年度牌價快照`
+        });
+      }
+
+      if (pathname === "/api/price-compare" && upperMethod === "GET") {
+        const result = buildModelPriceCompareResult(store, {
+          sales_name: params.get("sales_name") || "",
+          model_no: params.get("model_no") || "",
+          customer_name: params.get("customer_name") || "",
+          current_price: Number(params.get("current_price") || 0),
+          row_dealer_price: Number(params.get("row_dealer_price") || 0)
+        });
+        return jsonResponse(result);
       }
 
       // 7. 手機報價草稿匣
@@ -2650,6 +3158,15 @@ document.addEventListener("DOMContentLoaded", () => {
         const listP = Number(bodyObj?.list_price) || (dealerP > 0 ? dealerP * 2 : 0);
         const isOrder = Number(bodyObj?.is_order_item) ? 1 : 0;
         if (existing) {
+          recordPersonalPriceHistoryBeforeEdit(
+            store,
+            sName,
+            modelNo,
+            existing.list_price,
+            existing.dealer_price,
+            listP || existing.list_price || 0,
+            dealerP || existing.dealer_price || 0
+          );
           existing.spec = bodyObj?.spec || existing.spec || "";
           existing.list_price = listP || existing.list_price || 0;
           existing.dealer_price = dealerP || existing.dealer_price || 0;
@@ -3794,6 +4311,15 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             const existingSp = spMap.get(key);
             if (existingSp) {
+              recordPersonalPriceHistoryBeforeEdit(
+                store,
+                targetSales,
+                modelNo,
+                existingSp.list_price,
+                existingSp.dealer_price,
+                lp || (dp > 0 ? dp * 2 : existingSp.list_price || 0),
+                dp
+              );
               existingSp.spec = specStr;
               existingSp.list_price = lp || (dp > 0 ? dp * 2 : existingSp.list_price || 0);
               existingSp.dealer_price = dp;
@@ -4874,6 +5400,7 @@ document.addEventListener("DOMContentLoaded", () => {
         quotations: ensureQuoteBucket(store, s),
         drafts: ensureDraftBucket(store, s),
         special_products: ensureSpecialBucket(store, s),
+        personal_price_history: (store.personal_price_history_by_sales && store.personal_price_history_by_sales[s]) ? store.personal_price_history_by_sales[s] : {},
         daily_reports: Array.isArray(store.daily_reports_by_sales?.[s]) ? store.daily_reports_by_sales[s] : [],
         opportunities: Array.isArray(store.opportunities_by_sales?.[s]) ? store.opportunities_by_sales[s] : [],
         deals: Array.isArray(store.deals_by_sales?.[s]) ? store.deals_by_sales[s] : [],
@@ -5178,6 +5705,25 @@ document.addEventListener("DOMContentLoaded", () => {
         if (Array.isArray(bucket.quotations)) store.quotations_by_sales[personName] = bucket.quotations;
         if (Array.isArray(bucket.drafts)) store.drafts_by_sales[personName] = bucket.drafts;
         if (Array.isArray(bucket.special_products)) store.special_products_by_sales[personName] = bucket.special_products;
+        if (bucket.personal_price_history && typeof bucket.personal_price_history === "object" && !Array.isArray(bucket.personal_price_history)) {
+          if (!store.personal_price_history_by_sales) store.personal_price_history_by_sales = {};
+          const prevHist = store.personal_price_history_by_sales[personName] || {};
+          const nextHist = { ...prevHist };
+          Object.keys(bucket.personal_price_history).forEach(mk => {
+            const incArr = bucket.personal_price_history[mk];
+            if (!Array.isArray(incArr) || incArr.length === 0) return;
+            const curArr = Array.isArray(nextHist[mk]) ? [...nextHist[mk]] : [];
+            const seenY = new Set(curArr.map(r => String(r?.year || "")));
+            incArr.forEach(r => {
+              if (r && r.year && !seenY.has(String(r.year))) {
+                curArr.push(r);
+                seenY.add(String(r.year));
+              }
+            });
+            nextHist[mk] = curArr;
+          });
+          store.personal_price_history_by_sales[personName] = nextHist;
+        }
         if (Array.isArray(bucket.daily_reports)) store.daily_reports_by_sales[personName] = bucket.daily_reports;
         if (Array.isArray(bucket.opportunities)) {
           if (!store.opportunities_by_sales) store.opportunities_by_sales = {};
@@ -5716,10 +6262,63 @@ document.addEventListener("DOMContentLoaded", () => {
       pullWorkspace: pullCloudWorkspaceAndMerge,
       pushSalesBucket: (salesName) => executeReliableSalesBucketPush(salesName, { throwOnError: true }),
       seedCloudTestStore: seedCloudTestStoreFromCurrent,
-      uploadStandardProductsMaster: (productsArr) => runCloudWriteWithAutoRetry({
+      uploadStandardProductsMaster: (productsArr, opts = {}) => runCloudWriteWithAutoRetry({
         key: "admin_upload_products_master",
         label: "公司發行牌價表",
-        runFn: () => callCloudGatewayAction("admin_upload_products_master", { products: productsArr })
+        runFn: () => callCloudGatewayAction("admin_upload_products_master", {
+          products: productsArr,
+          price_year: opts.price_year || "",
+          archive_previous_year: opts.archive_previous_year || ""
+        })
+      }),
+      getPriceSnapshotsMetaSync: () => listPriceSnapshotMeta(storeMem),
+      getCurrentCatalogYearSync: () => getActiveCatalogYear(storeMem),
+      setCurrentCatalogYear: async (yearStr) => {
+        const y = normalizePriceSnapYear(yearStr);
+        if (!y) return;
+        const s = await ensureSeedLoaded();
+        s.price_snapshots_meta = { ...(s.price_snapshots_meta || {}), current_year: y, updated_at: new Date().toISOString() };
+        persistPriceSnapshotsIdb(s);
+        persistLocalDelta(s);
+      },
+      lookupSnapshotPriceSync: (salesName, modelNo, yearStr, preferPersonal) => (
+        storeMem ? lookupSnapshotPriceForModel(storeMem, salesName, modelNo, yearStr, preferPersonal) : null
+      ),
+      getPriceCompareSync: (opts) => (
+        storeMem ? buildModelPriceCompareResult(storeMem, opts) : null
+      ),
+      syncPriceSnapshotsFromCloud: async (forceRefresh = false) => {
+        const cfg = getGatewayConfig();
+        if (cfg.mode !== "cloud_drive" || !cfg.url) return { ok: false, reason: "offline" };
+        const s = await ensureSeedLoaded();
+        const knownVer = forceRefresh ? "" : String(s.price_snapshots_meta?.version || localStorage.getItem(PRICE_SNAPSHOTS_VER_LS_KEY) || "");
+        try {
+          const res = await callCloudGatewayAction("get_price_snapshots", { known_version: knownVer });
+          if (res && res.status === "ok" && !res.unchanged && res.snapshots && typeof res.snapshots === "object") {
+            s.price_snapshots = res.snapshots;
+            s.price_snapshots_meta = {
+              current_year: normalizePriceSnapYear(res.current_year) || getActiveCatalogYear(s),
+              updated_at: String(res.updated_at || new Date().toISOString()),
+              version: String(res.version || "")
+            };
+            persistPriceSnapshotsIdb(s);
+            persistLocalDelta(s);
+            return { ok: true, updated: true, snapshots: listPriceSnapshotMeta(s) };
+          }
+          return { ok: true, updated: false, snapshots: listPriceSnapshotMeta(s) };
+        } catch (err) {
+          return { ok: false, error: err?.message || String(err) };
+        }
+      },
+      archivePriceSnapshotCloud: (payload) => runCloudWriteWithAutoRetry({
+        key: `admin_archive_price_snapshot::${payload?.year || ""}`,
+        label: `${payload?.year || ""}年度牌價快照`,
+        runFn: () => callCloudGatewayAction("admin_archive_price_snapshot", payload || {})
+      }),
+      deletePriceSnapshotCloud: (yearStr) => runCloudWriteWithAutoRetry({
+        key: `admin_delete_price_snapshot::${yearStr || ""}`,
+        label: `刪除${yearStr || ""}年度牌價快照`,
+        runFn: () => callCloudGatewayAction("admin_delete_price_snapshot", { year: yearStr })
       }),
       getStandardProductsCount: async () => {
         const s = await ensureSeedLoaded();
@@ -19533,6 +20132,10 @@ document.addEventListener("DOMContentLoaded", () => {
     if (inputAnalysisModel) {
       inputAnalysisModel.addEventListener("input", () => runPriceAnalysis());
     }
+    const selAnalysisYear = document.getElementById("selAnalysisYear");
+    if (selAnalysisYear) {
+      selAnalysisYear.addEventListener("change", () => applyPriceAnalysisYearFilter());
+    }
     const chkAnalysisShowAll = document.getElementById("chkAnalysisShowAll");
     if (chkAnalysisShowAll) {
       chkAnalysisShowAll.addEventListener("change", () => runPriceAnalysis());
@@ -19770,6 +20373,26 @@ document.addEventListener("DOMContentLoaded", () => {
         searchStandardProductsInMgmt();
       });
     }
+    const selP7CmpYear = document.getElementById("selP7CompareYear");
+    if (selP7CmpYear) {
+      selP7CmpYear.addEventListener("change", () => {
+        p7ProdPage = 1;
+        p7CheckedPersonalIds.clear();
+        p7CheckedStdModels.clear();
+        renderPersonalProductsTable();
+        renderStandardProductsPage();
+      });
+    }
+    const selP7CmpFilter = document.getElementById("selP7CompareFilter");
+    if (selP7CmpFilter) {
+      selP7CmpFilter.addEventListener("change", () => {
+        p7ProdPage = 1;
+        p7CheckedPersonalIds.clear();
+        p7CheckedStdModels.clear();
+        renderPersonalProductsTable();
+        renderStandardProductsPage();
+      });
+    }
     const btnProdPrev = document.getElementById("btnProdMgmtPrevPage");
     if (btnProdPrev) {
       btnProdPrev.addEventListener("click", () => {
@@ -19784,7 +20407,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const btnProdNext = document.getElementById("btnProdMgmtNextPage");
     if (btnProdNext) {
       btnProdNext.addEventListener("click", () => {
-        const totalPages = Math.max(1, Math.ceil(p7ProductsListCache.length / P7_PAGE_SIZE));
+        const totalPages = Math.max(1, Math.ceil((p7FilteredStdListCache.length || p7ProductsListCache.length) / P7_PAGE_SIZE));
         if (p7ProdPage < totalPages) {
           p7ProdPage++;
           p7CheckedStdModels.clear();
@@ -20213,10 +20836,34 @@ document.addEventListener("DOMContentLoaded", () => {
       html += `<button type="button" class="banner-icon-action-btn" id="btnBannerMoveUpRow" title="將此明細向上移動一列 (亦可直接按住左側項次上下拖曳)">▲ 上移</button>`;
       html += `<button type="button" class="banner-icon-action-btn" id="btnBannerMoveDownRow" title="將此明細向下移動一列 (亦可直接按住左側項次上下拖曳)">▼ 下移</button>`;
       if (model) {
-        html += `<button type="button" class="banner-icon-action-btn" id="btnBannerHistoryPrice" title="查詢此型號的歷史報價紀錄">查詢歷史價格</button>`;
+        // 即時計算低調價格異動提醒膠囊（不增加表格欄寬，手機電腦皆清爽）
+        const curQuotePrice = parseFloat(String(document.getElementById(`d-${itemId}-price`)?.value || document.getElementById(`${itemId}-unit-price-num`)?.value || "0").replace(/,/g, "")) || 0;
+        const curRowDealer = parseFloat(String(document.getElementById(`d-${itemId}-dealer-price`)?.value || document.getElementById(`${itemId}-dealer-price`)?.value || "0").replace(/,/g, "")) || 0;
+        const curCustName = document.getElementById("quoteCustomerInput")?.value.trim() || document.getElementById("customerName")?.value.trim() || "";
+        const quickCmp = window.__shihlinDataGateway?.getPriceCompareSync
+          ? window.__shihlinDataGateway.getPriceCompareSync({
+              sales_name: getActiveSalesName(),
+              model_no: model,
+              customer_name: curCustName,
+              current_price: curQuotePrice,
+              row_dealer_price: curRowDealer
+            })
+          : null;
+        if (quickCmp && quickCmp.banner_alert) {
+          const alertTone = quickCmp.banner_alert.tone === "danger" ? "tone-danger" : "tone-warn";
+          html += `<button type="button" class="banner-price-alert-btn ${alertTone}" id="btnBannerPriceAlert" title="點擊檢視歷年牌價與歷史報價對比">[${escapeHtml(quickCmp.banner_alert.label)}]</button>`;
+        }
+        html += `<button type="button" class="banner-icon-action-btn" id="btnBannerHistoryPrice" title="開啟歷年牌價與歷史報價對比視窗">查詢歷史價格</button>`;
       }
       html += `<button type="button" class="banner-icon-action-btn danger" id="btnBannerDeleteRow" title="刪除此筆產品明細">刪除此明細</button>`;
       actionsBox.innerHTML = html;
+
+      const alertBtn = document.getElementById("btnBannerPriceAlert");
+      if (alertBtn && model) {
+        alertBtn.addEventListener("click", () => {
+          openQuickPriceCompareModal(itemId, model, spec);
+        });
+      }
 
       const upBtn = document.getElementById("btnBannerMoveUpRow");
       if (upBtn) upBtn.addEventListener("click", () => moveDesktopItemRow(rowEl, -1));
@@ -20246,10 +20893,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const histBtn = document.getElementById("btnBannerHistoryPrice");
       if (histBtn && model) {
         histBtn.addEventListener("click", () => {
-          const inpModel = document.getElementById("inputAnalysisModel");
-          if (inpModel) inpModel.value = model;
-          switchQuoteSubTab("analysis");
-          if (typeof runPriceAnalysis === "function") runPriceAnalysis();
+          openQuickPriceCompareModal(itemId, model, spec);
         });
       }
 
@@ -20821,6 +21465,11 @@ document.addEventListener("DOMContentLoaded", () => {
         setMoneyTextWithFlash(dSubtotalSpan, sub > 0 ? `${sub.toLocaleString()}` : "0");
       }
       calculateTotal();
+      // 若編輯的正是目前焦點列，更新橫幅上的價格異動提醒膠囊（不干擾打字焦點）
+      const activeRowEl = document.querySelector(".desktop-item-row.active-row");
+      if (activeRowEl && activeRowEl.getAttribute("data-itemid") === itemId) {
+        refreshBannerPriceAlertPill(itemId);
+      }
     }
 
     // 折數變更 -> 計算預計報價金額與捨入後最終報價金額
@@ -26993,13 +27642,14 @@ document.addEventListener("DOMContentLoaded", () => {
         "成交單價": "won_price",
         "歷史折數(%)": "hist_disc",
         "26年經銷價": "dealer26",
+        "當年度經銷價": "dealer26",
         "換算折數(%)": "conv_disc",
         "差異金額": "diff_amt",
         "價差率(%)": "diff_rate"
       };
       anaTable.querySelectorAll("thead th").forEach((th) => {
         const label = getHeaderCleanLabel(th);
-        const key = anaLabelMap[label];
+        const key = anaLabelMap[label] || (label.endsWith("年經銷價") ? "dealer26" : "");
         if (!key) return;
         th.setAttribute("data-sort-key", key);
         ensureHeaderSortIndicator(th);
@@ -30030,24 +30680,386 @@ document.addEventListener("DOMContentLoaded", () => {
   initImageDraftWorkspace();
 
   // ============================================================================
-  // 第 5 頁：歷史單價分析 (100% 對標電腦版 _QuotationApp gui_page2.py & 截圖 5)
+  // ============================================================================
+  // 新建報價單：橫幅價格異動提醒膠囊與不跳頁浮動歷年比價視窗 (v1.7.0)
+  // ============================================================================
+  let qpcActiveContext = null;
+
+  function refreshBannerPriceAlertPill(itemId) {
+    if (!itemId) return;
+    const actionsBox = document.getElementById("itemActionsContainer");
+    if (!actionsBox) return;
+    const model = document.getElementById(`d-${itemId}-model-input`)?.value.trim() || document.getElementById(`${itemId}-code`)?.value.trim() || "";
+    const spec = getCellVal(document.getElementById(`d-${itemId}-spec`)).trim();
+    if (!model) return;
+    const curQuotePrice = parseFloat(String(document.getElementById(`d-${itemId}-price`)?.value || document.getElementById(`${itemId}-unit-price-num`)?.value || "0").replace(/,/g, "")) || 0;
+    const curRowDealer = parseFloat(String(document.getElementById(`d-${itemId}-dealer-price`)?.value || document.getElementById(`${itemId}-dealer-price`)?.value || "0").replace(/,/g, "")) || 0;
+    const curCustName = document.getElementById("quoteCustomerInput")?.value.trim() || document.getElementById("customerName")?.value.trim() || "";
+    const quickCmp = window.__shihlinDataGateway?.getPriceCompareSync
+      ? window.__shihlinDataGateway.getPriceCompareSync({
+          sales_name: getActiveSalesName(),
+          model_no: model,
+          customer_name: curCustName,
+          current_price: curQuotePrice,
+          row_dealer_price: curRowDealer
+        })
+      : null;
+    const existingBtn = document.getElementById("btnBannerPriceAlert");
+    if (quickCmp && quickCmp.banner_alert) {
+      const alertTone = quickCmp.banner_alert.tone === "danger" ? "tone-danger" : "tone-warn";
+      if (existingBtn) {
+        existingBtn.className = `banner-price-alert-btn ${alertTone}`;
+        existingBtn.textContent = `[${quickCmp.banner_alert.label}]`;
+      } else {
+        const histBtn = document.getElementById("btnBannerHistoryPrice");
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.id = "btnBannerPriceAlert";
+        pill.className = `banner-price-alert-btn ${alertTone}`;
+        pill.title = "點擊檢視歷年牌價與歷史報價對比";
+        pill.textContent = `[${quickCmp.banner_alert.label}]`;
+        pill.addEventListener("click", () => openQuickPriceCompareModal(itemId, model, spec));
+        if (histBtn && histBtn.parentNode === actionsBox) {
+          actionsBox.insertBefore(pill, histBtn);
+        } else {
+          actionsBox.appendChild(pill);
+        }
+      }
+    } else if (existingBtn) {
+      existingBtn.remove();
+    }
+  }
+
+  function closeQuickPriceCompareModal() {
+    const modal = document.getElementById("modalQuickPriceCompare");
+    if (modal) modal.classList.add("hidden");
+    qpcActiveContext = null;
+  }
+
+  async function openQuickPriceCompareModal(itemId, model, specText = "") {
+    const modal = document.getElementById("modalQuickPriceCompare");
+    const subEl = document.getElementById("qpcModalSubtitle");
+    const bodyEl = document.getElementById("qpcModalBody");
+    if (!modal || !bodyEl) return;
+
+    const cleanModel = String(model || "").trim();
+    if (!cleanModel) return;
+    const curCustName = document.getElementById("quoteCustomerInput")?.value.trim() || document.getElementById("customerName")?.value.trim() || "";
+    const curQuotePrice = parseFloat(String(document.getElementById(`d-${itemId}-price`)?.value || document.getElementById(`${itemId}-unit-price-num`)?.value || "0").replace(/,/g, "")) || 0;
+    const curRowDealer = parseFloat(String(document.getElementById(`d-${itemId}-dealer-price`)?.value || document.getElementById(`${itemId}-dealer-price`)?.value || "0").replace(/,/g, "")) || 0;
+    const activeSales = getActiveSalesName();
+
+    qpcActiveContext = { itemId, model: cleanModel, spec: specText };
+    if (subEl) {
+      subEl.textContent = `型號：${cleanModel}${specText ? `｜${specText}` : ""}${curCustName ? `｜客戶：${curCustName}` : ""}`;
+    }
+    bodyEl.innerHTML = `<div class="qpc-empty-note">正在比對歷年牌價與歷史報價紀錄...</div>`;
+    modal.classList.remove("hidden");
+
+    try {
+      const qs = new URLSearchParams({
+        sales_name: activeSales,
+        model_no: cleanModel,
+        customer_name: curCustName,
+        current_price: String(curQuotePrice),
+        row_dealer_price: String(curRowDealer)
+      });
+      const resp = await fetch(`/api/price-compare?${qs.toString()}`);
+      if (!resp.ok) throw new Error("無法取得比價資料");
+      const cmp = await resp.json();
+
+      const curDealer = Number(cmp.current_catalog?.dealer_price || 0);
+      const curList = Number(cmp.current_catalog?.list_price || 0);
+      const curSrc = cmp.current_catalog?.source || "未建檔";
+      const curDiscStr = cmp.current_discount_pct != null ? `${Number(cmp.current_discount_pct).toFixed(1)}%` : "---";
+
+      let suggestHtml = "";
+      if (cmp.suggested_price_info && Number(cmp.suggested_price_info.raw_suggested_price) > 0) {
+        const sp = cmp.suggested_price_info;
+        const roundedSug = typeof applyQuoteRounding === "function"
+          ? applyQuoteRounding(sp.raw_suggested_price)
+          : Math.round(sp.raw_suggested_price);
+        suggestHtml = `
+          <div class="qpc-suggest-box">
+            <div>
+              <strong>維持既有價差水準建議：</strong>
+              ${escapeHtml(sp.prev_year)} 年至 ${escapeHtml(cmp.current_year)} 年經銷價調漲
+              <strong>+${Number(sp.dealer_increase_pct || 0).toFixed(1)}%</strong>
+              （$${Number(sp.prev_dealer_price || 0).toLocaleString()} → $${Number(sp.cur_dealer_price || 0).toLocaleString()}）。
+              參考${escapeHtml(sp.ref_source)}（$${Number(sp.ref_price || 0).toLocaleString()}），建議本次售價至少為
+              <strong>$${roundedSug.toLocaleString()}</strong>。
+            </div>
+            <button type="button" id="btnQpcApplySuggested" class="fluent-btn primary" data-sug-price="${roundedSug}">套用建議價 $${roundedSug.toLocaleString()}</button>
+          </div>
+        `;
+      }
+
+      const snapRows = Array.isArray(cmp.snapshot_years) ? cmp.snapshot_years : [];
+      const snapHtml = `
+        <div>
+          <div class="qpc-section-title">歷年牌價與經銷價對比</div>
+          <div class="qpc-table-wrap">
+            <table class="qpc-table">
+              <thead>
+                <tr>
+                  <th>年度</th>
+                  <th>來源</th>
+                  <th class="num">牌價</th>
+                  <th class="num">經銷價</th>
+                  <th class="num">相對今年漲跌</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>${escapeHtml(cmp.current_year)} 年度（現行）</strong></td>
+                  <td>${escapeHtml(curSrc)}</td>
+                  <td class="num">${curList > 0 ? `$${curList.toLocaleString()}` : "-"}</td>
+                  <td class="num"><strong>${curDealer > 0 ? `$${curDealer.toLocaleString()}` : "-"}</strong></td>
+                  <td class="num">基準</td>
+                </tr>
+                ${snapRows.length > 0 ? snapRows.map(sr => {
+                  let diffCell = `<span class="p7-diff-same">-</span>`;
+                  if (sr.status === "up") diffCell = `<span class="p7-diff-up">+$${Math.abs(sr.diff_amt).toLocaleString()} (+${sr.diff_rate.toFixed(1)}%)</span>`;
+                  else if (sr.status === "down") diffCell = `<span class="p7-diff-down">-$${Math.abs(sr.diff_amt).toLocaleString()} (${sr.diff_rate.toFixed(1)}%)</span>`;
+                  return `
+                    <tr>
+                      <td>${escapeHtml(sr.label || `${sr.year}年度`)}</td>
+                      <td>${escapeHtml(sr.source || "公司")}</td>
+                      <td class="num">${sr.list_price > 0 ? `$${sr.list_price.toLocaleString()}` : "-"}</td>
+                      <td class="num">${sr.dealer_price > 0 ? `$${sr.dealer_price.toLocaleString()}` : "-"}</td>
+                      <td class="num">${diffCell}</td>
+                    </tr>
+                  `;
+                }).join("") : `
+                  <tr><td colspan="5" style="text-align:center; color:var(--text-secondary);">尚未封存歷年牌價快照（管理員可於「設定 → 公司發行牌價表管理」一鍵封存現行牌價或補匯入舊年度 Excel）</td></tr>
+                `}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+
+      const custRows = Array.isArray(cmp.customer_history) ? cmp.customer_history : [];
+      const custSectionHtml = `
+        <div>
+          <div class="qpc-section-title">此客戶歷年報價與成交紀錄${curCustName ? `（${escapeHtml(curCustName)}）` : ""}</div>
+          ${!curCustName ? `<div class="qpc-empty-note">尚未於報價單填寫公司名稱，以下方「同型號歷史參考」顯示全部紀錄。</div>` : (
+            custRows.length === 0 ? `<div class="qpc-empty-note">此客戶尚無「${escapeHtml(cleanModel)}」的歷史報價紀錄。</div>` : `
+              <div class="qpc-table-wrap">
+                <table class="qpc-table">
+                  <thead>
+                    <tr>
+                      <th>報價日期</th>
+                      <th>單號</th>
+                      <th>狀態</th>
+                      <th class="num">數量</th>
+                      <th class="num">當時報價</th>
+                      <th class="num">當時折數</th>
+                      <th class="num">換算今年折數</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${custRows.map(r => `
+                      <tr>
+                        <td>${escapeHtml(r.quote_date)}</td>
+                        <td>${escapeHtml(r.quote_no)}</td>
+                        <td>${escapeHtml(r.status || "-")}</td>
+                        <td class="num">${r.quantity}</td>
+                        <td class="num"><strong>$${r.unit_price.toLocaleString()}</strong></td>
+                        <td class="num">${Number(r.old_discount_pct || 0).toFixed(1)}%</td>
+                        <td class="num">${r.conv_discount_pct != null ? `${Number(r.conv_discount_pct).toFixed(1)}%` : "-"}</td>
+                      </tr>
+                    `).join("")}
+                  </tbody>
+                </table>
+              </div>
+            `
+          )}
+        </div>
+      `;
+
+      const oth = cmp.other_customers_stats || { count: 0, min_price: 0, avg_price: 0, min_discount_pct: 0, recent_rows: [] };
+      const othTitle = curCustName ? "同型號其他客戶歷史參考區間" : "同型號歷史報價參考區間";
+      const othSectionHtml = `
+        <div>
+          <div class="qpc-section-title">${othTitle}（共 ${oth.count} 筆${oth.count > 0 ? `｜最低 $${oth.min_price.toLocaleString()}｜平均 $${oth.avg_price.toLocaleString()}｜最低折數 ${Number(oth.min_discount_pct || 0).toFixed(1)}%` : ""}）</div>
+          ${oth.count === 0 ? `<div class="qpc-empty-note">尚無其他歷史報價紀錄。</div>` : `
+            <div class="qpc-table-wrap">
+              <table class="qpc-table">
+                <thead>
+                  <tr>
+                    <th>報價日期</th>
+                    <th>客戶名稱</th>
+                    <th>狀態</th>
+                    <th class="num">數量</th>
+                    <th class="num">當時報價</th>
+                    <th class="num">換算今年折數</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${(oth.recent_rows || []).map(r => `
+                    <tr>
+                      <td>${escapeHtml(r.quote_date)}</td>
+                      <td>${escapeHtml(r.customer_name || "-")}</td>
+                      <td>${escapeHtml(r.status || "-")}</td>
+                      <td class="num">${r.quantity}</td>
+                      <td class="num">$${r.unit_price.toLocaleString()}</td>
+                      <td class="num">${r.conv_discount_pct != null ? `${Number(r.conv_discount_pct).toFixed(1)}%` : "-"}</td>
+                    </tr>
+                  `).join("")}
+                </tbody>
+              </table>
+            </div>
+          `}
+        </div>
+      `;
+
+      bodyEl.innerHTML = `
+        <div class="qpc-kpi-grid">
+          <div class="qpc-kpi-card">
+            <div class="qpc-kpi-label">本次報價單價</div>
+            <div class="qpc-kpi-value">${curQuotePrice > 0 ? `$${curQuotePrice.toLocaleString()}` : "未填寫"}</div>
+          </div>
+          <div class="qpc-kpi-card">
+            <div class="qpc-kpi-label">${escapeHtml(cmp.current_year)}年經銷價（${escapeHtml(curSrc)}）</div>
+            <div class="qpc-kpi-value">${curDealer > 0 ? `$${curDealer.toLocaleString()}` : "查無"}</div>
+          </div>
+          <div class="qpc-kpi-card">
+            <div class="qpc-kpi-label">換算今年度折數</div>
+            <div class="qpc-kpi-value">${escapeHtml(curDiscStr)}</div>
+          </div>
+          <div class="qpc-kpi-card">
+            <div class="qpc-kpi-label">此客戶上次報價</div>
+            <div class="qpc-kpi-value">${custRows.length > 0 ? `$${custRows[0].unit_price.toLocaleString()}` : "無紀錄"}</div>
+          </div>
+        </div>
+        ${suggestHtml}
+        ${snapHtml}
+        ${custSectionHtml}
+        ${othSectionHtml}
+      `;
+
+      const applyBtn = document.getElementById("btnQpcApplySuggested");
+      if (applyBtn) {
+        applyBtn.addEventListener("click", () => {
+          const targetPrice = Number(applyBtn.getAttribute("data-sug-price") || 0);
+          if (targetPrice <= 0 || !qpcActiveContext?.itemId) return;
+          const tItemId = qpcActiveContext.itemId;
+          const applyFn = () => {
+            const dEst = document.getElementById(`d-${tItemId}-est-price`);
+            const mSug = document.getElementById(`${tItemId}-sug-price`);
+            if (dEst) {
+              dEst.value = String(targetPrice);
+              dEst.dispatchEvent(new Event("input", { bubbles: true }));
+              dEst.dispatchEvent(new Event("change", { bubbles: true }));
+            } else if (mSug) {
+              mSug.value = String(targetPrice);
+              mSug.dispatchEvent(new Event("input", { bubbles: true }));
+            }
+          };
+          if (typeof runWithExcelUndoCheckpoint === "function") {
+            runWithExcelUndoCheckpoint(applyFn);
+          } else {
+            applyFn();
+          }
+          showAuthToast(`已套用建議售價 $${targetPrice.toLocaleString()}`);
+          closeQuickPriceCompareModal();
+        });
+      }
+    } catch (err) {
+      bodyEl.innerHTML = `<div class="qpc-empty-note" style="color:#c62828;">讀取比價資料失敗：${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  function initQuickPriceCompareModalEvents() {
+    document.getElementById("btnCloseQpcModal")?.addEventListener("click", closeQuickPriceCompareModal);
+    document.getElementById("btnQpcCloseBottom")?.addEventListener("click", closeQuickPriceCompareModal);
+    document.getElementById("btnQpcOpenFullTab")?.addEventListener("click", () => {
+      const targetModel = qpcActiveContext?.model || "";
+      closeQuickPriceCompareModal();
+      const inpModel = document.getElementById("inputAnalysisModel");
+      if (inpModel && targetModel) inpModel.value = targetModel;
+      switchQuoteSubTab("analysis");
+      if (typeof runPriceAnalysis === "function") runPriceAnalysis();
+    });
+    const modal = document.getElementById("modalQuickPriceCompare");
+    if (modal) {
+      modal.addEventListener("click", (ev) => {
+        if (ev.target === modal) closeQuickPriceCompareModal();
+      });
+    }
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && modal && !modal.classList.contains("hidden")) {
+        closeQuickPriceCompareModal();
+      }
+    });
+  }
+
+  // 第 5 頁：歷史單價分析 (v1.7.0 升級：改以當年度最新經銷價精準重算折數、動態年度表頭、年度篩選與雙基準走勢圖)
   // ============================================================================
   let p5AnalysisRecordsCache = [];
+  let p5AnalysisAllRowsCache = [];
+
+  function syncAnalysisYearHeaderAndDropdown(allRows) {
+    const curYear = window.__shihlinDataGateway?.getCurrentCatalogYearSync
+      ? window.__shihlinDataGateway.getCurrentCatalogYearSync()
+      : String(new Date().getFullYear());
+    const thDealer = document.getElementById("thAnalysisCurrentDealerPrice");
+    if (thDealer) {
+      const shortY = curYear.slice(-2);
+      const indicator = thDealer.querySelector(".sort-indicator");
+      const indHtml = indicator ? indicator.outerHTML : "";
+      thDealer.innerHTML = `${shortY}年經銷價${indHtml}<span class="col-resizer"></span>`;
+    }
+    const selYear = document.getElementById("selAnalysisYear");
+    if (selYear) {
+      const prevVal = selYear.value;
+      const years = Array.from(new Set(
+        (allRows || []).map(r => String(r.quote_date || "").slice(0, 4)).filter(y => /^\d{4}$/.test(y))
+      )).sort((a, b) => Number(b) - Number(a));
+      selYear.innerHTML = `<option value="">全部年度</option>` + years.map(y => `<option value="${y}">${y} 年</option>`).join("");
+      if (prevVal && years.includes(prevVal)) selYear.value = prevVal;
+    }
+  }
+
+  function applyPriceAnalysisYearFilter() {
+    const selYear = document.getElementById("selAnalysisYear");
+    const targetYear = selYear ? selYear.value : "";
+    const filtered = targetYear
+      ? (p5AnalysisAllRowsCache || []).filter(m => String(m.quote_date || "").startsWith(targetYear))
+      : [...(p5AnalysisAllRowsCache || [])];
+    p5AnalysisRecordsCache = filtered;
+    const tbody = document.getElementById("quoteAnalysisTableBody");
+    if (filtered.length === 0) {
+      if (tbody) {
+        tbody.innerHTML = `<tr><td colspan="13" style="padding:32px; text-align:center; color:#7f8c8d;">查無相符的歷史報價明細紀錄。</td></tr>`;
+      }
+      renderPriceTrendSvgChart([]);
+      return;
+    }
+    renderPriceAnalysisTableBody(filtered);
+    const modelQuery = document.getElementById("inputAnalysisModel")?.value.trim() || "";
+    const initialFocusModel = modelQuery || (filtered[0]?.model_no || "");
+    const firstRow = tbody?.querySelector(".p5-analysis-row");
+    if (firstRow) firstRow.classList.add("selected-row");
+    updatePriceAnalysisFocusStats(initialFocusModel);
+  }
 
   function renderPriceAnalysisTableBody(records) {
     const tbody = document.getElementById("quoteAnalysisTableBody");
     if (!tbody) return;
     const enriched = (records || []).map(m => {
       const histPrice = Number(m.final_unit_price || 0);
-      const dealer26 = Number(m.dealer_price || histPrice || 0);
-      const histDisc = Number(m.discount_pct || (dealer26 > 0 ? (histPrice / dealer26) * 100 : 100));
-      const convDisc = dealer26 > 0 ? (histPrice / dealer26) * 100 : histDisc;
-      const diffAmt = histPrice - dealer26;
-      const diffRate = dealer26 > 0 ? (diffAmt / dealer26) * 100 : 0;
+      const oldDealer = Number(m.dealer_price || histPrice || 0);
+      const curDealer = Number(m.current_dealer_price || oldDealer || histPrice || 0);
+      const histDisc = Number(m.discount_pct || (oldDealer > 0 ? (histPrice / oldDealer) * 100 : 100));
+      const convDisc = curDealer > 0 ? (histPrice / curDealer) * 100 : histDisc;
+      const diffAmt = histPrice - curDealer;
+      const diffRate = curDealer > 0 ? (diffAmt / curDealer) * 100 : 0;
       const isWon = m.status === "已成交";
       const wonQty = isWon ? Number(m.quantity || 1) : 0;
       const wonPriceNum = isWon ? histPrice : null;
-      return { raw: m, histPrice, dealer26, histDisc, convDisc, diffAmt, diffRate, isWon, wonQty, wonPriceNum };
+      return { raw: m, histPrice, oldDealer, dealer26: curDealer, histDisc, convDisc, diffAmt, diffRate, isWon, wonQty, wonPriceNum };
     });
 
     if (p5SortState.key) {
@@ -30076,19 +31088,20 @@ document.addEventListener("DOMContentLoaded", () => {
     tbody.innerHTML = enriched.map((e, idx) => {
       const m = e.raw;
       const wonPriceStr = e.wonPriceNum != null ? e.wonPriceNum.toLocaleString() : "-";
-      const diffColor = e.diffAmt < 0 ? "#27ae60" : (e.diffAmt > 0 ? "#e74c3c" : "#2c3e50");
+      const diffColor = e.diffAmt < 0 ? "#c0392b" : (e.diffAmt > 0 ? "#15803d" : "var(--text-primary)");
+      const srcTip = `來源：${m.current_price_source || "歷史紀錄"}｜當時經銷價：$${e.oldDealer.toLocaleString()}`;
       return `
         <tr class="p5-analysis-row" data-idx="${idx}" data-model="${escapeHtml(m.model_no || '')}">
           <td class="col-idx">${idx + 1}</td>
           <td style="max-width:140px; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(m.customer_name || "")}</td>
-          <td style="font-weight:600; color:#2c3e50;">${escapeHtml(m.model_no || "")}</td>
+          <td style="font-weight:600; color:var(--text-primary);">${escapeHtml(m.model_no || "")}</td>
           <td style="text-align:center; font-family:Consolas, monospace;">${escapeHtml(m.quote_date || "")}</td>
           <td style="text-align:center;">${Number(m.quantity || 1)}</td>
           <td style="text-align:right; font-family:Consolas, monospace;">${e.histPrice.toLocaleString()}</td>
           <td style="text-align:center;">${e.wonQty}</td>
           <td style="text-align:center; font-family:Consolas, monospace;">${escapeHtml(wonPriceStr)}</td>
           <td style="text-align:right; font-family:Consolas, monospace;">${e.histDisc.toFixed(1)}%</td>
-          <td style="text-align:right; font-family:Consolas, monospace;">${e.dealer26.toLocaleString()}</td>
+          <td style="text-align:right; font-family:Consolas, monospace;" title="${escapeHtml(srcTip)}">${e.dealer26.toLocaleString()}</td>
           <td style="text-align:right; font-family:Consolas, monospace;">${e.convDisc.toFixed(1)}%</td>
           <td style="text-align:right; font-family:Consolas, monospace; color:${diffColor}; font-weight:600;">${e.diffAmt > 0 ? '+' : ''}${e.diffAmt.toLocaleString()}</td>
           <td style="text-align:right; font-family:Consolas, monospace; color:${diffColor}; font-weight:600;">${e.diffRate > 0 ? '+' : ''}${e.diffRate.toFixed(1)}%</td>
@@ -30123,7 +31136,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     try {
-      const url = `/api/price-analysis?sales_name=${encodeURIComponent(activeSales)}&model_keyword=${encodeURIComponent(modelQuery)}&customer_keyword=${encodeURIComponent(custQuery)}`;
+      const url = `/api/price-analysis?sales_name=${encodeURIComponent(activeSales)}&model_keyword=${encodeURIComponent(modelQuery)}&customer_keyword=${encodeURIComponent(custQuery)}&limit=5000`;
       const resp = await fetch(url);
       if (!resp.ok) throw new Error("讀取歷史單價分析失敗");
       const data = await resp.json();
@@ -30142,9 +31155,16 @@ document.addEventListener("DOMContentLoaded", () => {
         });
       }
 
-      p5AnalysisRecordsCache = matchedItems;
+      p5AnalysisAllRowsCache = matchedItems;
+      syncAnalysisYearHeaderAndDropdown(matchedItems);
 
-      if (matchedItems.length === 0) {
+      const selYearVal = document.getElementById("selAnalysisYear")?.value || "";
+      const visibleItems = selYearVal
+        ? matchedItems.filter(m => String(m.quote_date || "").startsWith(selYearVal))
+        : matchedItems;
+      p5AnalysisRecordsCache = visibleItems;
+
+      if (visibleItems.length === 0) {
         if (tbody) {
           tbody.innerHTML = `<tr><td colspan="13" style="padding:32px; text-align:center; color:#7f8c8d;">查無相符的歷史報價明細紀錄。</td></tr>`;
         }
@@ -30158,16 +31178,16 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
 
-      renderPriceAnalysisTableBody(matchedItems);
+      renderPriceAnalysisTableBody(visibleItems);
 
       // 預設聚焦第一筆產品或目前搜尋型號
-      const initialFocusModel = modelQuery || (matchedItems[0]?.model_no || "");
+      const initialFocusModel = modelQuery || (visibleItems[0]?.model_no || "");
       const firstRow = tbody?.querySelector(".p5-analysis-row");
       if (firstRow) firstRow.classList.add("selected-row");
       updatePriceAnalysisFocusStats(initialFocusModel);
 
       if (legacyContainer) {
-        legacyContainer.innerHTML = `<div>共 ${matchedItems.length} 筆歷史單價紀錄</div>`;
+        legacyContainer.innerHTML = `<div>共 ${visibleItems.length} 筆歷史單價紀錄</div>`;
       }
     } catch (err) {
       if (tbody) {
@@ -30195,8 +31215,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const prices = rows.map(r => Number(r.final_unit_price || 0)).filter(v => v > 0);
     const discs = rows.map(r => {
       const p = Number(r.final_unit_price || 0);
-      const d = Number(r.dealer_price || p || 0);
-      return Number(r.discount_pct || (d > 0 ? (p / d) * 100 : 100));
+      const d = Number(r.current_dealer_price || r.dealer_price || p || 0);
+      return d > 0 ? (p / d) * 100 : Number(r.discount_pct || 100);
     }).filter(v => v > 0);
 
     const minP = prices.length ? Math.min(...prices) : 0;
@@ -30220,22 +31240,31 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
-    // 依日期由舊到新排序
+    // 依日期由舊到新排序（含年份 YY/MM，跨年度趨勢一目了然）
     const sorted = [...rows].sort((a, b) => String(a.quote_date || "").localeCompare(String(b.quote_date || "")));
-    const pts = sorted.map(r => ({
-      date: String(r.quote_date || "").slice(5).replace("-", "/"),
-      price: Number(r.final_unit_price || 0)
-    })).filter(p => p.price > 0);
+    const pts = sorted.map(r => {
+      const ds = String(r.quote_date || "").replace(/\//g, "-");
+      const label = ds.length >= 7 ? `${ds.slice(2, 4)}/${ds.slice(5, 7)}` : ds;
+      return {
+        date: label,
+        fullDate: ds,
+        price: Number(r.final_unit_price || 0)
+      };
+    }).filter(p => p.price > 0);
 
     if (pts.length === 0) {
       box.innerHTML = `<div style="height:100%; display:flex; align-items:center; justify-content:center; color:#95a5a6;">無有效單價數據</div>`;
       return;
     }
 
+    // 若所選資料為單一型號，疊加「當年度最新經銷價」綠色基準線
+    const modelSet = new Set(rows.map(r => String(r.model_no || "").trim().toUpperCase()).filter(Boolean));
+    const refDealer = (modelSet.size === 1) ? Number(rows[0]?.current_dealer_price || 0) : 0;
+
     const w = 820;
     const h = 215;
-    const padL = 64;
-    const padR = 64;
+    const padL = 68;
+    const padR = 84;
     const padT = 22;
     const padB = 34;
     const plotW = w - padL - padR;
@@ -30243,8 +31272,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const vals = pts.map(p => p.price);
     const avgVal = Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
-    let minY = Math.min(...vals);
-    let maxY = Math.max(...vals);
+    const rangeVals = refDealer > 0 ? [...vals, refDealer] : vals;
+    let minY = Math.min(...rangeVals);
+    let maxY = Math.max(...rangeVals);
     if (minY === maxY) {
       minY = Math.max(0, Math.round(minY * 0.9));
       maxY = Math.round(maxY * 1.1) + 10;
@@ -30273,6 +31303,16 @@ document.addEventListener("DOMContentLoaded", () => {
       <text x="${w - padR + 6}" y="${avgY + 4}" fill="#e67e22" font-size="11" font-weight="700">均價</text>
     `;
 
+    let dealerLineSvg = "";
+    if (refDealer > 0) {
+      const dY = getY(refDealer);
+      const textOffset = Math.abs(dY - avgY) < 13 ? (dY <= avgY ? -6 : 12) : 4;
+      dealerLineSvg = `
+        <line x1="${padL}" y1="${dY}" x2="${w - padR}" y2="${dY}" stroke="#15803d" stroke-width="1.6" stroke-dasharray="3,3" />
+        <text x="${w - padR + 6}" y="${dY + textOffset}" fill="#15803d" font-size="10.5" font-weight="700">今年經銷</text>
+      `;
+    }
+
     const polyPoints = pts.map((p, i) => `${getX(i).toFixed(1)},${getY(p.price).toFixed(1)}`).join(" ");
     const lineSvg = pts.length > 1
       ? `<polyline fill="none" stroke="#3498db" stroke-width="2.5" points="${polyPoints}" />`
@@ -30284,7 +31324,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const showDate = pts.length <= 10 || i === 0 || i === pts.length - 1 || i % Math.ceil(pts.length / 6) === 0;
       return `
         <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4.5" fill="#e74c3c" stroke="#ffffff" stroke-width="1.5">
-          <title>${p.date}：$${p.price.toLocaleString()}</title>
+          <title>${escapeHtml(p.fullDate)}：$${p.price.toLocaleString()}</title>
         </circle>
         ${showDate ? `<text x="${cx.toFixed(1)}" y="${h - 10}" text-anchor="middle" fill="#7f8c8d" font-size="10.5">${escapeHtml(p.date)}</text>` : ""}
       `;
@@ -30296,6 +31336,7 @@ document.addEventListener("DOMContentLoaded", () => {
         <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${h - padB}" stroke="#bdc3c7" />
         <line x1="${padL}" y1="${h - padB}" x2="${w - padR}" y2="${h - padB}" stroke="#bdc3c7" />
         ${avgLineSvg}
+        ${dealerLineSvg}
         ${lineSvg}
         ${dotsSvg}
       </svg>
@@ -34305,6 +35346,7 @@ document.addEventListener("DOMContentLoaded", () => {
       p7ProductsListCache = (Array.isArray(allProds) ? allProds : []).filter(p => !p.is_special);
       p7DeactivatedListCache = Array.isArray(deactRaw) ? deactRaw : [];
 
+      populateP7CompareYearSelect();
       renderPersonalProductsTable();
       renderStandardProductsPage();
     } catch (err) {
@@ -34402,7 +35444,77 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  function buildP7RowHtml(p, section, cacheIdx, pageIdx, checkedSet) {
+  let p7FilteredStdListCache = [];
+
+  function populateP7CompareYearSelect() {
+    const selYear = document.getElementById("selP7CompareYear");
+    if (!selYear) return;
+    const prevVal = selYear.value;
+    const snaps = window.__shihlinDataGateway?.getPriceSnapshotsMetaSync
+      ? window.__shihlinDataGateway.getPriceSnapshotsMetaSync()
+      : [];
+    const optionsHtml = `<option value="">不對比歷年</option>` + snaps.map(s => (
+      `<option value="${escapeHtml(s.year)}">對比 ${escapeHtml(s.year)} 年</option>`
+    )).join("");
+    selYear.innerHTML = optionsHtml;
+    if (prevVal && snaps.some(s => s.year === prevVal)) {
+      selYear.value = prevVal;
+    }
+  }
+
+  function getP7CompareState() {
+    const selYear = document.getElementById("selP7CompareYear");
+    const selFilter = document.getElementById("selP7CompareFilter");
+    const year = selYear ? String(selYear.value || "").trim() : "";
+    const filter = (year && selFilter) ? String(selFilter.value || "all") : "all";
+    return { year, filter };
+  }
+
+  function evaluateP7RowCompare(prod, compareYear, isPersonal) {
+    if (!compareYear) return null;
+    const activeSales = getActiveSalesName();
+    const curDealer = Number(prod?.dealer_price || 0);
+    const snapHit = window.__shihlinDataGateway?.lookupSnapshotPriceSync
+      ? window.__shihlinDataGateway.lookupSnapshotPriceSync(activeSales, prod?.model_no || "", compareYear, isPersonal)
+      : null;
+    if (!snapHit || Number(snapHit.dealer_price || 0) <= 0) {
+      return { status: "new", prev_dealer: 0, diff_amt: null, diff_rate: null, source: "" };
+    }
+    const prevDealer = Number(snapHit.dealer_price || 0);
+    const diffAmt = Math.round(curDealer - prevDealer);
+    const diffRate = (diffAmt / prevDealer) * 100;
+    return {
+      status: diffAmt > 0 ? "up" : (diffAmt < 0 ? "down" : "same"),
+      prev_dealer: prevDealer,
+      diff_amt: diffAmt,
+      diff_rate: diffRate,
+      source: snapHit.source || ""
+    };
+  }
+
+  function syncP7CompareHeadersAndFilterUI() {
+    const { year } = getP7CompareState();
+    const hasYear = Boolean(year);
+    const selFilter = document.getElementById("selP7CompareFilter");
+    const summaryBar = document.getElementById("p7CompareSummaryBar");
+    if (selFilter) selFilter.classList.toggle("hidden", !hasYear);
+    if (summaryBar && !hasYear) summaryBar.classList.add("hidden");
+
+    const toggleTh = (id, show, labelText) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.toggle("hidden", !show);
+      if (show && labelText) {
+        el.innerHTML = `${escapeHtml(labelText)}<span class="col-resizer"></span>`;
+      }
+    };
+    toggleTh("thP7PersonalCmpPrice", hasYear && !isP7DeactivatedView, `${year}經銷價`);
+    toggleTh("thP7PersonalCmpDiff", hasYear && !isP7DeactivatedView, `漲跌幅`);
+    toggleTh("thP7StdCmpPrice", hasYear, `${year}經銷價`);
+    toggleTh("thP7StdCmpDiff", hasYear, `漲跌幅`);
+  }
+
+  function buildP7RowHtml(p, section, cacheIdx, pageIdx, checkedSet, compareYear = "") {
     const dealerP = Number(p.dealer_price || 0);
     const listP = Number(p.list_price || (dealerP > 0 ? Math.round(dealerP * 2) : 0));
     const isMto = String(p.spec || "").includes("訂購品") || Number(p.is_mto || 0) > 0 || Number(p.is_order_item || 0) > 0;
@@ -34417,6 +35529,26 @@ document.addEventListener("DOMContentLoaded", () => {
     const isSel = isChecked || isFormSel;
     const badgeHtml = isPersonal ? `<span class="p7-personal-tag">個人牌價表</span>` : "";
 
+    let cmpColsHtml = "";
+    if (compareYear) {
+      const cmp = evaluateP7RowCompare(p, compareYear, isPersonal);
+      if (!cmp || cmp.status === "new") {
+        cmpColsHtml = `
+          <td style="text-align:right; font-family:Consolas, monospace; color:var(--text-secondary);">-</td>
+          <td style="text-align:center;"><span class="p7-diff-new">新增</span></td>
+        `;
+      } else {
+        const srcTag = isPersonal && cmp.source ? `<span class="p7-src-tag">${escapeHtml(cmp.source)}</span>` : "";
+        let diffHtml = `<span class="p7-diff-same">-</span>`;
+        if (cmp.status === "up") diffHtml = `<span class="p7-diff-up">+${cmp.diff_rate.toFixed(1)}%</span>`;
+        else if (cmp.status === "down") diffHtml = `<span class="p7-diff-down">${cmp.diff_rate.toFixed(1)}%</span>`;
+        cmpColsHtml = `
+          <td style="text-align:right; font-family:Consolas, monospace;" title="差額：${cmp.diff_amt > 0 ? '+' : ''}${cmp.diff_amt.toLocaleString()}">${cmp.prev_dealer.toLocaleString()}${srcTag}</td>
+          <td style="text-align:right; font-family:Consolas, monospace;" title="差額：${cmp.diff_amt > 0 ? '+' : ''}${cmp.diff_amt.toLocaleString()}">${diffHtml}</td>
+        `;
+      }
+    }
+
     return `
       <tr class="p7-prod-row ${isPersonal ? 'p7-personal-row' : 'p7-std-row'} ${isSel ? 'selected-row' : ''}" data-section="${section}" data-key="${escapeHtml(rowKey)}" data-cache-idx="${cacheIdx}">
         <td class="col-check-cell">
@@ -34425,6 +35557,7 @@ document.addEventListener("DOMContentLoaded", () => {
         <td style="font-weight:600; color:var(--text-primary);">${escapeHtml(p.model_no || "")}${badgeHtml}</td>
         <td style="text-align:right; font-family:Consolas, monospace;">${listP.toLocaleString()}</td>
         <td style="text-align:right; font-family:Consolas, monospace;">${dealerP.toLocaleString()}</td>
+        ${cmpColsHtml}
         <td style="max-width:300px; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.spec || "")}</td>
         <td style="text-align:center; font-weight:700; color:#e67e22;">${isMto ? "V" : ""}</td>
       </tr>
@@ -34498,21 +35631,28 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
+    const { year: compareYear, filter: compareFilter } = getP7CompareState();
+    syncP7CompareHeadersAndFilterUI();
     const filteredPersonal = (p7PersonalListCache || []).filter(p => {
-      if (!kw) return true;
-      return [p.model_no, p.spec, p.note].some(v => String(v || "").toLowerCase().includes(kw));
+      if (kw && ![p.model_no, p.spec, p.note].some(v => String(v || "").toLowerCase().includes(kw))) return false;
+      if (compareYear && compareFilter !== "all") {
+        const cmp = evaluateP7RowCompare(p, compareYear, true);
+        if (!cmp || cmp.status !== compareFilter) return false;
+      }
+      return true;
     });
     if (countBadge) countBadge.textContent = `共 ${filteredPersonal.length} 筆`;
 
+    const personalColspan = compareYear ? 8 : 6;
     if (filteredPersonal.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:18px; color:#64748b; font-size:13px;">尚無符合的個人牌價表（可於上方新增至個人牌價表）</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="${personalColspan}" style="text-align:center; padding:18px; color:#64748b; font-size:13px;">尚無符合的個人牌價表（可於上方新增至個人牌價表）</td></tr>`;
       wirePersonalCheckboxes(".p7-personal-row-chk");
       applyProductManagementPermissions();
       return;
     }
 
     tbody.innerHTML = filteredPersonal
-      .map((p, idx) => buildP7RowHtml(p, "personal", idx, idx, p7CheckedPersonalIds))
+      .map((p, idx) => buildP7RowHtml(p, "personal", idx, idx, p7CheckedPersonalIds, compareYear))
       .join("");
 
     wirePersonalCheckboxes(".p7-personal-row-chk");
@@ -34539,7 +35679,40 @@ document.addEventListener("DOMContentLoaded", () => {
     const countBadge = document.getElementById("lblStdProdCountBadge");
     if (!tbody) return;
 
-    const totalStdCount = p7ProductsListCache.length;
+    const { year: compareYear, filter: compareFilter } = getP7CompareState();
+    syncP7CompareHeadersAndFilterUI();
+
+    let displayStdList = p7ProductsListCache;
+    if (compareYear) {
+      let cntUp = 0, cntDown = 0, cntSame = 0, cntNew = 0;
+      const matched = [];
+      for (let i = 0; i < p7ProductsListCache.length; i += 1) {
+        const p = p7ProductsListCache[i];
+        const cmp = evaluateP7RowCompare(p, compareYear, false);
+        if (!cmp || cmp.status === "new") cntNew += 1;
+        else if (cmp.status === "up") cntUp += 1;
+        else if (cmp.status === "down") cntDown += 1;
+        else cntSame += 1;
+        if (compareFilter === "all" || (cmp && cmp.status === compareFilter)) {
+          matched.push(p);
+        }
+      }
+      displayStdList = matched;
+      const summaryBar = document.getElementById("p7CompareSummaryBar");
+      if (summaryBar) {
+        summaryBar.classList.remove("hidden");
+        summaryBar.innerHTML = `
+          <span><strong>公司牌價對比 ${escapeHtml(compareYear)} 年：</strong></span>
+          <span class="p7-diff-up">漲價 ${cntUp.toLocaleString()} 筆</span>
+          <span class="p7-diff-down">降價 ${cntDown.toLocaleString()} 筆</span>
+          <span class="p7-diff-same">不變 ${cntSame.toLocaleString()} 筆</span>
+          <span>歷年無資料 ${cntNew.toLocaleString()} 筆</span>
+        `;
+      }
+    }
+    p7FilteredStdListCache = displayStdList;
+
+    const totalStdCount = displayStdList.length;
     const totalPages = Math.max(1, Math.ceil(totalStdCount / P7_PAGE_SIZE));
     if (p7ProdPage > totalPages) p7ProdPage = totalPages;
     if (countBadge) countBadge.textContent = `共 ${totalStdCount} 筆`;
@@ -34557,17 +35730,18 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     };
 
+    const stdColspan = compareYear ? 8 : 6;
     if (totalStdCount === 0) {
-      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:24px; color:#7f8c8d;">查無相符的公司發行牌價表</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="${stdColspan}" style="text-align:center; padding:24px; color:#7f8c8d;">查無相符的公司發行牌價表</td></tr>`;
       wireStdCheckboxes();
       applyProductManagementPermissions();
       return;
     }
 
     const startIdx = (p7ProdPage - 1) * P7_PAGE_SIZE;
-    const pageRows = p7ProductsListCache.slice(startIdx, startIdx + P7_PAGE_SIZE);
+    const pageRows = displayStdList.slice(startIdx, startIdx + P7_PAGE_SIZE);
     tbody.innerHTML = pageRows
-      .map((p, idx) => buildP7RowHtml(p, "standard", startIdx + idx, idx, p7CheckedStdModels))
+      .map((p, idx) => buildP7RowHtml(p, "standard", startIdx + idx, idx, p7CheckedStdModels, compareYear))
       .join("");
 
     wireStdCheckboxes();
@@ -34575,7 +35749,7 @@ document.addEventListener("DOMContentLoaded", () => {
       tr.addEventListener("click", (e) => {
         if (e.target.closest(".col-check-cell")) return;
         const cacheIdx = parseInt(tr.getAttribute("data-cache-idx"), 10);
-        const prod = p7ProductsListCache[cacheIdx];
+        const prod = displayStdList[cacheIdx];
         if (!prod) return;
         const rowKey = tr.getAttribute("data-key") || getStdProdRowKey(prod, cacheIdx);
         p7SelectedProductObj = { ...prod, is_special: 0, _rowKey: rowKey };
@@ -35820,7 +36994,41 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-27）｜統一接回既有 40 步 Excel 復原引擎，消除雙復原衝突</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-29）｜新增歷年牌價年度封存、跨年度漲跌對比與報價浮動比價視窗</span>
+        <span class="help-changelog-tag">最新版本・三階段一次到位（換發新年度牌價前必備）</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>防止換年牌價覆蓋歷史紀錄</strong>：原本雲端僅保留單一份 <code>products_master.json</code>，跨年度匯入新牌價將直接洗掉舊年度牌價與經銷價。<br>
+          2. <strong>解決報價當下需跳頁查價痛點</strong>：圖一點擊「查詢歷史價格」原本會離開新建報價分頁，且無法立即得知原廠今年度是否已調漲及應調整之建議售價。<br>
+          3. <strong>修正歷史單價折數基準偏差</strong>：原本「歷史單價」分頁寫死「26年經銷價」且實際讀取的是舊報價單當時之經銷價，並有預設 100 筆查詢上限；現已改為真正對齊當年度最新牌價表。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>cloud_backend/cloud_gateway.gs</code>：新增共用檔 <code>products_price_snapshots.json</code> 與三個介面 <code>get_price_snapshots</code>、<code>admin_archive_price_snapshot</code>、<code>admin_delete_price_snapshot</code>；擴充 <code>handleAdminUploadProductsMaster</code> 支援覆蓋前自動封存舊年度；於業務工作區新增 <code>personal_price_history</code> 欄位。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.7.0</code>；新增獨立 IndexedDB 鍵 <code>price_snapshots_v1</code> 與快照核心函式（<code>buildSlimPriceSnapshotItems</code>、<code>recordPersonalPriceHistoryBeforeEdit</code>、<code>lookupCatalogCurrentPrice</code>、<code>lookupSnapshotPriceForModel</code>、<code>buildModelPriceCompareResult</code>）；新增 <code>/api/price-snapshots*</code> 與 <code>/api/price-compare</code>；升級 <code>/api/price-analysis</code> 並回傳 <code>current_dealer_price</code>；新增 <code>openQuickPriceCompareModal</code>、<code>refreshBannerPriceAlertPill</code>；擴充圖二 <code>renderPersonalProductsTable</code>／<code>renderStandardProductsPage</code> 與管理員 <code>initAdminStandardProductsImportUI</code>。<br>
+          3. <code>web/index.html</code> &amp; <code>web/css/style.css</code>：新增 <code>#modalQuickPriceCompare</code>、<code>#modalArchivePriceSnapshot</code>、產品與牌價頁「對比年度／異動篩選」控制列、歷史單價頁「年度篩選」與動態年度表頭；更新資源參數至 <code>20261229_v1_7_0</code>。<br>
+          4. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.7.0</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>權限與資料隔離</strong>：封存、補匯入與刪除歷年公司牌價快照僅限系統管理員操作；個人牌價修改歷史紀錄與歷史報價查詢皆嚴格依登入業務身分隔離，絕不混入他人底價或報價金額。<br>
+          2. <strong>維持既有價差建議價</strong>：當今年度經銷價相對最近封存年度調漲時，自動依「參考價 × (今年經銷價 ÷ 舊年度經銷價)」計算並套用既有報價捨入設定，一鍵套用時納入既有 40 步 Excel 復原堆疊。<br>
+          3. <strong>防誤蓋與容量保護</strong>：匯入新年度公司發行牌價表時預設勾選「覆蓋前先自動封存舊牌價」；歷年快照壓縮為 <code>[牌價, 經銷價]</code> 並獨立存於 IndexedDB，不占用 localStorage 5MB 配額。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 若要讓全公司所有裝置共享雲端歷年牌價快照，請將更新後的 <code>cloud_backend/cloud_gateway.gs</code> 重新貼上並發布為 Google Apps Script 新版本部署。<br>
+          2. 每年換發新年度牌價前，管理員應於「設定 → 公司發行牌價表管理」先確認上年度已出現於「已封存歷年牌價年度」清單中，再匯入新年度檔案。<br>
+          3. 本系統歷年對比與提醒介面嚴格維持無彩色 Emoji 與 iPhone 動態視窗高度（<code>100dvh</code>）／底部安全邊距。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.6.8（2026-12-27）｜統一接回既有 40 步 Excel 復原引擎，消除雙復原衝突</span>
         <span class="help-changelog-tag">最新版本・穩定連續 40 步復原／重做與步數提示</span>
       </div>
       <div class="help-changelog-grid">
@@ -42718,6 +43926,15 @@ document.addEventListener("DOMContentLoaded", () => {
         pendingStdRows = rows;
         pendingFileName = file.name;
         const estCount = Math.max(0, rows.length - 1);
+        const curCatYear = window.__shihlinDataGateway?.getCurrentCatalogYearSync
+          ? window.__shihlinDataGateway.getCurrentCatalogYearSync()
+          : String(new Date().getFullYear());
+        const inpYear = document.getElementById("inputConfirmStdProdYear");
+        const inpPrevYear = document.getElementById("inputConfirmStdProdPrevYear");
+        const chkAutoArch = document.getElementById("chkConfirmStdProdAutoArchive");
+        if (inpYear) inpYear.value = curCatYear;
+        if (inpPrevYear) inpPrevYear.value = curCatYear;
+        if (chkAutoArch) chkAutoArch.checked = true;
         if (lblMsg) {
           lblMsg.textContent = `確定將「${file.name}」（約 ${estCount.toLocaleString()} 筆）匯入為全公司共用「公司發行牌價表」，並同步至正式雲端資料庫嗎？`;
         }
@@ -42737,9 +43954,30 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         if (!Array.isArray(pendingStdRows) || pendingStdRows.length === 0) return;
 
+        const targetYear = String(document.getElementById("inputConfirmStdProdYear")?.value || "").replace(/[^0-9]/g, "").slice(0, 4) || String(new Date().getFullYear());
+        const shouldAutoArchive = Boolean(document.getElementById("chkConfirmStdProdAutoArchive")?.checked);
+        const prevArchiveYear = shouldAutoArchive
+          ? (String(document.getElementById("inputConfirmStdProdPrevYear")?.value || "").replace(/[^0-9]/g, "").slice(0, 4) || "")
+          : "";
+
         setStdBanner(`正在匯入「${pendingFileName}」至公司發行牌價表並同步正式雲端，請稍候...`, "normal");
         btnImport.disabled = true;
         try {
+          let localArchivedNote = "";
+          // 覆蓋本機現行標準牌價前，先自動封存舊版為年度基準快照
+          if (shouldAutoArchive && prevArchiveYear) {
+            try {
+              const archResp = await fetch("/api/price-snapshots/archive-current", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ year: prevArchiveYear, updated_by: getActiveSalesName() })
+              });
+              if (archResp.ok) {
+                localArchivedNote = `（已先自動封存 ${prevArchiveYear} 年度基準）`;
+              }
+            } catch (e) {}
+          }
+
           const resp = await fetch("/api/batch/import-products", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -42752,10 +43990,17 @@ document.addEventListener("DOMContentLoaded", () => {
           const res = await resp.json();
           if (!resp.ok) throw new Error(res.detail || "寫入公司發行牌價表失敗");
 
+          if (window.__shihlinDataGateway?.setCurrentCatalogYear) {
+            await window.__shihlinDataGateway.setCurrentCatalogYear(targetYear);
+          }
+
           const gwCfg = window.__shihlinDataGateway ? window.__shihlinDataGateway.getConfig() : { mode: "local_builtin", url: "" };
           let cloudNote = "（目前為本機暫存模式，尚未同步雲端）";
           if (gwCfg.mode === "cloud_drive" && gwCfg.url && Array.isArray(res.products) && res.products.length > 0) {
-            const cloudRes = await window.__shihlinDataGateway.uploadStandardProductsMaster(res.products);
+            const cloudRes = await window.__shihlinDataGateway.uploadStandardProductsMaster(res.products, {
+              price_year: targetYear,
+              archive_previous_year: prevArchiveYear
+            });
             cloudNote = `，且已寫入正式雲端 ${cloudRes?.root_folder || "資料庫"}`;
           }
 
@@ -42764,7 +44009,8 @@ document.addEventListener("DOMContentLoaded", () => {
             try { await searchStandardProductsInMgmt(); } catch (e) {}
           }
           await refreshAdminStandardProductsBadge();
-          const finalMsg = `${res.message || "公司發行牌價表更新完成"}${cloudNote}`;
+          await refreshAdminPriceSnapshotsList();
+          const finalMsg = `${res.message || "公司發行牌價表更新完成"}${localArchivedNote}${cloudNote}`;
           setStdBanner(`[匯入成功] ${finalMsg}`, "ok");
           showAuthToast("已完成公司發行牌價表匯入與雲端同步", 4500);
         } catch (err) {
@@ -42774,6 +44020,193 @@ document.addEventListener("DOMContentLoaded", () => {
           btnImport.disabled = false;
         }
       });
+    }
+
+    // 管理員歷年牌價封存與補匯入控制
+    const btnArchiveCur = document.getElementById("btnAdminArchiveCurrentPrices");
+    const btnImportSnap = document.getElementById("btnAdminImportSnapshotExcel");
+    const inpSnapFile = document.getElementById("inputAdminSnapshotExcelFile");
+    const snapModal = document.getElementById("modalArchivePriceSnapshot");
+    const snapTitle = document.getElementById("lblArchiveSnapTitle");
+    const snapDesc = document.getElementById("lblArchiveSnapDesc");
+    const snapYearInp = document.getElementById("inputArchiveSnapYear");
+    const btnCloseSnap = document.getElementById("btnCloseArchiveSnapModal");
+    const btnCancelSnap = document.getElementById("btnCancelArchiveSnap");
+    const btnConfirmSnap = document.getElementById("btnConfirmArchiveSnap");
+
+    let snapModalMode = "archive_current";
+    let pendingSnapRows = [];
+    let pendingSnapFileName = "";
+
+    const closeSnapModal = () => {
+      if (snapModal) snapModal.classList.add("hidden");
+      pendingSnapRows = [];
+      pendingSnapFileName = "";
+    };
+    btnCloseSnap?.addEventListener("click", closeSnapModal);
+    btnCancelSnap?.addEventListener("click", closeSnapModal);
+
+    async function refreshAdminPriceSnapshotsList() {
+      const box = document.getElementById("adminPriceSnapshotsList");
+      if (!box) return;
+      try {
+        const resp = await fetch("/api/price-snapshots");
+        const data = resp.ok ? await resp.json() : { snapshots: [] };
+        const list = Array.isArray(data.snapshots) ? data.snapshots : [];
+        if (list.length === 0) {
+          box.innerHTML = `<div class="admin-snapshots-empty">尚未封存任何年度牌價快照。換發新年度牌價前，建議先點擊「封存現行牌價為年度基準」。</div>`;
+          return;
+        }
+        box.innerHTML = list.map(s => {
+          const dtStr = s.updated_at ? String(s.updated_at).slice(0, 10) : "";
+          return `
+            <div class="admin-snapshot-row">
+              <div>
+                <strong>${escapeHtml(s.label || `${s.year}年度牌價`)}</strong>
+                <span class="admin-snapshot-meta">${Number(s.count || 0).toLocaleString()} 筆${dtStr ? `｜更新 ${escapeHtml(dtStr)}` : ""}</span>
+              </div>
+              <button type="button" class="fluent-btn btn-del-price-snap" data-year="${escapeHtml(s.year)}" style="padding:3px 10px; font-size:0.8rem; color:#c62828;">刪除</button>
+            </div>
+          `;
+        }).join("");
+        box.querySelectorAll(".btn-del-price-snap").forEach(btn => {
+          btn.addEventListener("click", async () => {
+            if (!canAccessAdminConsole()) {
+              showAuthToast("[權限不足] 僅限系統管理員刪除歷年牌價快照");
+              return;
+            }
+            const y = btn.getAttribute("data-year") || "";
+            const ok = await promptConfirmDeleteCustomer({
+              title: "刪除歷年牌價快照",
+              message: `確定要刪除「${y} 年度牌價快照」嗎？刪除後將無法再於畫面對比該年度牌價。`,
+              confirmText: "確定刪除"
+            });
+            if (!ok) return;
+            try {
+              await fetch(`/api/price-snapshots/${encodeURIComponent(y)}`, { method: "DELETE" });
+              const gwCfg = window.__shihlinDataGateway?.getConfig?.();
+              if (gwCfg && gwCfg.mode === "cloud_drive" && gwCfg.url && window.__shihlinDataGateway.deletePriceSnapshotCloud) {
+                await window.__shihlinDataGateway.deletePriceSnapshotCloud(y);
+              }
+              await refreshAdminPriceSnapshotsList();
+              populateP7CompareYearSelect();
+              showAuthToast(`已刪除 ${y} 年度牌價快照`);
+            } catch (err) {
+              showAuthToast(`刪除失敗：${err?.message || err}`);
+            }
+          });
+        });
+      } catch (e) {}
+    }
+
+    btnArchiveCur?.addEventListener("click", () => {
+      if (!canAccessAdminConsole()) {
+        showAuthToast("[權限不足] 僅限系統管理員封存牌價快照");
+        return;
+      }
+      snapModalMode = "archive_current";
+      const curY = window.__shihlinDataGateway?.getCurrentCatalogYearSync
+        ? window.__shihlinDataGateway.getCurrentCatalogYearSync()
+        : String(new Date().getFullYear());
+      if (snapTitle) snapTitle.textContent = "封存現行牌價為年度基準";
+      if (snapDesc) snapDesc.textContent = "系統將把目前「公司發行牌價表」的型號、牌價與經銷價完整複製為獨立年度基準檔，之後上傳新年度牌價仍可隨時比對漲跌幅。";
+      if (snapYearInp) snapYearInp.value = curY;
+      snapModal?.classList.remove("hidden");
+    });
+
+    btnImportSnap?.addEventListener("click", () => {
+      if (!canAccessAdminConsole()) {
+        showAuthToast("[權限不足] 僅限系統管理員補匯入歷年牌價");
+        return;
+      }
+      if (!inpSnapFile) return;
+      inpSnapFile.value = "";
+      inpSnapFile.click();
+    });
+
+    inpSnapFile?.addEventListener("change", async () => {
+      const file = inpSnapFile.files && inpSnapFile.files[0];
+      if (!file) return;
+      try {
+        const parsed = await parseExcelOrCsvFileInBrowser(file);
+        const rows = parsed.sheets["經銷牌價表參考"] || parsed.sheets["公司發行牌價表"] || parsed.sheets["產品資料"] || parsed.firstSheetRows || [];
+        if (!Array.isArray(rows) || rows.length === 0) {
+          showAuthToast("檔案內沒有可匯入的牌價資料");
+          return;
+        }
+        snapModalMode = "import_excel";
+        pendingSnapRows = rows;
+        pendingSnapFileName = file.name;
+        const mYear = String(file.name || "").match(/(20\d{2})/);
+        const defaultOldYear = mYear ? mYear[1] : String(new Date().getFullYear() - 1);
+        if (snapTitle) snapTitle.textContent = "補匯入歷年牌價 (Excel)";
+        if (snapDesc) snapDesc.textContent = `將「${file.name}」僅匯入為歷年對比基準檔，不會覆蓋目前正在使用的公司發行牌價表。`;
+        if (snapYearInp) snapYearInp.value = defaultOldYear;
+        snapModal?.classList.remove("hidden");
+      } catch (err) {
+        setStdBanner(`[解析失敗] ${err?.message || err}`, "err");
+        showAuthToast(`解析歷年牌價失敗：${err?.message || err}`);
+      }
+    });
+
+    btnConfirmSnap?.addEventListener("click", async () => {
+      const yearVal = String(snapYearInp?.value || "").replace(/[^0-9]/g, "").slice(0, 4);
+      if (!yearVal || Number(yearVal) < 2000 || Number(yearVal) > 2100) {
+        showAuthToast("請輸入有效的四位數西元年度");
+        return;
+      }
+      const mode = snapModalMode;
+      const rowsToImport = pendingSnapRows;
+      const fName = pendingSnapFileName;
+      closeSnapModal();
+      setStdBanner(`正在儲存 ${yearVal} 年度牌價快照...`, "normal");
+      try {
+        const url = mode === "import_excel" ? "/api/price-snapshots/import" : "/api/price-snapshots/archive-current";
+        const body = mode === "import_excel"
+          ? { year: yearVal, rows: rowsToImport, updated_by: getActiveSalesName() }
+          : { year: yearVal, updated_by: getActiveSalesName() };
+        const resp = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body)
+        });
+        const res = await resp.json();
+        if (!resp.ok) throw new Error(res.detail || "儲存年度快照失敗");
+
+        let cloudNote = "（本機已儲存）";
+        const gwCfg = window.__shihlinDataGateway?.getConfig?.();
+        if (gwCfg && gwCfg.mode === "cloud_drive" && gwCfg.url && window.__shihlinDataGateway.archivePriceSnapshotCloud) {
+          try {
+            await window.__shihlinDataGateway.archivePriceSnapshotCloud({
+              year: yearVal,
+              label: `${yearVal}年度牌價`,
+              items: res.items
+            });
+            cloudNote = "（已同步至正式雲端）";
+          } catch (cloudErr) {
+            cloudNote = `（本機已儲存；雲端同步失敗：${cloudErr?.message || "請確認後端已部署最新版"}）`;
+          }
+        }
+        await refreshAdminPriceSnapshotsList();
+        populateP7CompareYearSelect();
+        setStdBanner(`[封存完成] ${res.message || `${yearVal} 年度快照已儲存`}${fName ? `（${fName}）` : ""}${cloudNote}`, "ok");
+        showAuthToast(`${yearVal} 年度牌價快照已完成`, 4000);
+      } catch (err) {
+        setStdBanner(`[封存失敗] ${err?.message || err}`, "err");
+        showAuthToast(`封存失敗：${err?.message || err}`, 5000);
+      }
+    });
+
+    // 初次進入嘗試背景載入已封存年度清單（並於雲端連線時同步最新快照）
+    window.__shihlinRefreshAdminPriceSnapshots = refreshAdminPriceSnapshotsList;
+    refreshAdminPriceSnapshotsList();
+    if (window.__shihlinDataGateway?.syncPriceSnapshotsFromCloud) {
+      window.__shihlinDataGateway.syncPriceSnapshotsFromCloud(false).then((r) => {
+        if (r && r.updated) {
+          refreshAdminPriceSnapshotsList();
+          populateP7CompareYearSelect();
+        }
+      }).catch(() => {});
     }
   }
 
@@ -48981,6 +50414,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupAuthAndImpersonationEvents();
   initCloudConnectionSettingsUI();
   initAdminStandardProductsImportUI();
+  initQuickPriceCompareModalEvents();
   initSpecialPriceApplicationModule();
   initMultiUserSimulationTester();
   initSalesForecastModule();

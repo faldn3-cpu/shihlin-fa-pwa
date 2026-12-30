@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261229_v1_7_0" />
+  <link rel="stylesheet" href="css/style.css?v=20261230_v1_7_1" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -2885,18 +2885,23 @@
             <input type="file" id="inputAdminStdProdExcelFile" accept=".xlsx,.xls,.csv" style="display:none;" />
             <input type="file" id="inputAdminSnapshotExcelFile" accept=".xlsx,.xls,.csv" style="display:none;" />
             <button type="button" id="btnAdminImportStdProducts" class="fluent-btn primary">匯入公司發行牌價表 (Excel)</button>
-            <button type="button" id="btnAdminArchiveCurrentPrices" class="fluent-btn">封存現行牌價為年度基準</button>
-            <button type="button" id="btnAdminImportSnapshotExcel" class="fluent-btn">補匯入歷年牌價 (Excel)</button>
           </div>
           <div id="adminStdProductsStatusBanner" class="cloud-gateway-status-box" style="margin-top: 12px;">
-            支援標準牌價表 Excel 欄位：規格(型號)、牌價、經銷價、說明、訂購品(V)。匯入後將即時同步至正式雲端資料庫，供全體業務共用。
+            支援標準牌價表 Excel 欄位：規格(型號)、牌價、經銷價、說明、訂購品(V)。匯入新年度檔案時系統會自動保留舊價格作為去年基準，並同步至正式雲端資料庫。
           </div>
-          <div class="admin-snapshots-panel">
-            <div class="admin-snapshots-header">已封存歷年牌價年度</div>
-            <div id="adminPriceSnapshotsList" class="admin-snapshots-list">
-              <div class="admin-snapshots-empty">尚未封存任何年度牌價快照。換發新年度牌價前，建議先點擊「封存現行牌價為年度基準」。</div>
+          <details class="admin-snapshots-details">
+            <summary class="admin-snapshots-summary">進階：管理歷年牌價備份</summary>
+            <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px;">
+              <button type="button" id="btnAdminArchiveCurrentPrices" class="fluent-btn">封存現行牌價為年度基準</button>
+              <button type="button" id="btnAdminImportSnapshotExcel" class="fluent-btn">補匯入歷年牌價 (Excel)</button>
             </div>
-          </div>
+            <div class="admin-snapshots-panel" style="margin-top:10px;">
+              <div class="admin-snapshots-header">已留存歷年牌價年度</div>
+              <div id="adminPriceSnapshotsList" class="admin-snapshots-list">
+                <div class="admin-snapshots-empty">尚未留存任何歷年牌價。匯入新年度牌價時會自動幫您留存舊價格。</div>
+              </div>
+            </div>
+          </details>
         </div>
 
         <!-- 【管理區塊二：業務人員與權限設定】 -->
@@ -5536,9 +5541,12 @@
           </div>
           <div class="form-group" style="margin:0;">
             <label class="form-label" for="selSpImportQuote">從本人報價單帶入產品明細</label>
-            <select id="selSpImportQuote" class="form-control">
-              <option value="">-- 選擇報價單自動帶入品名與數量 --</option>
-            </select>
+            <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+              <select id="selSpImportQuote" class="form-control" style="flex:1; min-width:190px;">
+                <option value="">-- 選擇報價單自動帶入品名與數量 --</option>
+              </select>
+              <button type="button" id="btnSpApplyLastYearPrices" class="fluent-btn sp-old-price-btn" title="將明細表中查得到去年價格的項目，希望價格一鍵改用去年舊價">希望價格改用去年舊價</button>
+            </div>
           </div>
         </div>
 
@@ -5949,13 +5957,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261229_v1_7_0"></script>
+  <script src="js/app.js?v=20261230_v1_7_1"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261229_v1_7_0')
+        navigator.serviceWorker.register('./sw.js?v=20261230_v1_7_1')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

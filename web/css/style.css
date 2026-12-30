@@ -19283,3 +19283,169 @@ html[data-theme="dark"] .banner-price-alert-btn.tone-danger {
     font-size: 16px;
   }
 }
+
+/* ============================================================================
+   極簡版「今年 / 去年 / 差多少」與「沿用舊價申請專案單」(v1.7.1)
+   ============================================================================ */
+.qpc-three-col-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.qpc-big-card {
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border-light, #e2e8f0);
+  background: var(--bg-subtle, #f8fafc);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.qpc-big-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary, #64748b);
+}
+
+.qpc-big-value {
+  font-size: 1.28rem;
+  font-weight: 800;
+  font-family: Consolas, monospace;
+  color: var(--text-primary);
+}
+
+.qpc-big-sub {
+  font-size: 0.78rem;
+  color: var(--text-secondary, #64748b);
+}
+
+.qpc-big-card.is-up {
+  border-color: rgba(220, 38, 38, 0.35);
+  background: rgba(254, 242, 242, 0.85);
+}
+
+.qpc-big-card.is-up .qpc-big-value {
+  color: #b91c1c;
+}
+
+.qpc-big-card.is-down {
+  border-color: rgba(21, 128, 61, 0.35);
+  background: rgba(240, 253, 244, 0.85);
+}
+
+.qpc-big-card.is-down .qpc-big-value {
+  color: #15803d;
+}
+
+.qpc-sp-cta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(15, 108, 189, 0.28);
+  background: rgba(15, 108, 189, 0.07);
+  font-size: 0.88rem;
+  color: var(--text-primary);
+}
+
+.qpc-details-block {
+  border: 1px solid var(--border-light, #e2e8f0);
+  border-radius: 6px;
+  padding: 6px 10px;
+  background: var(--bg-card, #ffffff);
+}
+
+.qpc-details-summary {
+  cursor: pointer;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  padding: 4px 2px;
+  user-select: none;
+}
+
+.qpc-details-inner {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.admin-snapshots-details {
+  margin-top: 12px;
+  border: 1px solid var(--border-light, #e2e8f0);
+  border-radius: 6px;
+  padding: 8px 12px;
+  background: var(--bg-subtle, rgba(248, 250, 252, 0.55));
+}
+
+.admin-snapshots-summary {
+  cursor: pointer;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-secondary, #475569);
+  user-select: none;
+}
+
+.sp-old-price-btn {
+  white-space: nowrap;
+  flex: 0 0 auto;
+  height: 36px;
+  padding: 0 12px;
+  font-size: 0.85rem;
+}
+
+html[data-theme="dark"] .qpc-big-card,
+html[data-theme="dark"] .qpc-details-block,
+html[data-theme="dark"] .admin-snapshots-details {
+  background: #242424;
+  border-color: #404040;
+}
+
+html[data-theme="dark"] .qpc-big-card.is-up {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+html[data-theme="dark"] .qpc-big-card.is-up .qpc-big-value {
+  color: #fca5a5;
+}
+
+html[data-theme="dark"] .qpc-big-card.is-down {
+  background: rgba(34, 197, 94, 0.16);
+  border-color: rgba(34, 197, 94, 0.45);
+}
+
+html[data-theme="dark"] .qpc-big-card.is-down .qpc-big-value {
+  color: #86efac;
+}
+
+html[data-theme="dark"] .qpc-sp-cta-bar {
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(96, 165, 250, 0.4);
+  color: #f1f5f9;
+}
+
+html[data-theme="dark"] .admin-snapshots-summary {
+  color: #cbd5e1;
+}
+
+@media (max-width: 680px) {
+  .qpc-three-col-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .qpc-big-value {
+    font-size: 1.15rem;
+  }
+
+  .sp-old-price-btn {
+    width: 100%;
+    font-size: 16px;
+  }
+}

@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.7.0";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-29 18:10:00";
-  const SYSTEM_APP_RELEASE_NOTES = "新增歷年牌價年度封存與價格對比模組：管理員可封存現行／補匯入歷年牌價並在換年匯入前自動備份；產品與牌價頁支援跨年度漲跌幅對比與篩選；新建報價單新增不跳頁浮動比價視窗、維持毛利建議價一鍵套用與橫幅異動提醒；歷史單價分頁改以當年度最新經銷價精準重算折數並新增年度篩選與雙基準走勢圖";
+  const SYSTEM_APP_VERSION = "v1.7.1";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-30 11:55:00";
+  const SYSTEM_APP_RELEASE_NOTES = "簡化歷年價格對比操作畫面為直覺「今年 / 去年 / 差多少」（底層完整保留歷年紀錄），產品與牌價頁自動對比去年，並打通「專案單」支援單筆與整張報價單一鍵沿用去年舊價申請草稿";
 
   /**
    * 全站共用 iOS Safari 相容時間解析：將空白分隔之 "YYYY-MM-DD HH:mm:ss" 轉為標準 "T" 格式後解析
@@ -20376,6 +20376,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const selP7CmpYear = document.getElementById("selP7CompareYear");
     if (selP7CmpYear) {
       selP7CmpYear.addEventListener("change", () => {
+        p7CompareYearUserTouched = true;
         p7ProdPage = 1;
         p7CheckedPersonalIds.clear();
         p7CheckedStdModels.clear();
@@ -30771,7 +30772,53 @@ document.addEventListener("DOMContentLoaded", () => {
       const curDealer = Number(cmp.current_catalog?.dealer_price || 0);
       const curList = Number(cmp.current_catalog?.list_price || 0);
       const curSrc = cmp.current_catalog?.source || "未建檔";
-      const curDiscStr = cmp.current_discount_pct != null ? `${Number(cmp.current_discount_pct).toFixed(1)}%` : "---";
+      const snapRows = Array.isArray(cmp.snapshot_years) ? cmp.snapshot_years : [];
+      const prevSnap = snapRows.find(r => r.year !== cmp.current_year && Number(r.dealer_price) > 0)
+        || snapRows.find(r => Number(r.dealer_price) > 0 && Number(r.dealer_price) !== curDealer)
+        || (snapRows.length > 0 && Number(snapRows[0].dealer_price) > 0 ? snapRows[0] : null);
+
+      const hasPrev = Boolean(prevSnap && Number(prevSnap.dealer_price) > 0);
+      const prevDealer = hasPrev ? Number(prevSnap.dealer_price) : 0;
+      const diffAmt = (hasPrev && curDealer > 0) ? Math.round(curDealer - prevDealer) : null;
+      const diffRate = (hasPrev && curDealer > 0 && prevDealer > 0) ? ((curDealer - prevDealer) / prevDealer) * 100 : null;
+      const diffCardClass = diffAmt == null ? "" : (diffAmt > 0 ? "is-up" : (diffAmt < 0 ? "is-down" : ""));
+      const diffValueStr = diffAmt == null
+        ? "尚無紀錄"
+        : (diffAmt === 0 ? "無變動" : `${diffAmt > 0 ? "+" : "-"}$${Math.abs(diffAmt).toLocaleString()}`);
+      const diffSubStr = (diffRate != null && diffAmt !== 0)
+        ? `${diffRate > 0 ? "+" : ""}${diffRate.toFixed(1)}%`
+        : (hasPrev ? `對比 ${prevSnap.year} 年` : "待匯入新年度後自動留存");
+
+      const threeColHtml = `
+        <div class="qpc-three-col-grid">
+          <div class="qpc-big-card">
+            <div class="qpc-big-label">今年價格（${escapeHtml(cmp.current_year)}年經銷價）</div>
+            <div class="qpc-big-value">${curDealer > 0 ? `$${curDealer.toLocaleString()}` : "查無"}</div>
+            <div class="qpc-big-sub">來源：${escapeHtml(curSrc)}${curQuotePrice > 0 ? `｜本次報價 $${curQuotePrice.toLocaleString()}` : ""}</div>
+          </div>
+          <div class="qpc-big-card">
+            <div class="qpc-big-label">去年價格（${hasPrev ? `${escapeHtml(prevSnap.year)}年經銷價` : "無紀錄"}）</div>
+            <div class="qpc-big-value">${hasPrev ? `$${prevDealer.toLocaleString()}` : "無紀錄"}</div>
+            <div class="qpc-big-sub">${hasPrev ? `來源：${escapeHtml(prevSnap.source || "公司")}` : "管理員換發新牌價後自動產生"}</div>
+          </div>
+          <div class="qpc-big-card ${diffCardClass}">
+            <div class="qpc-big-label">差多少</div>
+            <div class="qpc-big-value">${escapeHtml(diffValueStr)}</div>
+            <div class="qpc-big-sub">${escapeHtml(diffSubStr)}</div>
+          </div>
+        </div>
+      `;
+
+      const rowQtyVal = parseFloat(String(document.getElementById(`d-${itemId}-qty`)?.value || document.getElementById(`${itemId}-qty`)?.value || "1")) || 1;
+      const quoteProjName = document.getElementById("quoteProjectName")?.value.trim() || "";
+      const spCtaHtml = hasPrev ? `
+        <div class="qpc-sp-cta-bar">
+          <div>
+            <strong>${diffAmt > 0 ? `今年調漲 +$${Math.abs(diffAmt).toLocaleString()}，可改用去年舊價送專案審核` : `可帶入 ${escapeHtml(prevSnap.year)} 年舊價 $${prevDealer.toLocaleString()} 預填專案單草稿`}</strong>
+          </div>
+          <button type="button" id="btnQpcCreateSpecialApp" class="fluent-btn primary">沿用去年舊價申請專案單</button>
+        </div>
+      ` : "";
 
       let suggestHtml = "";
       if (cmp.suggested_price_info && Number(cmp.suggested_price_info.raw_suggested_price) > 0) {
@@ -30782,19 +30829,15 @@ document.addEventListener("DOMContentLoaded", () => {
         suggestHtml = `
           <div class="qpc-suggest-box">
             <div>
-              <strong>維持既有價差水準建議：</strong>
-              ${escapeHtml(sp.prev_year)} 年至 ${escapeHtml(cmp.current_year)} 年經銷價調漲
-              <strong>+${Number(sp.dealer_increase_pct || 0).toFixed(1)}%</strong>
-              （$${Number(sp.prev_dealer_price || 0).toLocaleString()} → $${Number(sp.cur_dealer_price || 0).toLocaleString()}）。
-              參考${escapeHtml(sp.ref_source)}（$${Number(sp.ref_price || 0).toLocaleString()}），建議本次售價至少為
+              <strong>若不申請專案，維持原價差建議售價：</strong>
+              參考${escapeHtml(sp.ref_source)}（$${Number(sp.ref_price || 0).toLocaleString()}），建議調整為
               <strong>$${roundedSug.toLocaleString()}</strong>。
             </div>
-            <button type="button" id="btnQpcApplySuggested" class="fluent-btn primary" data-sug-price="${roundedSug}">套用建議價 $${roundedSug.toLocaleString()}</button>
+            <button type="button" id="btnQpcApplySuggested" class="fluent-btn" data-sug-price="${roundedSug}">套用建議價 $${roundedSug.toLocaleString()}</button>
           </div>
         `;
       }
 
-      const snapRows = Array.isArray(cmp.snapshot_years) ? cmp.snapshot_years : [];
       const snapHtml = `
         <div>
           <div class="qpc-section-title">歷年牌價與經銷價對比</div>
@@ -30831,7 +30874,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     </tr>
                   `;
                 }).join("") : `
-                  <tr><td colspan="5" style="text-align:center; color:var(--text-secondary);">尚未封存歷年牌價快照（管理員可於「設定 → 公司發行牌價表管理」一鍵封存現行牌價或補匯入舊年度 Excel）</td></tr>
+                  <tr><td colspan="5" style="text-align:center; color:var(--text-secondary);">尚未留存歷年牌價紀錄</td></tr>
                 `}
               </tbody>
             </table>
@@ -30914,30 +30957,46 @@ document.addEventListener("DOMContentLoaded", () => {
         </div>
       `;
 
+      const extraCountLabel = `展開更多歷年與報價明細（客戶紀錄 ${custRows.length} 筆｜其他 ${oth.count} 筆）`;
       bodyEl.innerHTML = `
-        <div class="qpc-kpi-grid">
-          <div class="qpc-kpi-card">
-            <div class="qpc-kpi-label">本次報價單價</div>
-            <div class="qpc-kpi-value">${curQuotePrice > 0 ? `$${curQuotePrice.toLocaleString()}` : "未填寫"}</div>
-          </div>
-          <div class="qpc-kpi-card">
-            <div class="qpc-kpi-label">${escapeHtml(cmp.current_year)}年經銷價（${escapeHtml(curSrc)}）</div>
-            <div class="qpc-kpi-value">${curDealer > 0 ? `$${curDealer.toLocaleString()}` : "查無"}</div>
-          </div>
-          <div class="qpc-kpi-card">
-            <div class="qpc-kpi-label">換算今年度折數</div>
-            <div class="qpc-kpi-value">${escapeHtml(curDiscStr)}</div>
-          </div>
-          <div class="qpc-kpi-card">
-            <div class="qpc-kpi-label">此客戶上次報價</div>
-            <div class="qpc-kpi-value">${custRows.length > 0 ? `$${custRows[0].unit_price.toLocaleString()}` : "無紀錄"}</div>
-          </div>
-        </div>
+        ${threeColHtml}
+        ${spCtaHtml}
         ${suggestHtml}
-        ${snapHtml}
-        ${custSectionHtml}
-        ${othSectionHtml}
+        <details class="qpc-details-block">
+          <summary class="qpc-details-summary">${escapeHtml(extraCountLabel)}</summary>
+          <div class="qpc-details-inner">
+            ${snapHtml}
+            ${custSectionHtml}
+            ${othSectionHtml}
+          </div>
+        </details>
       `;
+
+      const spBtn = document.getElementById("btnQpcCreateSpecialApp");
+      if (spBtn && hasPrev) {
+        spBtn.addEventListener("click", async () => {
+          closeQuickPriceCompareModal();
+          if (typeof window.__shihlinOpenSpecialAppWithOldPrices === "function") {
+            await window.__shihlinOpenSpecialAppWithOldPrices({
+              customerName: curCustName,
+              projectName: quoteProjName,
+              item: {
+                model_no: cleanModel,
+                spec: specText || cmp.spec || "",
+                qty: rowQtyVal
+              },
+              currentYear: cmp.current_year,
+              prevYear: prevSnap.year,
+              curDealerPrice: curDealer,
+              prevDealerPrice: prevDealer,
+              diffAmt,
+              diffRate
+            });
+          } else {
+            showAuthToast("找不到專案申請單模組，請重新整理後再試");
+          }
+        });
+      }
 
       const applyBtn = document.getElementById("btnQpcApplySuggested");
       if (applyBtn) {
@@ -35445,6 +35504,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   let p7FilteredStdListCache = [];
+  let p7CompareYearUserTouched = false;
 
   function populateP7CompareYearSelect() {
     const selYear = document.getElementById("selP7CompareYear");
@@ -35453,12 +35513,19 @@ document.addEventListener("DOMContentLoaded", () => {
     const snaps = window.__shihlinDataGateway?.getPriceSnapshotsMetaSync
       ? window.__shihlinDataGateway.getPriceSnapshotsMetaSync()
       : [];
+    const curCatYear = window.__shihlinDataGateway?.getCurrentCatalogYearSync
+      ? window.__shihlinDataGateway.getCurrentCatalogYearSync()
+      : String(new Date().getFullYear());
     const optionsHtml = `<option value="">不對比歷年</option>` + snaps.map(s => (
       `<option value="${escapeHtml(s.year)}">對比 ${escapeHtml(s.year)} 年</option>`
     )).join("");
     selYear.innerHTML = optionsHtml;
     if (prevVal && snaps.some(s => s.year === prevVal)) {
       selYear.value = prevVal;
+    } else if (!p7CompareYearUserTouched && snaps.length > 0) {
+      // 預設自動選取最近一個歷年年度，讓業務打開表格就直接看到「去年經銷價」與「差多少」
+      const autoSnap = snaps.find(s => s.year !== curCatYear) || snaps[0];
+      if (autoSnap) selYear.value = autoSnap.year;
     }
   }
 
@@ -35497,8 +35564,20 @@ document.addEventListener("DOMContentLoaded", () => {
     const hasYear = Boolean(year);
     const selFilter = document.getElementById("selP7CompareFilter");
     const summaryBar = document.getElementById("p7CompareSummaryBar");
-    if (selFilter) selFilter.classList.toggle("hidden", !hasYear);
-    if (summaryBar && !hasYear) summaryBar.classList.add("hidden");
+    // 極簡畫面：平常隱藏繁雜的異動篩選與統計橫幅，直接於表格清楚呈現「去年經銷價」與「差多少」
+    if (selFilter) selFilter.classList.add("hidden");
+    if (summaryBar) summaryBar.classList.add("hidden");
+
+    const snaps = window.__shihlinDataGateway?.getPriceSnapshotsMetaSync
+      ? window.__shihlinDataGateway.getPriceSnapshotsMetaSync()
+      : [];
+    const curCatYear = window.__shihlinDataGateway?.getCurrentCatalogYearSync
+      ? window.__shihlinDataGateway.getCurrentCatalogYearSync()
+      : String(new Date().getFullYear());
+    const defaultPrevSnap = snaps.find(s => s.year !== curCatYear) || snaps[0] || null;
+    const priceColLabel = (defaultPrevSnap && defaultPrevSnap.year === year)
+      ? `去年經銷價`
+      : `${year}經銷價`;
 
     const toggleTh = (id, show, labelText) => {
       const el = document.getElementById(id);
@@ -35508,10 +35587,10 @@ document.addEventListener("DOMContentLoaded", () => {
         el.innerHTML = `${escapeHtml(labelText)}<span class="col-resizer"></span>`;
       }
     };
-    toggleTh("thP7PersonalCmpPrice", hasYear && !isP7DeactivatedView, `${year}經銷價`);
-    toggleTh("thP7PersonalCmpDiff", hasYear && !isP7DeactivatedView, `漲跌幅`);
-    toggleTh("thP7StdCmpPrice", hasYear, `${year}經銷價`);
-    toggleTh("thP7StdCmpDiff", hasYear, `漲跌幅`);
+    toggleTh("thP7PersonalCmpPrice", hasYear && !isP7DeactivatedView, priceColLabel);
+    toggleTh("thP7PersonalCmpDiff", hasYear && !isP7DeactivatedView, `差多少`);
+    toggleTh("thP7StdCmpPrice", hasYear, priceColLabel);
+    toggleTh("thP7StdCmpDiff", hasYear, `差多少`);
   }
 
   function buildP7RowHtml(p, section, cacheIdx, pageIdx, checkedSet, compareYear = "") {
@@ -35699,16 +35778,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       displayStdList = matched;
       const summaryBar = document.getElementById("p7CompareSummaryBar");
-      if (summaryBar) {
-        summaryBar.classList.remove("hidden");
-        summaryBar.innerHTML = `
-          <span><strong>公司牌價對比 ${escapeHtml(compareYear)} 年：</strong></span>
-          <span class="p7-diff-up">漲價 ${cntUp.toLocaleString()} 筆</span>
-          <span class="p7-diff-down">降價 ${cntDown.toLocaleString()} 筆</span>
-          <span class="p7-diff-same">不變 ${cntSame.toLocaleString()} 筆</span>
-          <span>歷年無資料 ${cntNew.toLocaleString()} 筆</span>
-        `;
-      }
+      if (summaryBar) summaryBar.classList.add("hidden");
     }
     p7FilteredStdListCache = displayStdList;
 
@@ -36994,7 +37064,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-29）｜新增歷年牌價年度封存、跨年度漲跌對比與報價浮動比價視窗</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-30）｜歷年比價畫面極簡化＋一鍵沿用去年舊價申請專案單</span>
+        <span class="help-changelog-tag">最新版本・外面極簡、底層完整留存歷年紀錄</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>降低畫面理解負擔</strong>：<code>v1.7.0</code> 雖具備完整多年度分析能力，但控制項過多；本次在不刪除底層歷年快照的前提下，將畫面精簡為業務最直覺的「<strong>今年價格 / 去年價格 / 差多少</strong>」三組數字。<br>
+          2. <strong>打通專案售價申請流程</strong>：原廠年度調漲時，業務最常需要沿用去年舊價送專案審核；新增單筆與整張報價單一鍵預填舊價草稿功能，免去人工查表與重複打字。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.7.1</code>；重構 <code>openQuickPriceCompareModal</code> 為三欄大字「今年 / 去年 / 差多少」卡片並收合明細；<code>populateP7CompareYearSelect</code> 預設自動對比最近一個歷年年度；<code>syncP7CompareHeadersAndFilterUI</code> 隱藏繁雜篩選與統計橫幅；於 <code>initSpecialPriceApplicationModule</code> 新增 <code>window.__shihlinOpenSpecialAppWithOldPrices</code> 與 <code>#btnSpApplyLastYearPrices</code> 整單改用舊價邏輯。<br>
+          2. <code>web/index.html</code>：將管理員歷年備份收進預設折疊之 <code>&lt;details&gt;</code>；於專案單 <code>#selSpImportQuote</code> 旁新增「<code>希望價格改用去年舊價</code>」按鈕；資源參數更新至 <code>20261230_v1_7_1</code>。<br>
+          3. <code>web/css/style.css</code>：新增 <code>.qpc-three-col-grid</code>、<code>.qpc-big-card</code>、<code>.qpc-sp-cta-bar</code>、<code>.qpc-details-block</code> 與 <code>.admin-snapshots-details</code> 深淺雙模與 iPhone 響應式樣式。<br>
+          4. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.7.1</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>草稿隔離與審核把關</strong>：一鍵沿用去年舊價強制呼叫 <code>resetSpecialFormBlank()</code> 建立新「草稿」申請單，不直接改動標準牌價表或已核准單據，仍須主管覆核。<br>
+          2. <strong>防誤覆蓋未存草稿</strong>：專案單視窗內若已有填寫內容，從查價視窗轉入前會跳出確認對話框。<br>
+          3. <strong>防零元異常價</strong>：整單切換舊價僅覆寫查有大於 0 之有效去年經銷價的品項，查無舊價者保留原值；個人舊價嚴格依登入業務身分隔離。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 底層 <code>price_snapshots_v1</code> 與 <code>cloud_backend/cloud_gateway.gs</code> 仍完整保留多年度快照結構，未來如需展開進階多年度對比，只需調整前端顯示條件即可，無須遷移資料。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.7.0（2026-12-29）｜新增歷年牌價年度封存、跨年度漲跌對比與報價浮動比價視窗</span>
         <span class="help-changelog-tag">最新版本・三階段一次到位（換發新年度牌價前必備）</span>
       </div>
       <div class="help-changelog-grid">
@@ -46013,6 +46114,119 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       });
     }
+
+    const btnSpApplyOld = document.getElementById("btnSpApplyLastYearPrices");
+    if (btnSpApplyOld) {
+      btnSpApplyOld.addEventListener("click", () => {
+        const snaps = window.__shihlinDataGateway?.getPriceSnapshotsMetaSync
+          ? window.__shihlinDataGateway.getPriceSnapshotsMetaSync()
+          : [];
+        const curCatYear = window.__shihlinDataGateway?.getCurrentCatalogYearSync
+          ? window.__shihlinDataGateway.getCurrentCatalogYearSync()
+          : String(new Date().getFullYear());
+        const prevSnap = snaps.find(s => s.year !== curCatYear) || snaps[0] || null;
+        if (!prevSnap) {
+          showAuthToast("目前尚無去年牌價紀錄可帶入（匯入新年度牌價後會自動留存）");
+          return;
+        }
+        const activeSales = localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "";
+        const trs = Array.from(tableBody.querySelectorAll("tr.sp-item-tr"));
+        let updatedCount = 0;
+        let missingCount = 0;
+        trs.forEach(tr => {
+          const modelRaw = String(tr.dataset.modelNo || "").trim();
+          const inpText = String(tr.querySelector(".sp-in-model")?.value || "").trim();
+          const fallbackModel = inpText ? inpText.split(/[\s(（]/)[0].trim() : "";
+          const modelNo = modelRaw || fallbackModel;
+          if (!modelNo) return;
+          const oldHit = window.__shihlinDataGateway?.lookupSnapshotPriceSync
+            ? window.__shihlinDataGateway.lookupSnapshotPriceSync(activeSales, modelNo, prevSnap.year, true)
+            : null;
+          const oldDealer = Number(oldHit?.dealer_price || 0);
+          if (oldDealer > 0) {
+            const hpInp = tr.querySelector(".sp-in-hp-unit");
+            const slInp = tr.querySelector(".sp-in-sl-unit");
+            if (hpInp) hpInp.value = String(oldDealer);
+            if (slInp && (!slInp.value || Number(slInp.value) <= 0)) {
+              const curCmp = window.__shihlinDataGateway?.getPriceCompareSync
+                ? window.__shihlinDataGateway.getPriceCompareSync({ sales_name: activeSales, model_no: modelNo })
+                : null;
+              const curDp = Number(curCmp?.current_catalog?.dealer_price || 0);
+              if (curDp > 0) slInp.value = String(curDp);
+            }
+            updatedCount += 1;
+          } else {
+            missingCount += 1;
+          }
+        });
+        recalcSpTableTotals();
+        if (updatedCount > 0 && txtReason && !txtReason.value.trim()) {
+          txtReason.value = `${curCatYear} 年牌價異動，本案共 ${updatedCount} 項產品申請沿用 ${prevSnap.year} 年舊價。`;
+        }
+        if (updatedCount === 0) {
+          showAuthToast(`查無可套用的 ${prevSnap.year} 年舊價紀錄（共檢查 ${missingCount} 項）`);
+        } else {
+          showAuthToast(`已將 ${updatedCount} 項希望價格改為 ${prevSnap.year} 年舊價${missingCount > 0 ? `（另有 ${missingCount} 項無舊價保留原值）` : ""}`);
+        }
+      });
+    }
+
+    // 供「新建報價單浮動比價視窗」一鍵開啟新專案申請單草稿並沿用去年舊價
+    window.__shihlinOpenSpecialAppWithOldPrices = async (opts = {}) => {
+      const hasUnsavedContent = Boolean(
+        (modalSpEditor && !modalSpEditor.classList.contains("hidden")) && (
+          (inEditId && inEditId.value) ||
+          Array.from(tableBody.querySelectorAll("tr.sp-item-tr .sp-in-model")).some(el => el.value.trim())
+        )
+      );
+      if (hasUnsavedContent) {
+        const ok = await promptConfirmDeleteCustomer({
+          title: "建立新專案申請單",
+          message: "目前專案申請單視窗內尚有內容，是否清空並改以「沿用去年舊價」建立新的空白申請單草稿？",
+          confirmText: "建立新草稿"
+        });
+        if (!ok) return;
+      }
+
+      if (typeof switchPage === "function" && navItemSpecials && panelSpecials) {
+        switchPage(navItemSpecials, panelSpecials);
+      }
+      resetSpecialFormBlank();
+
+      const curYear = String(opts.currentYear || new Date().getFullYear());
+      const prevYear = String(opts.prevYear || "");
+      const curDealer = Number(opts.curDealerPrice) || 0;
+      const prevDealer = Number(opts.prevDealerPrice) || 0;
+      const diffAmt = opts.diffAmt != null ? Number(opts.diffAmt) : (curDealer - prevDealer);
+      const diffRate = opts.diffRate != null ? Number(opts.diffRate) : (prevDealer > 0 ? ((curDealer - prevDealer) / prevDealer) * 100 : 0);
+
+      if (inDealer && opts.customerName) inDealer.value = String(opts.customerName).trim();
+      if (inProjName && opts.projectName) inProjName.value = String(opts.projectName).trim();
+
+      const it = opts.item || {};
+      const mappedRow = {
+        model_no: it.model_no || "",
+        spec: it.spec || "",
+        model_spec: buildSpModelSpecText(it),
+        qty: Number(it.qty) || 1,
+        shihlin_unit: curDealer > 0 ? curDealer : "",
+        shihlin_to_owner: "",
+        hope_unit: prevDealer > 0 ? prevDealer : "",
+        hope_to_owner: "",
+        approved_price: ""
+      };
+      renderSpItemRows([mappedRow]);
+
+      if (txtReason) {
+        const diffDesc = diffAmt > 0
+          ? `調漲 $${Math.abs(diffAmt).toLocaleString()}（+${diffRate.toFixed(1)}%）`
+          : (diffAmt < 0 ? `調降 $${Math.abs(diffAmt).toLocaleString()}（${diffRate.toFixed(1)}%）` : "價格無變動");
+        txtReason.value = `${curYear} 年牌價${diffDesc}，申請沿用 ${prevYear} 年舊價 $${prevDealer.toLocaleString()} 元。`;
+      }
+
+      openSpecialPriceEditorModal("新增士林FA專案申請單（沿用舊價）");
+      showAuthToast(`已為「${it.model_no || "產品"}」預填 ${prevYear} 年舊價專案申請單草稿`);
+    };
 
     document.getElementById("btnSpAddItemRow")?.addEventListener("click", () => {
       const nextIdx = tableBody.querySelectorAll("tr.sp-item-tr").length + 1;

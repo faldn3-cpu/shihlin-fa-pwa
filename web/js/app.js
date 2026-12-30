@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.7.4";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-30 16:12:00";
-  const SYSTEM_APP_RELEASE_NOTES = "修正封存現行牌價為年度基準時會混入舊版無此規格型號的問題、將公司牌價管理筆數拆開顯示「現行 / 舊版」，並於同年度重匯時預設取消勾選「覆蓋前先自動封存舊版」避免誤蓋同年度快照";
+  const SYSTEM_APP_VERSION = "v1.7.5";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-30 16:16:00";
+  const SYSTEM_APP_RELEASE_NOTES = "緊急修復個人牌價表、公司發行牌價表與比價視窗出現 isProductDiscontinued / formatDiscontinuedYearLabel 未定義錯誤（將共用輔助函式上移至外層共用作用域）";
 
   /**
    * 全站共用 iOS Safari 相容時間解析：將空白分隔之 "YYYY-MM-DD HH:mm:ss" 轉為標準 "T" 格式後解析
@@ -44,6 +44,20 @@ document.addEventListener("DOMContentLoaded", () => {
       return String(cust?.address || cust?.delivery_address || "").trim();
     }
     return String(cust?.[fieldName] || "").trim();
+  }
+
+  // 全站共用：判斷產品是否未列於最新版公司發行牌價表（採軟標記，不刪除且仍可報價下單）
+  function isProductDiscontinued(p) {
+    if (!p) return false;
+    return Number(p.is_discontinued) === 1 || String(p.stock_status || "").toUpperCase() === "DISCONTINUED";
+  }
+
+  // 全站共用：依標記年度產生動態顯示標籤（例：2027 → "27年牌價無此規格"）
+  function formatDiscontinuedYearLabel(rawYear) {
+    const y = String(rawYear || "").replace(/[^0-9]/g, "").slice(0, 4);
+    const yn = parseInt(y, 10);
+    if (!y || Number.isNaN(yn) || yn < 2000 || yn > 2100) return "新版牌價無此規格";
+    return `${String(yn).slice(-2)}年牌價無此規格`;
   }
 
   // 通行證安全暫存輔助函式：優先使用關閉分頁即清除之 sessionStorage，並自動無痛移轉既有 localStorage 通行證
@@ -730,18 +744,6 @@ document.addEventListener("DOMContentLoaded", () => {
     function getActiveCatalogYear(store) {
       const metaY = normalizePriceSnapYear(store?.price_snapshots_meta?.current_year);
       return metaY || String(new Date().getFullYear());
-    }
-
-    // 判斷產品是否未列於最新版公司發行牌價表（採軟標記，不刪除且仍可報價下單）
-    function isProductDiscontinued(p) {
-      if (!p) return false;
-      return Number(p.is_discontinued) === 1 || String(p.stock_status || "").toUpperCase() === "DISCONTINUED";
-    }
-
-    // 依標記年度產生動態顯示標籤（例：2027 → "27年牌價無此規格"）
-    function formatDiscontinuedYearLabel(rawYear) {
-      const y = normalizePriceSnapYear(rawYear);
-      return y ? `${y.slice(-2)}年牌價無此規格` : "新版牌價無此規格";
     }
 
     // 從公司公用現行販售中產品尋找尾碼僅差 1~2 字元的相近替代型號（最多 3 筆）
@@ -37240,8 +37242,35 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-30）｜封存快照自動排除舊版型號、筆數拆開顯示與同年度重匯防誤蓋</span>
-        <span class="help-changelog-tag">最新版本・年度快照精準度與防呆強化</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-30）｜緊急修復牌價表與比價視窗函式作用域錯誤</span>
+        <span class="help-changelog-tag">最新版本・緊急修復</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>修復牌價管理與比價視窗錯誤</strong>：<code>v1.7.3</code> 新增之 <code>isProductDiscontinued</code> 與 <code>formatDiscontinuedYearLabel</code> 誤置於 <code>initBuiltinDatabaseEngine()</code> 內部作用域，導致外層 <code>buildP7RowHtml</code>、<code>renderDesktopModelCompleterList</code> 與 <code>openQuickPriceCompareModal</code> 拋出 <code>is not defined</code> 錯誤。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.7.5</code>；將 <code>isProductDiscontinued</code> 與 <code>formatDiscontinuedYearLabel</code> 上移至 <code>DOMContentLoaded</code> 共用作用域（<code>resolveContactField</code> 下方），並讓 <code>formatDiscontinuedYearLabel</code> 獨立內建年度範圍驗證；同步更新 <code>HELP_CHANGELOG_HTML</code>。<br>
+          2. <code>web/index.html</code>：資源與 Service Worker 載入參數更新至 <code>?v=20261230_v1_7_5</code>。<br>
+          3. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.7.5</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. 純粹修正作用域位置，不變更資料結構、價格計算與權限隔離邏輯。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 新增供畫面渲染與 <code>initBuiltinDatabaseEngine()</code> 共用之純工具函式時，務必放置於 <code>DOMContentLoaded</code> 直接作用域內，切勿放入子函式內部。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.7.4（2026-12-30）｜封存快照自動排除舊版型號、筆數拆開顯示與同年度重匯防誤蓋</span>
+        <span class="help-changelog-tag">年度快照精準度與防呆強化</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

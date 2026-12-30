@@ -19449,3 +19449,91 @@ html[data-theme="dark"] .admin-snapshots-summary {
     font-size: 16px;
   }
 }
+
+/* 舊版未列新表型號軟標記與比價警示樣式 (v1.7.3) */
+.p7-discontinued-tag,
+.pyside-completer-discontinued-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #9a3412;
+  background: #ffedd5;
+  border: 1px solid #fdba74;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.p7-prod-row.is-discontinued,
+.pyside-completer-item.is-discontinued {
+  opacity: 0.8;
+}
+
+.qpc-discontinued-banner {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  background: #fff7ed;
+  border: 1px solid #fdba74;
+  color: #7c2d12;
+}
+
+.qpc-discontinued-title {
+  font-weight: 700;
+  font-size: 0.95rem;
+  margin-bottom: 2px;
+}
+
+.qpc-discontinued-desc {
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.qpc-replacement-row {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.84rem;
+}
+
+.qpc-replacement-btn {
+  padding: 3px 9px;
+  border-radius: 4px;
+  border: 1px solid #fb923c;
+  background: #ffffff;
+  color: #9a3412;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.qpc-replacement-btn:hover {
+  background: #ffedd5;
+}
+
+html[data-theme="dark"] .p7-discontinued-tag,
+html[data-theme="dark"] .pyside-completer-discontinued-tag {
+  color: #fdba74;
+  background: rgba(194, 65, 12, 0.25);
+  border-color: rgba(251, 146, 60, 0.55);
+}
+
+html[data-theme="dark"] .qpc-discontinued-banner {
+  background: rgba(154, 52, 18, 0.24);
+  border-color: rgba(251, 146, 60, 0.55);
+  color: #ffedd5;
+}
+
+html[data-theme="dark"] .qpc-replacement-btn {
+  background: rgba(30, 41, 59, 0.9);
+  border-color: rgba(251, 146, 60, 0.6);
+  color: #fed7aa;
+}
+
+html[data-theme="dark"] .qpc-replacement-btn:hover {
+  background: rgba(194, 65, 12, 0.35);
+}

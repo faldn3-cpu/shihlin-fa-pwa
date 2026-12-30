@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.7.2";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-30 14:32:00";
-  const SYSTEM_APP_RELEASE_NOTES = "修復管理員「補匯入歷年牌價 (Excel)」時出現 cleanBatchCell is not defined 的錯誤，並補齊區域數字解析工具以安全處理「請詢價」等非數字欄位";
+  const SYSTEM_APP_VERSION = "v1.7.3";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-30 15:20:00";
+  const SYSTEM_APP_RELEASE_NOTES = "匯入新年度公司發行牌價表時，自動將未列於新表的舊型號軟標記為「XX年牌價無此規格」（保留可正常報價下單與歷年紀錄），並於搜尋選型與查價視窗提供確認庫存提醒與相近新型號參考";
 
   /**
    * 全站共用 iOS Safari 相容時間解析：將空白分隔之 "YYYY-MM-DD HH:mm:ss" 轉為標準 "T" 格式後解析
@@ -732,6 +732,49 @@ document.addEventListener("DOMContentLoaded", () => {
       return metaY || String(new Date().getFullYear());
     }
 
+    // 判斷產品是否未列於最新版公司發行牌價表（採軟標記，不刪除且仍可報價下單）
+    function isProductDiscontinued(p) {
+      if (!p) return false;
+      return Number(p.is_discontinued) === 1 || String(p.stock_status || "").toUpperCase() === "DISCONTINUED";
+    }
+
+    // 依標記年度產生動態顯示標籤（例：2027 → "27年牌價無此規格"）
+    function formatDiscontinuedYearLabel(rawYear) {
+      const y = normalizePriceSnapYear(rawYear);
+      return y ? `${y.slice(-2)}年牌價無此規格` : "新版牌價無此規格";
+    }
+
+    // 從公司公用現行販售中產品尋找尾碼僅差 1~2 字元的相近替代型號（最多 3 筆）
+    function findActiveReplacementCandidates(store, modelNo) {
+      const key = String(modelNo || "").trim().toUpperCase();
+      if (!key || key.length < 5) return [];
+      const stdList = Array.isArray(store?.products) ? store.products : [];
+      const matches = [];
+      const seen = new Set();
+      for (let i = 0; i < stdList.length; i += 1) {
+        const p = stdList[i];
+        if (!p || isProductDiscontinued(p)) continue;
+        const candKey = String(p.model_no || "").trim().toUpperCase();
+        if (!candKey || candKey === key || seen.has(candKey)) continue;
+        const lenDiff = candKey.length - key.length;
+        const isSuffixMatch = lenDiff >= 1 && lenDiff <= 2 && candKey.startsWith(key);
+        const isShorterMatch = lenDiff <= -1 && lenDiff >= -2 && key.startsWith(candKey);
+        if (isSuffixMatch || isShorterMatch) {
+          seen.add(candKey);
+          matches.push({
+            model_no: String(p.model_no || "").trim(),
+            spec: String(p.spec || "").trim(),
+            list_price: Math.round(Number(p.list_price) || 0),
+            dealer_price: Math.round(Number(p.dealer_price) || 0),
+            _rank: isSuffixMatch ? 0 : 1,
+            _dist: Math.abs(lenDiff)
+          });
+        }
+      }
+      matches.sort((a, b) => (a._rank - b._rank) || (a._dist - b._dist) || a.model_no.localeCompare(b.model_no));
+      return matches.slice(0, 3).map(({ _rank, _dist, ...rest }) => rest);
+    }
+
     function buildSlimPriceSnapshotItems(productsArr) {
       const items = {};
       let count = 0;
@@ -873,7 +916,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function lookupCatalogCurrentPrice(store, salesName, modelNo) {
       const key = String(modelNo || "").trim().toUpperCase();
-      if (!key) return { list_price: 0, dealer_price: 0, spec: "", source: "" };
+      if (!key) return { list_price: 0, dealer_price: 0, spec: "", source: "", is_discontinued: 0, discontinued_year: "", discontinued_label: "" };
       const sName = salesName ? normalizeSales(salesName) : "";
       if (sName) {
         const spList = Array.isArray(store?.special_products_by_sales?.[sName]) ? store.special_products_by_sales[sName] : [];
@@ -883,21 +926,29 @@ document.addEventListener("DOMContentLoaded", () => {
             list_price: Math.round(Number(sp.list_price) || Number(sp.dealer_price) * 2),
             dealer_price: Math.round(Number(sp.dealer_price) || 0),
             spec: String(sp.spec || ""),
-            source: "個人牌價"
+            source: "個人牌價",
+            is_discontinued: 0,
+            discontinued_year: "",
+            discontinued_label: ""
           };
         }
       }
       const stdList = Array.isArray(store?.products) ? store.products : [];
       const std = stdList.find(p => p && String(p.model_no || "").trim().toUpperCase() === key);
       if (std && Number(std.dealer_price) > 0) {
+        const isDisc = isProductDiscontinued(std) ? 1 : 0;
+        const discYear = isDisc ? normalizePriceSnapYear(std.discontinued_year) : "";
         return {
           list_price: Math.round(Number(std.list_price) || Number(std.dealer_price) * 2),
           dealer_price: Math.round(Number(std.dealer_price) || 0),
           spec: String(std.spec || ""),
-          source: "公司牌價"
+          source: "公司牌價",
+          is_discontinued: isDisc,
+          discontinued_year: discYear,
+          discontinued_label: isDisc ? formatDiscontinuedYearLabel(discYear) : ""
         };
       }
-      return { list_price: 0, dealer_price: 0, spec: "", source: "" };
+      return { list_price: 0, dealer_price: 0, spec: "", source: "", is_discontinued: 0, discontinued_year: "", discontinued_label: "" };
     }
 
     function lookupSnapshotPriceForModel(store, salesName, modelNo, yearStr, preferPersonal) {
@@ -1066,9 +1117,16 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       }
 
+      const isDisc = Boolean(curCat.is_discontinued);
+      const discYear = isDisc ? (normalizePriceSnapYear(curCat.discontinued_year) || curYear) : "";
+      const discLabel = isDisc ? formatDiscontinuedYearLabel(discYear) : "";
+      const replacementCandidates = isDisc ? findActiveReplacementCandidates(store, modelNo) : [];
+
       // 產生單行精簡橫幅警示標籤
       let bannerAlert = null;
-      if (currentPrice > 0 && curDealer > 0 && currentPrice < curDealer) {
+      if (isDisc) {
+        bannerAlert = { tone: "danger", label: discLabel };
+      } else if (currentPrice > 0 && curDealer > 0 && currentPrice < curDealer) {
         const pct = ((currentPrice - curDealer) / curDealer) * 100;
         bannerAlert = { tone: "danger", label: `低於經銷價 ${pct.toFixed(1)}%` };
       } else if (currentPrice > 0 && custLastPrice > 0 && currentPrice < custLastPrice) {
@@ -1085,6 +1143,10 @@ document.addEventListener("DOMContentLoaded", () => {
         customer_name: custName,
         current_year: curYear,
         current_price: currentPrice,
+        is_discontinued: isDisc ? 1 : 0,
+        discontinued_year: discYear,
+        discontinued_label: discLabel,
+        replacement_candidates: replacementCandidates,
         current_catalog: {
           list_price: curList,
           dealer_price: curDealer,
@@ -1826,6 +1888,9 @@ document.addEventListener("DOMContentLoaded", () => {
           stdMatches = store.products.filter(p =>
             [p.model_no, p.spec, p.sku].some(v => String(v || "").toLowerCase().includes(qClean))
           ).sort((a, b) => {
+            const aDisc = isProductDiscontinued(a) ? 1 : 0;
+            const bDisc = isProductDiscontinued(b) ? 1 : 0;
+            if (aDisc !== bDisc) return aDisc - bDisc;
             const am = String(a.model_no || "").toLowerCase();
             const bm = String(b.model_no || "").toLowerCase();
             const aRank = am === qClean ? 0 : (am.startsWith(qClean) ? 1 : 2);
@@ -1834,7 +1899,12 @@ document.addEventListener("DOMContentLoaded", () => {
             return am.localeCompare(bm);
           });
         } else {
-          stdMatches = [...store.products].sort((a, b) => (Number(b.stock_qty) || 0) - (Number(a.stock_qty) || 0));
+          stdMatches = [...store.products].sort((a, b) => {
+            const aDisc = isProductDiscontinued(a) ? 1 : 0;
+            const bDisc = isProductDiscontinued(b) ? 1 : 0;
+            if (aDisc !== bDisc) return aDisc - bDisc;
+            return (Number(b.stock_qty) || 0) - (Number(a.stock_qty) || 0);
+          });
         }
 
         // 產品管理頁僅查詢公用「公司發行牌價表」時，獨立回傳不受個人牌價表筆數扣除影響
@@ -4372,7 +4442,9 @@ document.addEventListener("DOMContentLoaded", () => {
             sku: prevStd ? (prevStd.sku || "") : "",
             category: prevStd ? (prevStd.category || "") : "",
             is_order_item: isOrder,
-            stock_status: "IN_STOCK"
+            stock_status: "IN_STOCK",
+            is_discontinued: 0,
+            discontinued_year: ""
           };
           if (prevStd) {
             Object.assign(prevStd, prodObj);
@@ -4385,7 +4457,30 @@ document.addEventListener("DOMContentLoaded", () => {
           extraMap.set(key, prodObj);
         }
 
+        let discontinuedCount = 0;
+        let discontinuedSkippedGuard = false;
+        const targetPriceYear = normalizePriceSnapYear(options.priceYear) || getActiveCatalogYear(store);
         if (mode === "standard_master") {
+          // 防誤標安全門檻：避免誤傳小測試檔時將全公司現行品誤標為舊版無此規格
+          const activePrevCount = store.products.filter(p => !isProductDiscontinued(p)).length;
+          const allowMarkDisc = seen.size >= 100 || (activePrevCount > 0 && seen.size >= activePrevCount * 0.3);
+          if (allowMarkDisc) {
+            const discLabelYear = targetPriceYear || String(new Date().getFullYear());
+            store.products.forEach(p => {
+              if (!p) return;
+              const pk = String(p.model_no || "").trim().toUpperCase();
+              if (pk && !seen.has(pk)) {
+                p.stock_status = "DISCONTINUED";
+                p.is_discontinued = 1;
+                if (!normalizePriceSnapYear(p.discontinued_year)) {
+                  p.discontinued_year = discLabelYear;
+                }
+                discontinuedCount += 1;
+              }
+            });
+          } else if (seen.size > 0 && activePrevCount > seen.size) {
+            discontinuedSkippedGuard = true;
+          }
           store._extra_products = Array.isArray(store.products) ? [...store.products] : [];
         } else if (mode !== "personal_diff") {
           store._extra_products = Array.from(extraMap.values());
@@ -4393,6 +4488,11 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!options.skipPersist) {
           persistLocalDelta(store);
         }
+        const discMsgNote = mode === "standard_master"
+          ? (discontinuedSkippedGuard
+              ? "（偵測匯入筆數較少，已略過自動標記未列新表型號）"
+              : (discontinuedCount > 0 ? `、標記「${formatDiscontinuedYearLabel(targetPriceYear)}」共 ${discontinuedCount} 筆` : ""))
+          : "";
         return {
           status: "success",
           mode,
@@ -4401,11 +4501,13 @@ document.addEventListener("DOMContentLoaded", () => {
           update_count: updateCount,
           skipped_standard_count: skippedStandardCount,
           duplicate_count: duplicateCount,
+          discontinued_count: discontinuedCount,
+          discontinued_skipped_guard: discontinuedSkippedGuard,
           error_logs: errorLogs,
           ...(mode === "standard_master" ? { products: store.products } : {}),
           message: mode === "personal_diff"
             ? `已比對公司發行牌價表：新增 ${newCount} 筆、更新 ${updateCount} 筆至「${targetSales}」個人牌價表（略過相同標準品 ${skippedStandardCount} 筆）。`
-            : `產品匯入完成！新增 ${newCount} 筆、更新 ${updateCount} 筆、Excel 內重複合併 ${duplicateCount} 筆。`
+            : `產品匯入完成！新增 ${newCount} 筆、更新 ${updateCount} 筆、Excel 內重複合併 ${duplicateCount} 筆${discMsgNote}。`
         };
       }
 
@@ -4418,7 +4520,8 @@ document.addEventListener("DOMContentLoaded", () => {
         const res = await importProductsBatchScoped(
           bodyObj?.rows,
           bodyObj?.sales_name || localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "",
-          bodyObj?.mode || "personal_diff"
+          bodyObj?.mode || "personal_diff",
+          { priceYear: bodyObj?.price_year || "" }
         );
         return jsonResponse(res);
       }
@@ -30802,12 +30905,39 @@ document.addEventListener("DOMContentLoaded", () => {
         ? `${diffRate > 0 ? "+" : ""}${diffRate.toFixed(1)}%`
         : (hasPrev ? `對比 ${prevSnap.year} 年` : "待匯入新年度後自動留存");
 
+      const isDisc = Boolean(cmp.is_discontinued);
+      const discLabel = cmp.discontinued_label || formatDiscontinuedYearLabel(cmp.discontinued_year || cmp.current_year);
+      const repList = Array.isArray(cmp.replacement_candidates) ? cmp.replacement_candidates : [];
+      const discBannerHtml = isDisc ? `
+        <div class="qpc-discontinued-banner">
+          <div class="qpc-discontinued-title">[${escapeHtml(discLabel)}]</div>
+          <div class="qpc-discontinued-desc">如有庫存仍可正常報價與下單，接單前請先確認庫存。</div>
+          ${repList.length > 0 ? `
+            <div class="qpc-replacement-row">
+              <span>相近新版型號參考：</span>
+              ${repList.map(rc => `
+                <button type="button" class="qpc-replacement-btn" data-rep-model="${escapeHtml(rc.model_no)}" data-rep-spec="${escapeHtml(rc.spec || "")}">
+                  ${escapeHtml(rc.model_no)}（$${Number(rc.dealer_price || 0).toLocaleString()}）
+                </button>
+              `).join("")}
+            </div>
+          ` : ""}
+        </div>
+      ` : "";
+
+      const curCardLabel = isDisc
+        ? `舊版保留價（${escapeHtml(discLabel)}）`
+        : `今年價格（${escapeHtml(cmp.current_year)}年經銷價）`;
+      const curCardSub = isDisc
+        ? `來源：舊版公司牌價｜仍可正常報價`
+        : `來源：${escapeHtml(curSrc)}${curQuotePrice > 0 ? `｜本次報價 $${curQuotePrice.toLocaleString()}` : ""}`;
+
       const threeColHtml = `
         <div class="qpc-three-col-grid">
           <div class="qpc-big-card">
-            <div class="qpc-big-label">今年價格（${escapeHtml(cmp.current_year)}年經銷價）</div>
+            <div class="qpc-big-label">${curCardLabel}</div>
             <div class="qpc-big-value">${curDealer > 0 ? `$${curDealer.toLocaleString()}` : "查無"}</div>
-            <div class="qpc-big-sub">來源：${escapeHtml(curSrc)}${curQuotePrice > 0 ? `｜本次報價 $${curQuotePrice.toLocaleString()}` : ""}</div>
+            <div class="qpc-big-sub">${curCardSub}</div>
           </div>
           <div class="qpc-big-card">
             <div class="qpc-big-label">去年價格（${hasPrev ? `${escapeHtml(prevSnap.year)}年經銷價` : "無紀錄"}）</div>
@@ -30972,6 +31102,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
       const extraCountLabel = `展開更多歷年與報價明細（客戶紀錄 ${custRows.length} 筆｜其他 ${oth.count} 筆）`;
       bodyEl.innerHTML = `
+        ${discBannerHtml}
         ${threeColHtml}
         ${spCtaHtml}
         ${suggestHtml}
@@ -30984,6 +31115,14 @@ document.addEventListener("DOMContentLoaded", () => {
           </div>
         </details>
       `;
+
+      bodyEl.querySelectorAll(".qpc-replacement-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const repModel = btn.getAttribute("data-rep-model") || "";
+          const repSpec = btn.getAttribute("data-rep-spec") || "";
+          if (repModel) openQuickPriceCompareModal(itemId, repModel, repSpec);
+        });
+      });
 
       const spBtn = document.getElementById("btnQpcCreateSpecialApp");
       if (spBtn && hasPrev) {
@@ -35619,7 +35758,9 @@ document.addEventListener("DOMContentLoaded", () => {
       String(p7SelectedProductObj._rowKey || "") === rowKey
     );
     const isSel = isChecked || isFormSel;
-    const badgeHtml = isPersonal ? `<span class="p7-personal-tag">個人牌價表</span>` : "";
+    const isDisc = !isPersonal && isProductDiscontinued(p);
+    const discTagHtml = isDisc ? `<span class="p7-discontinued-tag">${escapeHtml(formatDiscontinuedYearLabel(p.discontinued_year))}</span>` : "";
+    const badgeHtml = isPersonal ? `<span class="p7-personal-tag">個人牌價表</span>` : discTagHtml;
 
     let cmpColsHtml = "";
     if (compareYear) {
@@ -35642,7 +35783,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     return `
-      <tr class="p7-prod-row ${isPersonal ? 'p7-personal-row' : 'p7-std-row'} ${isSel ? 'selected-row' : ''}" data-section="${section}" data-key="${escapeHtml(rowKey)}" data-cache-idx="${cacheIdx}">
+      <tr class="p7-prod-row ${isPersonal ? 'p7-personal-row' : 'p7-std-row'} ${isDisc ? 'is-discontinued' : ''} ${isSel ? 'selected-row' : ''}" data-section="${section}" data-key="${escapeHtml(rowKey)}" data-cache-idx="${cacheIdx}">
         <td class="col-check-cell">
           <input type="checkbox" class="row-select-chk ${isPersonal ? 'p7-personal-row-chk' : 'p7-std-row-chk'}" data-key="${escapeHtml(rowKey)}" data-idx="${pageIdx}" ${isChecked ? "checked" : ""} aria-label="選取產品" />
         </td>
@@ -37077,8 +37218,40 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-30）｜修復「補匯入歷年牌價」出現 cleanBatchCell 未定義錯誤</span>
-        <span class="help-changelog-tag">最新版本・錯誤修復與獨立區域工具隔離</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-30）｜換發新年度牌價自動標記舊型號「XX年牌價無此規格」並保留可報價下單</span>
+        <span class="help-changelog-tag">最新版本・軟標記不刪資料＋相近新版型號提示</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>避免未列新表的舊型號誤標為當年現行價</strong>：先前匯入新年度公司發行牌價表（如 2027 年）採合併保留舊型號，導致已自新表移除的舊型號（如 <code>SME-L30020MCA</code>）仍顯示「2027 年度（現行）」，容易讓業務與新版型號（如 <code>SME-L30020MCAU</code>）混淆。<br>
+          2. <strong>兼顧舊庫存報價彈性</strong>：考量部分舊型號仍有餘量庫存需繼續報價接單，本版採用「軟標記」而非刪除或鎖死下單，讓業務看得到提醒、仍可正常報價。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.7.3</code>；新增 <code>isProductDiscontinued</code>、<code>formatDiscontinuedYearLabel</code>、<code>findActiveReplacementCandidates</code>；擴充 <code>importProductsBatchScoped</code> 與 <code>/api/batch/import-products</code> 支援傳入 <code>price_year</code> 並自動標記未列新表舊型號；擴充 <code>lookupCatalogCurrentPrice</code>、<code>buildModelPriceCompareResult</code>、<code>/api/products</code> 搜尋排序（新版優先、舊版沉底）；於 <code>openQuickPriceCompareModal</code>、<code>buildP7RowHtml</code>、<code>renderDesktopModelCompleterList</code> 顯示動態標籤與替代型號參考；同步更新 <code>HELP_CHANGELOG_HTML</code>。<br>
+          2. <code>web/css/style.css</code>：新增 <code>.p7-discontinued-tag</code>、<code>.pyside-completer-discontinued-tag</code>、<code>.p7-prod-row.is-discontinued</code>、<code>.pyside-completer-item.is-discontinued</code> 與 <code>.qpc-discontinued-banner</code> 深淺雙模樣式。<br>
+          3. <code>web/index.html</code>：資源與 Service Worker 載入參數更新至 <code>?v=20261230_v1_7_3</code>。<br>
+          4. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.7.3</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>防誤標安全門檻</strong>：僅當匯入之新表有效型號達至少 100 筆（或達既有現行品 30% 以上）時，才會將未列新表的舊型號標記為 <code>stock_status: "DISCONTINUED"</code>／<code>is_discontinued: 1</code>；誤傳小檔不會誤標全公司資料。<br>
+          2. <strong>可報價且可自動恢復</strong>：標記後不刪除資料、不鎖死報價單與專案單，且歷年快照與個人牌價表不受影響；若未來年度新表重新列入該型號，將自動恢復為現行販售狀態。<br>
+          3. <strong>無跨業務資料外洩</strong>：相近新版型號建議僅比對公司公用牌價表，條件限制為相同前綴且尾碼僅差 1～2 字元。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. <code>cloud_gateway.gs</code> 的 <code>products_master.json</code> 直接完整保存產品物件陣列，因此無須重新部署 Google Apps Script 即可跨裝置同步此標記。<br>
+          2. 若於 <code>v1.7.2</code> 之前已匯入過 2027 年牌價表，僅需再匯入一次完整 2027 年 Excel 即可補標所有未列新表舊型號；重匯時請記得取消勾選「覆蓋前先自動封存舊版」，避免覆蓋 2026 年基準快照。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.7.2（2026-12-30）｜修復「補匯入歷年牌價」出現 cleanBatchCell 未定義錯誤</span>
+        <span class="help-changelog-tag">錯誤修復與獨立區域工具隔離</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">
@@ -42128,15 +42301,20 @@ document.addEventListener("DOMContentLoaded", () => {
       const stockNum = p.stock_qty !== undefined && p.stock_qty !== null ? Number(p.stock_qty) : 0;
       const isActive = idx === desktopCompleterState.activeIdx;
       const orderTag = p.is_order_item ? `<span class="pyside-completer-order-tag">[訂購品]</span>` : "";
+      const isDisc = !p.is_special && isProductDiscontinued(p);
+      const discTag = isDisc
+        ? `<span class="pyside-completer-discontinued-tag">[${escapeHtml(formatDiscontinuedYearLabel(p.discontinued_year))}]</span>`
+        : "";
       const specialTag = p.is_special
         ? `<span class="pyside-completer-special-tag">[個人牌價表]</span>`
         : `<span class="pyside-completer-std-tag">[公司發行牌價表]</span>`;
       return `
-        <div class="pyside-completer-item ${isActive ? "is-active" : ""}" data-comp-idx="${idx}" role="option">
+        <div class="pyside-completer-item ${isActive ? "is-active" : ""} ${isDisc ? "is-discontinued" : ""}" data-comp-idx="${idx}" role="option">
           <div class="pyside-completer-left">
             <div class="pyside-completer-model-line">
               <span>${escapeHtml(p.model_no || "")}</span>
               ${orderTag}
+              ${discTag}
               ${specialTag}
             </div>
             <div class="pyside-completer-spec">${escapeHtml(p.spec || p.series || "")}</div>
@@ -44127,6 +44305,7 @@ document.addEventListener("DOMContentLoaded", () => {
             body: JSON.stringify({
               sales_name: getActiveSalesName(),
               mode: "standard_master",
+              price_year: targetYear,
               rows: pendingStdRows
             })
           });

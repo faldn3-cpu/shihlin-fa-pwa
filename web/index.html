@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261230_v1_7_6" />
+  <link rel="stylesheet" href="css/style.css?v=20261230_v1_8_0" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -5245,10 +5245,17 @@
           aria-label="關閉視窗">✕</button>
       </div>
       <div class="fluent-modal-body">
-        <form id="dailyReportForm">
+        <form id="dailyReportForm" novalidate>
+          <!-- 行程類型 3 選 1 快速切換（休假／非拜訪會自動隱藏客戶與商機欄位） -->
+          <div class="daily-mode-switch" id="dailyEntryModeSwitch" role="tablist" aria-label="行程類型">
+            <button type="button" class="daily-mode-btn active" data-entry-mode="visit" role="tab" aria-selected="true">客戶拜訪</button>
+            <button type="button" class="daily-mode-btn" data-entry-mode="leave" role="tab" aria-selected="false">休假</button>
+            <button type="button" class="daily-mode-btn" data-entry-mode="other" role="tab" aria-selected="false">非拜訪行程</button>
+          </div>
+
           <div class="form-grid">
             <div class="form-group">
-              <label class="form-label">拜訪日期<span class="required">*</span></label>
+              <label class="form-label" id="lblReportDate">拜訪日期<span class="required">*</span></label>
               <input id="inputReportDate" type="date" class="form-control pyside-hidden-date-input" required />
               <button type="button" id="btnDate_inputReportDate" class="pyside-date-btn form-control"
                 data-target-input="inputReportDate">請選擇日期 ▼</button>
@@ -5259,7 +5266,44 @@
               <input id="inputSalesName" type="text" class="form-control" value="" required />
             </div>
 
-            <div class="form-group" style="grid-column: span 2;">
+            <!-- 休假專屬精簡欄位 -->
+            <div class="form-group daily-leave-only hidden" id="grpLeaveEndDate">
+              <label class="form-label" for="inputLeaveEndDate">休假結束日期（選填）</label>
+              <input id="inputLeaveEndDate" type="date" class="form-control" />
+            </div>
+
+            <div class="form-group daily-leave-only hidden" id="grpLeaveType">
+              <label class="form-label" for="selectLeaveType">假別<span class="required">*</span></label>
+              <select id="selectLeaveType" class="form-control">
+                <option value="特休">特休</option>
+                <option value="休假（不註記假別）">休假（不註記假別）</option>
+                <option value="病假">病假</option>
+                <option value="事假">事假</option>
+                <option value="公假">公假</option>
+                <option value="補休">補休</option>
+                <option value="其他">其他</option>
+              </select>
+            </div>
+
+            <div class="form-group daily-leave-only hidden" id="grpLeaveDeputy" style="grid-column: 1 / -1;">
+              <label class="form-label" for="inputLeaveDeputy">職務代理人 / 備註（選填）</label>
+              <input id="inputLeaveDeputy" type="text" class="form-control" placeholder="例如：代理人 王小明（請勿填寫就醫或隱私細節）" />
+              <div class="daily-mode-hint">送出時會自動跳過六日（單次最多 14 天），寫入共用日報時行動方案將維持計入「電話聯繫 &amp; 報價事宜 &amp; 其他」。</div>
+            </div>
+
+            <!-- 非拜訪行程專屬精簡欄位 -->
+            <div class="form-group daily-other-only hidden" id="grpOtherCategory" style="grid-column: 1 / -1;">
+              <label class="form-label" for="selectOtherCategory">行程類別<span class="required">*</span></label>
+              <select id="selectOtherCategory" class="form-control">
+                <option value="內勤／報價處理">內勤／報價處理</option>
+                <option value="部門會議">部門會議</option>
+                <option value="教育訓練">教育訓練</option>
+                <option value="參展／活動">參展／活動</option>
+                <option value="其他">其他</option>
+              </select>
+            </div>
+
+            <div class="form-group daily-visit-only" style="grid-column: span 2;">
               <label class="form-label" for="inputDailyCustomerSearch">客戶公司名稱<span class="required">*</span></label>
               <div class="pyside-model-combo-wrap daily-customer-combo-wrap" id="dailyCustomerComboWrap">
                 <input id="inputDailyCustomerSearch" type="text" class="cell-delivery-input" autocomplete="off"
@@ -5274,7 +5318,7 @@
               <span id="customerAutofillHint" class="autofill-hint hidden">已帶入既有客戶資料</span>
             </div>
 
-            <div class="form-group">
+            <div class="form-group daily-visit-only">
               <label class="form-label">客戶分類</label>
               <select id="selectClientType" class="form-control">
                 <option value="">-- 請選擇客戶分類 --</option>
@@ -5288,22 +5332,22 @@
               </select>
             </div>
 
-            <div class="form-group">
+            <div class="form-group daily-visit-only">
               <label class="form-label">客戶統一編號</label>
               <input id="inputTaxId" type="text" class="form-control" readonly placeholder="選擇客戶後顯示" />
             </div>
 
-            <div class="form-group">
+            <div class="form-group daily-visit-only">
               <label class="form-label">拜訪對象 / 聯絡人</label>
               <input id="inputContactName" type="text" class="form-control" placeholder="請填寫拜訪人員姓名" />
             </div>
 
-            <div class="form-group">
+            <div class="form-group daily-visit-only">
               <label class="form-label">聯絡電話</label>
               <input id="inputPhone" type="text" class="form-control" readonly placeholder="選擇客戶後顯示" />
             </div>
 
-            <div class="form-group">
+            <div class="form-group daily-visit-only">
               <label class="form-label">行動方案<span class="required">*</span></label>
               <select id="selectVisitType" class="form-control">
                 <option value="出差到客戶端拜訪">出差到客戶端拜訪</option>
@@ -5311,19 +5355,19 @@
               </select>
             </div>
 
-            <div class="form-group" style="grid-column: 1 / -1;">
+            <div class="form-group daily-visit-only" style="grid-column: 1 / -1;">
               <label class="form-label">客戶地址</label>
               <input id="inputAddress" type="text" class="form-control" readonly placeholder="選擇客戶後顯示" />
             </div>
 
-            <div class="form-group" style="grid-column: 1 / -1;">
-              <label class="form-label">工作內容與洽談重點<span class="required">*</span></label>
+            <div class="form-group daily-visit-or-other" style="grid-column: 1 / -1;">
+              <label class="form-label" id="lblContentSummary">工作內容與洽談重點<span class="required">*</span></label>
               <textarea id="textContentSummary" class="form-control"
                 placeholder="記錄今日拜訪核心重點、拜訪目的或推進專案" required></textarea>
             </div>
 
-            <div class="form-group" style="grid-column: 1 / -1;">
-              <label class="form-label">實際行程與案件狀況說明</label>
+            <div class="form-group daily-visit-or-other" style="grid-column: 1 / -1;">
+              <label class="form-label" id="lblActualResult">實際行程與案件狀況說明</label>
               <textarea id="textActualResult" class="form-control"
                 placeholder="記錄實際拜訪行程、客戶回饋或目前案件進展"></textarea>
             </div>
@@ -5957,13 +6001,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261230_v1_7_6"></script>
+  <script src="js/app.js?v=20261230_v1_8_0"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261230_v1_7_6')
+        navigator.serviceWorker.register('./sw.js?v=20261230_v1_8_0')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

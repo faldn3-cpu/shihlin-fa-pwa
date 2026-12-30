@@ -19537,3 +19537,104 @@ html[data-theme="dark"] .qpc-replacement-btn {
 html[data-theme="dark"] .qpc-replacement-btn:hover {
   background: rgba(194, 65, 12, 0.35);
 }
+
+/* 日報行程類型切換（客戶拜訪 / 休假 / 非拜訪行程）與月曆配色 (v1.8.0) */
+.daily-mode-switch {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 14px;
+  border-radius: 8px;
+  background: var(--bg-surface-secondary);
+  border: 1px solid var(--border-color);
+}
+
+.daily-mode-btn {
+  padding: 8px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.daily-mode-btn.active {
+  background: var(--color-accent);
+  color: #ffffff;
+}
+
+.daily-mode-hint {
+  margin-top: 6px;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.daily-cal-event-chip.is-leave {
+  border-left-color: #d97706;
+  background: #fffbeb;
+  color: #92400e;
+}
+
+.daily-cal-event-chip.is-other {
+  border-left-color: #64748b;
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.daily-cal-detail-card.is-leave {
+  border-left: 3px solid #d97706;
+}
+
+.daily-cal-detail-card.is-other {
+  border-left: 3px solid #64748b;
+}
+
+.status-pill.is-leave {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.status-pill.is-other {
+  background: #e2e8f0;
+  color: #334155;
+}
+
+html[data-theme="dark"] .daily-cal-event-chip.is-leave {
+  background: rgba(217, 119, 6, 0.24);
+  color: #fde68a;
+}
+
+html[data-theme="dark"] .daily-cal-event-chip.is-other {
+  background: rgba(100, 116, 139, 0.28);
+  color: #e2e8f0;
+}
+
+html[data-theme="dark"] .status-pill.is-leave {
+  background: rgba(217, 119, 6, 0.28);
+  color: #fde68a;
+}
+
+html[data-theme="dark"] .status-pill.is-other {
+  background: rgba(100, 116, 139, 0.34);
+  color: #e2e8f0;
+}
+
+@media (max-width: 767px) {
+  .daily-mode-btn {
+    padding: 9px 6px;
+    font-size: 0.92rem;
+  }
+
+  #inputLeaveEndDate,
+  #selectLeaveType,
+  #inputLeaveDeputy,
+  #selectOtherCategory {
+    font-size: 16px;
+  }
+}
+

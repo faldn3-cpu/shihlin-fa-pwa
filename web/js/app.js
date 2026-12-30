@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.7.5";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-30 16:16:00";
-  const SYSTEM_APP_RELEASE_NOTES = "緊急修復個人牌價表、公司發行牌價表與比價視窗出現 isProductDiscontinued / formatDiscontinuedYearLabel 未定義錯誤（將共用輔助函式上移至外層共用作用域）";
+  const SYSTEM_APP_VERSION = "v1.7.6";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-30 17:20:00";
+  const SYSTEM_APP_RELEASE_NOTES = "正式串接 Google 雲端《料號對照表》（含 0 庫存備用料號顯示與一鍵複製），並簡化比價彈窗中「XX年牌價無此規格」與無價格年度列顯示，避免出現令人誤會的當年度牌價";
 
   /**
    * 全站共用 iOS Safari 相容時間解析：將空白分隔之 "YYYY-MM-DD HH:mm:ss" 轉為標準 "T" 格式後解析
@@ -237,6 +237,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const IDB_STORE_NAME = "pwa_delta_store";
   const IDB_KEY = "centralized_delta_v1";
   const IDB_INVENTORY_KEY = "inventory_snapshot_v1";
+  const IDB_SKU_MAPPING_KEY = "sku_mapping_v1";
   const IDB_PRICE_SNAPSHOTS_KEY = "price_snapshots_v1";
   const PRICE_SNAPSHOTS_VER_LS_KEY = "shihlin_price_snapshots_version";
 
@@ -5974,7 +5975,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const INVENTORY_SNAPSHOT_KEY = "shihlin_inventory_snapshot_v1";
     const INVENTORY_SNAPSHOT_MAX_ITEMS = 20000;
+    const SKU_MAPPING_MAX_ITEMS = 35000;
     let cachedInventorySnapshot = null;
+    let cachedSkuMappingList = null;
 
     function normInventoryKey(text) {
       if (!text) return "";
@@ -6087,6 +6090,10 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function compareSkuCandidatesDesktopRule(a, b) {
+      const invA = a?.in_inventory ? 0 : 1;
+      const invB = b?.in_inventory ? 0 : 1;
+      if (invA !== invB) return invA - invB;
+
       const qA = Number(a?.stock_qty) || 0;
       const qB = Number(b?.stock_qty) || 0;
       if (qB !== qA) return qB - qA;
@@ -6104,7 +6111,7 @@ document.addEventListener("DOMContentLoaded", () => {
       return String(a?.raw_spec || "").length - String(b?.raw_spec || "").length;
     }
 
-    function buildInventoryCandidatesIndex(bySku = {}, bySpec = {}) {
+    function buildInventoryCandidatesIndex(bySku = {}, bySpec = {}, skuMapList = null) {
       const candidatesBySpec = {};
       const seenPerSpec = {};
 
@@ -6172,10 +6179,66 @@ document.addEventListener("DOMContentLoaded", () => {
         });
       });
 
+      // 補入 Google 雲端《料號對照表》之 0 庫存備用料號（已存在 FG-LSMM 庫存者由 seenPerSpec 自動保留真實庫存）
+      const mapArr = Array.isArray(skuMapList) ? skuMapList : (Array.isArray(cachedSkuMappingList) ? cachedSkuMappingList : []);
+      const mapLimit = Math.min(mapArr.length, SKU_MAPPING_MAX_ITEMS);
+      for (let i = 0; i < mapLimit; i += 1) {
+        const pair = mapArr[i];
+        if (!Array.isArray(pair) || pair.length < 2) continue;
+        const rawSku = String(pair[0] || "").trim().toUpperCase();
+        const rawSpec = String(pair[1] || "").trim();
+        if (!rawSku || !rawSpec) continue;
+        const isStd = !isSpecialOrCustomSpec(rawSpec);
+        const entry = {
+          sku: rawSku,
+          raw_spec: rawSpec,
+          desc: extractSpecParenDesc(rawSpec, isStd),
+          is_standard: isStd,
+          stock_qty: 0,
+          in_inventory: false,
+          from_sku_map: true
+        };
+        const nk = normInventoryKey(rawSpec);
+        addEntry(nk, entry);
+        if (rawSku.startsWith("LNM")) {
+          const pureLnm = extractLnmPureModel(rawSpec);
+          if (pureLnm) {
+            addEntry(normInventoryKey(pureLnm), {
+              ...entry,
+              raw_spec: pureLnm
+            });
+          }
+        }
+      }
+
       Object.keys(candidatesBySpec).forEach(nk => {
         candidatesBySpec[nk].sort(compareSkuCandidatesDesktopRule);
       });
       return candidatesBySpec;
+    }
+
+    async function hydrateSkuMappingFromIdb() {
+      if (Array.isArray(cachedSkuMappingList)) return cachedSkuMappingList;
+      try {
+        const stored = await loadFromShihlinIdb(IDB_SKU_MAPPING_KEY);
+        if (stored && Array.isArray(stored.items)) {
+          cachedSkuMappingList = stored.items.slice(0, SKU_MAPPING_MAX_ITEMS);
+          return cachedSkuMappingList;
+        }
+      } catch (e) {}
+      return [];
+    }
+
+    async function saveSkuMappingToIdb(items, updatedAtIso = "") {
+      const safeItems = Array.isArray(items) ? items.slice(0, SKU_MAPPING_MAX_ITEMS) : [];
+      cachedSkuMappingList = safeItems;
+      try {
+        await saveToShihlinIdb(IDB_SKU_MAPPING_KEY, {
+          items: safeItems,
+          updatedAtIso: String(updatedAtIso || new Date().toISOString())
+        });
+      } catch (e) {}
+      return safeItems;
     }
 
     async function hydrateInventorySnapshotFromIdb() {
@@ -6566,7 +6629,8 @@ document.addEventListener("DOMContentLoaded", () => {
         const updatedAt = String(invResp.updated_at_display || "").trim() || "剛剛";
         const updatedAtIso = String(invResp.updated_at_iso || "").trim();
         const formattedModDate = formatStockModDateTaiwan(updatedAtIso, updatedAt);
-        const candidatesBySpec = buildInventoryCandidatesIndex(bySku, bySpec);
+        const skuMapList = await hydrateSkuMappingFromIdb();
+        const candidatesBySpec = buildInventoryCandidatesIndex(bySku, bySpec, skuMapList);
         const snap = {
           bySku,
           bySpec,
@@ -6636,6 +6700,29 @@ document.addEventListener("DOMContentLoaded", () => {
         return { matchedCount, updatedAt, bySku, bySpec };
       },
       getInventorySnapshot: () => loadInventorySnapshot(),
+      getSkuMapping: (opts = {}) => callCloudGatewayAction("get_sku_mapping", {
+        force_refresh: Boolean(opts.forceRefresh)
+      }),
+      applyCloudSkuMappingResult: async (mapResp) => {
+        if (!mapResp || mapResp.status !== "ok" || !Array.isArray(mapResp.items)) return { count: 0 };
+        const safeItems = await saveSkuMappingToIdb(mapResp.items, mapResp.updated_at_iso || "");
+        const curSnap = await hydrateInventorySnapshotFromIdb();
+        if (curSnap && typeof curSnap === "object") {
+          curSnap.candidatesBySpec = buildInventoryCandidatesIndex(curSnap.bySku || {}, curSnap.bySpec || {}, safeItems);
+          saveInventorySnapshot(curSnap);
+        } else {
+          const emptySnap = {
+            bySku: {},
+            bySpec: {},
+            candidatesBySpec: buildInventoryCandidatesIndex({}, {}, safeItems),
+            updatedAtIso: "",
+            updatedAtDisplay: "",
+            formattedModDate: "-"
+          };
+          saveInventorySnapshot(emptySnap);
+        }
+        return { count: safeItems.length };
+      },
       getSkuCandidatesForModel: (modelNo, specText = "", currentSku = "") =>
         getSkuCandidatesFromSnapshot(loadInventorySnapshot(), modelNo, specText, currentSku),
       getStockInfoForSku: (modelNo, specText = "", partNumber = "") =>
@@ -14641,6 +14728,17 @@ document.addEventListener("DOMContentLoaded", () => {
         throw new Error((invResp && invResp.msg) || "庫存查詢失敗");
       }
       const applied = await window.__shihlinDataGateway.applyCloudInventoryResult(invResp);
+      // 順便背景唯讀同步《料號對照表》（補齊 0 庫存備用料號；後端未部署或暫時失敗時安靜降級不影響庫存同步）
+      if (window.__shihlinDataGateway.getSkuMapping && window.__shihlinDataGateway.applyCloudSkuMappingResult) {
+        try {
+          const mapResp = await window.__shihlinDataGateway.getSkuMapping({ forceRefresh });
+          if (mapResp && mapResp.status === "ok" && Array.isArray(mapResp.items)) {
+            await window.__shihlinDataGateway.applyCloudSkuMappingResult(mapResp);
+          }
+        } catch (mapErr) {
+          console.warn("[料號對照表] 背景同步略過:", mapErr?.message || mapErr);
+        }
+      }
       const updatedText = applied.updatedAt || "剛剛";
 
       quoteFinanceSettings.stock_updated_at = updatedText;
@@ -30909,29 +31007,40 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!resp.ok) throw new Error("無法取得比價資料");
       const cmp = await resp.json();
 
+      const isDisc = Boolean(cmp.is_discontinued);
+      const discLabel = cmp.discontinued_label || formatDiscontinuedYearLabel(cmp.discontinued_year || cmp.current_year);
+      const repList = Array.isArray(cmp.replacement_candidates) ? cmp.replacement_candidates : [];
       const curDealer = Number(cmp.current_catalog?.dealer_price || 0);
       const curList = Number(cmp.current_catalog?.list_price || 0);
       const curSrc = cmp.current_catalog?.source || "未建檔";
-      const snapRows = Array.isArray(cmp.snapshot_years) ? cmp.snapshot_years : [];
+      // 濾掉無價格年度列；若標記為當年度無此規格，同步隱藏同年度快照列避免誤導
+      const snapRows = (Array.isArray(cmp.snapshot_years) ? cmp.snapshot_years : []).filter(r => {
+        if (!r) return false;
+        const hasAnyPrice = Number(r.list_price || 0) > 0 || Number(r.dealer_price || 0) > 0;
+        if (!hasAnyPrice) return false;
+        if (isDisc && String(r.year) === String(cmp.current_year)) return false;
+        return true;
+      });
       const prevSnap = snapRows.find(r => r.year !== cmp.current_year && Number(r.dealer_price) > 0)
         || snapRows.find(r => Number(r.dealer_price) > 0 && Number(r.dealer_price) !== curDealer)
         || (snapRows.length > 0 && Number(snapRows[0].dealer_price) > 0 ? snapRows[0] : null);
 
       const hasPrev = Boolean(prevSnap && Number(prevSnap.dealer_price) > 0);
       const prevDealer = hasPrev ? Number(prevSnap.dealer_price) : 0;
-      const diffAmt = (hasPrev && curDealer > 0) ? Math.round(curDealer - prevDealer) : null;
-      const diffRate = (hasPrev && curDealer > 0 && prevDealer > 0) ? ((curDealer - prevDealer) / prevDealer) * 100 : null;
+      const diffAmt = (!isDisc && hasPrev && curDealer > 0) ? Math.round(curDealer - prevDealer) : null;
+      const diffRate = (!isDisc && hasPrev && curDealer > 0 && prevDealer > 0) ? ((curDealer - prevDealer) / prevDealer) * 100 : null;
       const diffCardClass = diffAmt == null ? "" : (diffAmt > 0 ? "is-up" : (diffAmt < 0 ? "is-down" : ""));
-      const diffValueStr = diffAmt == null
-        ? "尚無紀錄"
-        : (diffAmt === 0 ? "無變動" : `${diffAmt > 0 ? "+" : "-"}$${Math.abs(diffAmt).toLocaleString()}`);
-      const diffSubStr = (diffRate != null && diffAmt !== 0)
-        ? `${diffRate > 0 ? "+" : ""}${diffRate.toFixed(1)}%`
-        : (hasPrev ? `對比 ${prevSnap.year} 年` : "待匯入新年度後自動留存");
+      const diffValueStr = isDisc
+        ? "—"
+        : (diffAmt == null
+            ? "尚無紀錄"
+            : (diffAmt === 0 ? "無變動" : `${diffAmt > 0 ? "+" : "-"}$${Math.abs(diffAmt).toLocaleString()}`));
+      const diffSubStr = isDisc
+        ? `無${escapeHtml(String(cmp.current_year || "").slice(-2))}年牌價`
+        : ((diffRate != null && diffAmt !== 0)
+            ? `${diffRate > 0 ? "+" : ""}${diffRate.toFixed(1)}%`
+            : (hasPrev ? `對比 ${prevSnap.year} 年` : "待匯入新年度後自動留存"));
 
-      const isDisc = Boolean(cmp.is_discontinued);
-      const discLabel = cmp.discontinued_label || formatDiscontinuedYearLabel(cmp.discontinued_year || cmp.current_year);
-      const repList = Array.isArray(cmp.replacement_candidates) ? cmp.replacement_candidates : [];
       const discBannerHtml = isDisc ? `
         <div class="qpc-discontinued-banner">
           <div class="qpc-discontinued-title">[${escapeHtml(discLabel)}]</div>
@@ -30950,17 +31059,20 @@ document.addEventListener("DOMContentLoaded", () => {
       ` : "";
 
       const curCardLabel = isDisc
-        ? `舊版保留價（${escapeHtml(discLabel)}）`
+        ? `今年（${escapeHtml(discLabel)}）`
         : `今年價格（${escapeHtml(cmp.current_year)}年經銷價）`;
+      const curCardValue = isDisc
+        ? "—"
+        : (curDealer > 0 ? `$${curDealer.toLocaleString()}` : "查無");
       const curCardSub = isDisc
-        ? `來源：舊版公司牌價｜仍可正常報價`
+        ? `新版牌價無此規格｜仍可依庫存報價`
         : `來源：${escapeHtml(curSrc)}${curQuotePrice > 0 ? `｜本次報價 $${curQuotePrice.toLocaleString()}` : ""}`;
 
       const threeColHtml = `
         <div class="qpc-three-col-grid">
           <div class="qpc-big-card">
             <div class="qpc-big-label">${curCardLabel}</div>
-            <div class="qpc-big-value">${curDealer > 0 ? `$${curDealer.toLocaleString()}` : "查無"}</div>
+            <div class="qpc-big-value">${curCardValue}</div>
             <div class="qpc-big-sub">${curCardSub}</div>
           </div>
           <div class="qpc-big-card">
@@ -31020,6 +31132,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 </tr>
               </thead>
               <tbody>
+                ${!isDisc && (curList > 0 || curDealer > 0) ? `
                 <tr>
                   <td><strong>${escapeHtml(cmp.current_year)} 年度（現行）</strong></td>
                   <td>${escapeHtml(curSrc)}</td>
@@ -31027,10 +31140,11 @@ document.addEventListener("DOMContentLoaded", () => {
                   <td class="num"><strong>${curDealer > 0 ? `$${curDealer.toLocaleString()}` : "-"}</strong></td>
                   <td class="num">基準</td>
                 </tr>
-                ${snapRows.length > 0 ? snapRows.map(sr => {
+                ` : ""}
+                ${snapRows.filter(sr => isDisc || String(sr.year) !== String(cmp.current_year)).length > 0 ? snapRows.filter(sr => isDisc || String(sr.year) !== String(cmp.current_year)).map(sr => {
                   let diffCell = `<span class="p7-diff-same">-</span>`;
-                  if (sr.status === "up") diffCell = `<span class="p7-diff-up">+$${Math.abs(sr.diff_amt).toLocaleString()} (+${sr.diff_rate.toFixed(1)}%)</span>`;
-                  else if (sr.status === "down") diffCell = `<span class="p7-diff-down">-$${Math.abs(sr.diff_amt).toLocaleString()} (${sr.diff_rate.toFixed(1)}%)</span>`;
+                  if (!isDisc && sr.status === "up") diffCell = `<span class="p7-diff-up">+$${Math.abs(sr.diff_amt).toLocaleString()} (+${sr.diff_rate.toFixed(1)}%)</span>`;
+                  else if (!isDisc && sr.status === "down") diffCell = `<span class="p7-diff-down">-$${Math.abs(sr.diff_amt).toLocaleString()} (${sr.diff_rate.toFixed(1)}%)</span>`;
                   return `
                     <tr>
                       <td>${escapeHtml(sr.label || `${sr.year}年度`)}</td>
@@ -31040,9 +31154,9 @@ document.addEventListener("DOMContentLoaded", () => {
                       <td class="num">${diffCell}</td>
                     </tr>
                   `;
-                }).join("") : `
+                }).join("") : (!isDisc && (curList > 0 || curDealer > 0) ? "" : `
                   <tr><td colspan="5" style="text-align:center; color:var(--text-secondary);">尚未留存歷年牌價紀錄</td></tr>
-                `}
+                `)}
               </tbody>
             </table>
           </div>
@@ -37242,8 +37356,40 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-30）｜緊急修復牌價表與比價視窗函式作用域錯誤</span>
-        <span class="help-changelog-tag">最新版本・緊急修復</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-30）｜正式串接雲端《料號對照表》（含 0 庫存備用料號）並精簡無當年度牌價顯示</span>
+        <span class="help-changelog-tag">最新版本・料號對照表串接與比價去誤導</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>補齊 0 庫存備用料號顯示</strong>：先前網頁版僅讀取 <code>L廠庫存數量報表</code>（<code>FG-LSMM</code>），導致目前成品倉無庫存列的型號（如 <code>SME-M30020MCAU</code>）顯示「無此料號」；本次正式串接 Google 試算表《料號對照表》，讓 0 庫存備用料號亦可顯示、複製與切換。<br>
+          2. <strong>消除「XX年牌價無此規格」比價誤會</strong>：先前彈窗在標示無當年度規格後，上方卡片與下方明細表仍列出舊版價格並寫「2027 年度（現行）」，且空年度也佔列；本次直接留白今年卡片並隱藏當年度與無價年度列。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>cloud_backend/cloud_gateway.gs</code>：新增 <code>SKU_MAP_DEFAULT_FILENAME</code>、<code>openConfiguredGoogleSheetOnlyByPropOrName</code>（強制只挑 Google 試算表格式以避開同名 <code>.xlsx</code> 舊檔）與唯讀路由 <code>handleGetSkuMapping</code>（<code>get_sku_mapping</code>）。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.7.6</code>；新增 <code>IDB_SKU_MAPPING_KEY</code>、<code>hydrateSkuMappingFromIdb</code>、<code>saveSkuMappingToIdb</code> 及 <code>window.__shihlinDataGateway.getSkuMapping</code>／<code>applyCloudSkuMappingResult</code>；擴充 <code>buildInventoryCandidatesIndex</code> 支援合併 0 庫存備用料號並強化 <code>compareSkuCandidatesDesktopRule</code>（真實庫存優先）；於 <code>syncCloudInventoryNow</code> 背景安靜同步對照表；精簡 <code>openQuickPriceCompareModal</code> 卡片與明細表；同步更新 <code>HELP_CHANGELOG_HTML</code>。<br>
+          3. <code>web/index.html</code>：資源與 Service Worker 載入參數更新至 <code>?v=20261230_v1_7_6</code>。<br>
+          4. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.7.6</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>真實庫存優先且絕不被覆蓋</strong>：<code>FG-LSMM</code> 庫存報表內的料號標記 <code>in_inventory: true</code> 並一律排在最前；《料號對照表》僅補齊未出現在庫存報表之 0 庫存備用料號（<code>in_inventory: false</code>、庫存為 <code>0</code>）。<br>
+          2. <strong>唯讀與容錯隔離</strong>：<code>get_sku_mapping</code> 經完整 Google 登入授權驗證、僅讀取不寫入試算表；若後端尚未更新或暫時無法讀取對照表，前端安靜降級不影響既有庫存同步。<br>
+          3. <strong>安全上限保護</strong>：前／後端皆設 <code>35,000</code> 筆上限，防止異常大檔拖垮瀏覽器。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 部署本版後，請將最新版 <code>cloud_backend/cloud_gateway.gs</code> 完整複製貼回 Google Apps Script 並部署新版本（沿用原網址），再至系統「設定 → 同步庫存」點一次，即可立即抓進《料號對照表》全部料號。<br>
+          2. 若未來需要手動指定特定試算表，可於 Apps Script 指令碼屬性新增選填鍵 <code>SKU_MAP_SHEET_ID</code>（絕勿將 ID 寫死於程式碼）。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.7.5（2026-12-30）｜緊急修復牌價表與比價視窗函式作用域錯誤</span>
+        <span class="help-changelog-tag">緊急修復</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

@@ -34,6 +34,7 @@ var REGIONAL_SHEET_NAMES = ["北區", "中區", "南區"];
 var REGIONAL_SHEET_HEADERS = ["授權 Email", "業務姓名", "角色權限", "通路", "狀態", "異動日期", "職務"];
 var VALID_CLOUD_DUTIES = ["業務", "主管", "助理", "其他"];
 var INVENTORY_DEFAULT_FILENAME = "L廠庫存數量報表";
+var SKU_MAP_DEFAULT_FILENAME = "料號對照表";
 var REPORT_DEFAULT_FILENAME = "業務日報表_資料庫";
 var CRM_DEFAULT_FILENAME = "客戶關係表單 (回覆)";
 var CRM_DEFAULT_SHEET_NAME = "表單回應 1";
@@ -272,6 +273,10 @@ function doPost(e) {
 
     if (action === "get_inventory") {
       return handleGetInventory(auth, req);
+    }
+
+    if (action === "get_sku_mapping") {
+      return handleGetSkuMapping(auth, req);
     }
 
     if (action === "get_ogsm_daily_reports") {
@@ -4106,6 +4111,87 @@ function handleGetInventory(auth, req) {
   } catch (cacheErr) {}
 
   return createJsonOutput(result);
+}
+
+/**
+ * 唯讀開啟指定名稱之 Google 試算表（強制只選 Google 試算表格式，避免誤抓同名 .xlsx 舊檔）
+ */
+function openConfiguredGoogleSheetOnlyByPropOrName(props, propKey, defaultFileName) {
+  var configuredId = String(props.getProperty(propKey) || "").trim();
+  if (configuredId) {
+    try {
+      return { ss: SpreadsheetApp.openById(configuredId), fileId: configuredId };
+    } catch (openErr) {
+      throw new Error("無法開啟指定試算表（" + defaultFileName + "），請確認權限或檢查指令碼屬性設定。");
+    }
+  }
+  var files = DriveApp.getFilesByName(defaultFileName);
+  while (files.hasNext()) {
+    var f = files.next();
+    if (f.getMimeType && f.getMimeType() === MimeType.GOOGLE_SHEETS) {
+      var fid = f.getId();
+      try {
+        props.setProperty(propKey, fid);
+      } catch (e) {}
+      return { ss: SpreadsheetApp.openById(fid), fileId: fid };
+    }
+  }
+  throw new Error("在雲端硬碟找不到 Google 試算表格式的「" + defaultFileName + "」，請確認已另存為 Google 試算表並具備讀取權限。");
+}
+
+/**
+ * 唯讀抓取《料號對照表》（含 0 庫存備用料號），供網頁版報價單顯示與複製料號
+ */
+function handleGetSkuMapping(auth, req) {
+  var props = PropertiesService.getScriptProperties();
+  var opened = openConfiguredGoogleSheetOnlyByPropOrName(props, "SKU_MAP_SHEET_ID", SKU_MAP_DEFAULT_FILENAME);
+  var sheet = opened.ss.getSheets()[0];
+  var data = sheet.getDataRange().getValues();
+  if (!data || data.length <= 1) {
+    return createJsonOutput({
+      status: "ok",
+      count: 0,
+      updated_at_iso: "",
+      items: []
+    });
+  }
+
+  var header = data[0];
+  var colSku = -1;
+  var colSpec = -1;
+  for (var c = 0; c < header.length; c++) {
+    var hText = String(header[c] || "").trim();
+    if (colSku === -1 && hText.indexOf("料號") !== -1) colSku = c;
+    else if (colSpec === -1 && (hText.indexOf("摘要") !== -1 || hText.indexOf("規格") !== -1 || hText.indexOf("型號") !== -1)) colSpec = c;
+  }
+  if (colSku === -1) colSku = 0;
+  if (colSpec === -1) colSpec = 1;
+
+  var maxRows = Math.min(data.length, 35000);
+  var items = [];
+  for (var r = 1; r < maxRows; r++) {
+    var row = data[r];
+    if (!row) continue;
+    var sku = String(row[colSku] || "").trim().toUpperCase();
+    var spec = String(row[colSpec] || "").trim();
+    if (!sku || !spec) continue;
+    items.push([sku, spec]);
+  }
+
+  var updatedAtIso = "";
+  try {
+    var driveFile = DriveApp.getFileById(opened.fileId);
+    updatedAtIso = driveFile.getLastUpdated().toISOString();
+  } catch (e) {
+    updatedAtIso = new Date().toISOString();
+  }
+
+  return createJsonOutput({
+    status: "ok",
+    count: items.length,
+    updated_at_iso: updatedAtIso,
+    items: items
+  });
 }
 
 function readSingleOgsmSheetRecords_(sheet, salesName, limit, filterYm) {

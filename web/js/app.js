@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.7.1";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-30 11:55:00";
-  const SYSTEM_APP_RELEASE_NOTES = "簡化歷年價格對比操作畫面為直覺「今年 / 去年 / 差多少」（底層完整保留歷年紀錄），產品與牌價頁自動對比去年，並打通「專案單」支援單筆與整張報價單一鍵沿用去年舊價申請草稿";
+  const SYSTEM_APP_VERSION = "v1.7.2";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-30 14:32:00";
+  const SYSTEM_APP_RELEASE_NOTES = "修復管理員「補匯入歷年牌價 (Excel)」時出現 cleanBatchCell is not defined 的錯誤，並補齊區域數字解析工具以安全處理「請詢價」等非數字欄位";
 
   /**
    * 全站共用 iOS Safari 相容時間解析：將空白分隔之 "YYYY-MM-DD HH:mm:ss" 轉為標準 "T" 格式後解析
@@ -751,6 +751,19 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function buildSlimPriceSnapshotFromRows(rows) {
+      // 獨立區域清理工具，避免跨作用域呼叫內建 API 處理函式內的區域函式
+      const cleanSnapCell = (v) => {
+        if (v === null || v === undefined) return "";
+        const s = String(v).trim();
+        return (s.toLowerCase() === "nan" || s.toLowerCase() === "none") ? "" : s;
+      };
+      const parseSnapNum = (v) => {
+        if (typeof v === "number") return Number.isFinite(v) ? v : 0;
+        const s = cleanSnapCell(v).replace(/[^\d.\-]/g, "");
+        const f = parseFloat(s);
+        return Number.isFinite(f) ? f : 0;
+      };
+
       const items = {};
       let count = 0;
       const rowList = Array.isArray(rows) ? rows : [];
@@ -759,7 +772,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const row = rowList[idx];
         let modelNo = "", lp = 0, dp = 0;
         if (Array.isArray(row)) {
-          const cells = row.map(cleanBatchCell);
+          const cells = row.map(cleanSnapCell);
           const compact = cells.map(c => c.replace(/\s+/g, ""));
           if (idx === 0 && compact.some(c => ["規格(型號)", "規格", "型號", "牌價", "經銷價", "NO."].includes(c))) {
             headerIdxMap = {};
@@ -775,14 +788,14 @@ document.addEventListener("DOMContentLoaded", () => {
             return "";
           };
           modelNo = headerIdxMap ? pick("規格(型號)", "型號", "規格", "MODEL_NO") : (cells[1] || "");
-          lp = parseBatchNum(headerIdxMap ? pick("牌價", "LIST_PRICE") : (cells[2] || 0));
-          dp = parseBatchNum(headerIdxMap ? pick("經銷價", "DEALER_PRICE") : (cells[3] || 0));
+          lp = parseSnapNum(headerIdxMap ? pick("牌價", "LIST_PRICE") : (cells[2] || 0));
+          dp = parseSnapNum(headerIdxMap ? pick("經銷價", "DEALER_PRICE") : (cells[3] || 0));
         } else if (row && typeof row === "object") {
           const cleanObj = {};
           Object.keys(row).forEach(k => { cleanObj[String(k).replace(/\s+/g, "")] = row[k]; });
-          modelNo = cleanBatchCell(cleanObj["規格(型號)"] || cleanObj["型號"] || cleanObj["規格"] || cleanObj.model_no);
-          lp = parseBatchNum(cleanObj["牌價"] || cleanObj.list_price);
-          dp = parseBatchNum(cleanObj["經銷價"] || cleanObj.dealer_price);
+          modelNo = cleanSnapCell(cleanObj["規格(型號)"] || cleanObj["型號"] || cleanObj["規格"] || cleanObj.model_no);
+          lp = parseSnapNum(cleanObj["牌價"] || cleanObj.list_price);
+          dp = parseSnapNum(cleanObj["經銷價"] || cleanObj.dealer_price);
         }
         const key = String(modelNo || "").trim().toUpperCase();
         if (!key || (lp <= 0 && dp <= 0)) continue;
@@ -37064,8 +37077,37 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-30）｜歷年比價畫面極簡化＋一鍵沿用去年舊價申請專案單</span>
-        <span class="help-changelog-tag">最新版本・外面極簡、底層完整留存歷年紀錄</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-30）｜修復「補匯入歷年牌價」出現 cleanBatchCell 未定義錯誤</span>
+        <span class="help-changelog-tag">最新版本・錯誤修復與獨立區域工具隔離</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>修復歷年牌價 Excel 補匯入失敗</strong>：管理員於「進階：管理歷年牌價備份 → 補匯入歷年牌價 (Excel)」匯入年度牌價表（如 2027 年牌價表）時，因 <code>buildSlimPriceSnapshotFromRows</code> 位於外層共用區，誤呼叫內建 API 處理函式裡面的區域工具 <code>cleanBatchCell</code> 與 <code>parseBatchNum</code>，導致畫面跳出 <code>[封存失敗] cleanBatchCell is not defined</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.7.2</code>；於 <code>buildSlimPriceSnapshotFromRows</code> 內部新增獨立區域小工具 <code>cleanSnapCell</code> 與 <code>parseSnapNum</code>，取代原本跨作用域之 <code>cleanBatchCell</code>／<code>parseBatchNum</code> 呼叫（完全不動舊函式）；同步更新 <code>HELP_CHANGELOG_HTML</code>。<br>
+          2. <code>web/index.html</code>：資源與 Service Worker 載入參數更新至 <code>?v=20261230_v1_7_2</code>。<br>
+          3. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.7.2</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>非數字價格安全略過</strong>：遇到「請詢價」、空白或異常字元時，<code>parseSnapNum</code> 會安全轉為 <code>0</code>（並檢查 <code>Number.isFinite</code> 防無窮大／NaN），無有效牌價與經銷價之列自動略過不寫入快照，避免污染比價基準。<br>
+          2. <strong>獨立隔離不碰舊匯入流程</strong>：本修正採區域函式封裝，不影響原有客戶、產品與歷史報價單匯入邏輯；補匯入歷年牌價亦維持「不覆蓋現行公司發行牌價表」之原則。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 若後續需調整年度快照解析欄位，請直接於 <code>buildSlimPriceSnapshotFromRows</code> 內調整；新增外層共用函式時切勿直接呼叫內建 API 區塊內的區域輔助函式（例如 <code>cleanBatchCell</code>、<code>parseBatchNum</code>）。<br>
+          2. 管理員換發新年度正式牌價時，應使用上方「匯入公司發行牌價表 (Excel)」；「補匯入歷年牌價 (Excel)」僅用於建立歷年對比基準檔。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.7.1（2026-12-30）｜歷年比價畫面極簡化＋一鍵沿用去年舊價申請專案單</span>
+        <span class="help-changelog-tag">外面極簡、底層完整留存歷年紀錄</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

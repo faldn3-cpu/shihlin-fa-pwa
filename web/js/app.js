@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.7.3";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-30 15:20:00";
-  const SYSTEM_APP_RELEASE_NOTES = "匯入新年度公司發行牌價表時，自動將未列於新表的舊型號軟標記為「XX年牌價無此規格」（保留可正常報價下單與歷年紀錄），並於搜尋選型與查價視窗提供確認庫存提醒與相近新型號參考";
+  const SYSTEM_APP_VERSION = "v1.7.4";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-30 16:12:00";
+  const SYSTEM_APP_RELEASE_NOTES = "修正封存現行牌價為年度基準時會混入舊版無此規格型號的問題、將公司牌價管理筆數拆開顯示「現行 / 舊版」，並於同年度重匯時預設取消勾選「覆蓋前先自動封存舊版」避免誤蓋同年度快照";
 
   /**
    * 全站共用 iOS Safari 相容時間解析：將空白分隔之 "YYYY-MM-DD HH:mm:ss" 轉為標準 "T" 格式後解析
@@ -781,7 +781,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const arr = Array.isArray(productsArr) ? productsArr : [];
       for (let i = 0; i < arr.length; i += 1) {
         const p = arr[i];
-        if (!p) continue;
+        if (!p || isProductDiscontinued(p)) continue;
         const model = String(p.model_no || "").trim().toUpperCase();
         if (!model) continue;
         const lp = Number(p.list_price) || 0;
@@ -6440,6 +6440,18 @@ document.addEventListener("DOMContentLoaded", () => {
         const s = await ensureSeedLoaded();
         return Array.isArray(s.products) ? s.products.length : 0;
       },
+      getStandardProductsCounts: async () => {
+        const s = await ensureSeedLoaded();
+        const list = Array.isArray(s.products) ? s.products : [];
+        let discontinued = 0;
+        for (let i = 0; i < list.length; i += 1) {
+          const p = list[i];
+          if (p && (Number(p.is_discontinued) === 1 || String(p.stock_status || "").toUpperCase() === "DISCONTINUED")) {
+            discontinued += 1;
+          }
+        }
+        return { total: list.length, active: Math.max(0, list.length - discontinued), discontinued };
+      },
       uploadForecastBase: (forecastBaseObj) => runCloudWriteWithAutoRetry({
         key: "admin_upload_forecast_base",
         label: "業績預測歸戶底數",
@@ -7227,10 +7239,20 @@ document.addEventListener("DOMContentLoaded", () => {
 
   async function refreshAdminStandardProductsBadge() {
     const badge = document.getElementById("lblAdminStdProductsCount");
-    if (!badge || !window.__shihlinDataGateway?.getStandardProductsCount) return;
+    if (!badge) return;
     try {
-      const cnt = await window.__shihlinDataGateway.getStandardProductsCount();
-      badge.textContent = `目前筆數：${Number(cnt || 0).toLocaleString()} 筆`;
+      if (window.__shihlinDataGateway?.getStandardProductsCounts) {
+        const info = await window.__shihlinDataGateway.getStandardProductsCounts();
+        const active = Number(info?.active || 0);
+        const disc = Number(info?.discontinued || 0);
+        const total = Number(info?.total || 0);
+        badge.textContent = disc > 0
+          ? `現行 ${active.toLocaleString()} 筆（另含舊版 ${disc.toLocaleString()} 筆）`
+          : `目前筆數：${total.toLocaleString()} 筆`;
+      } else if (window.__shihlinDataGateway?.getStandardProductsCount) {
+        const cnt = await window.__shihlinDataGateway.getStandardProductsCount();
+        badge.textContent = `目前筆數：${Number(cnt || 0).toLocaleString()} 筆`;
+      }
     } catch (e) {}
   }
 
@@ -37218,8 +37240,40 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-30）｜換發新年度牌價自動標記舊型號「XX年牌價無此規格」並保留可報價下單</span>
-        <span class="help-changelog-tag">最新版本・軟標記不刪資料＋相近新版型號提示</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-30）｜封存快照自動排除舊版型號、筆數拆開顯示與同年度重匯防誤蓋</span>
+        <span class="help-changelog-tag">最新版本・年度快照精準度與防呆強化</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>防止舊版型號混入年度快照</strong>：先前 <code>buildSlimPriceSnapshotItems</code> 封存現行牌價時未排除已標記「XX年牌價無此規格」的舊型號，導致未來換發新年度（如 2028 年）時，前年度舊型號會混入新快照造成筆數虛增。<br>
+          2. <strong>筆數顯示更直覺</strong>：管理員右上角原顯示合併總數（如 9,120 筆），不易區分當年有效型號與舊版保留型號。<br>
+          3. <strong>避免同年度重匯誤蓋快照</strong>：原彈窗預設一律勾選「覆蓋前先自動封存舊版」，同年度重匯時容易把混合資料蓋掉正確的同年度基準。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.7.4</code>；於 <code>buildSlimPriceSnapshotItems</code> 跳過 <code>isProductDiscontinued(p)</code>；新增 <code>getStandardProductsCounts</code>（保留原有 <code>getStandardProductsCount</code>）並更新 <code>refreshAdminStandardProductsBadge</code> 分開顯示現行與舊版筆數；於 <code>initAdminStandardProductsImportUI</code> 自動辨識檔名年度並於「新年度大於現行年度」時才預設勾選自動封存；同步更新 <code>HELP_CHANGELOG_HTML</code>。<br>
+          2. <code>cloud_backend/cloud_gateway.gs</code>：同步於 <code>buildSlimPriceSnapshotItems_</code> 跳過已標記 <code>DISCONTINUED</code>／<code>is_discontinued: 1</code> 之舊版型號。<br>
+          3. <code>web/index.html</code>：資源與 Service Worker 載入參數更新至 <code>?v=20261230_v1_7_4</code>。<br>
+          4. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.7.4</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>快照純淨原則</strong>：僅排除明確標記為舊版（<code>is_discontinued === 1</code> 或 <code>stock_status === "DISCONTINUED"</code>）之品項，其餘未標記正常品皆維持封存。<br>
+          2. <strong>年度辨識安全範圍</strong>：從檔名擷取之年度僅在 <code>2000～2100</code> 四位數範圍內採納，且管理員仍可在彈窗內手動調整目標年度、封存年度與勾選狀態。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 部署本版後，請將新版 <code>cloud_backend/cloud_gateway.gs</code> 複製貼回 Google Apps Script 並執行「部署新版本」（沿用原網址），讓後端自動封存同步排除舊版型號。<br>
+          2. 若既有快照在 <code>v1.7.4</code> 之前已被混入舊型號（例如 9,002 筆），請先刪除該年度快照，再以「補匯入歷年牌價 (Excel)」匯入純淨該年度 Excel 即可恢復正確筆數。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.7.3（2026-12-30）｜換發新年度牌價自動標記舊型號「XX年牌價無此規格」並保留可報價下單</span>
+        <span class="help-changelog-tag">軟標記不刪資料＋相近新版型號提示</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">
@@ -44250,12 +44304,18 @@ document.addEventListener("DOMContentLoaded", () => {
         const curCatYear = window.__shihlinDataGateway?.getCurrentCatalogYearSync
           ? window.__shihlinDataGateway.getCurrentCatalogYearSync()
           : String(new Date().getFullYear());
+        const fileYearMatch = String(file.name || "").match(/(20\d{2})/);
+        const detectedFileYear = fileYearMatch && Number(fileYearMatch[1]) >= 2000 && Number(fileYearMatch[1]) <= 2100
+          ? fileYearMatch[1]
+          : "";
+        const defaultTargetYear = detectedFileYear || curCatYear;
+        const isYearUpgrade = Number(defaultTargetYear) > Number(curCatYear);
         const inpYear = document.getElementById("inputConfirmStdProdYear");
         const inpPrevYear = document.getElementById("inputConfirmStdProdPrevYear");
         const chkAutoArch = document.getElementById("chkConfirmStdProdAutoArchive");
-        if (inpYear) inpYear.value = curCatYear;
+        if (inpYear) inpYear.value = defaultTargetYear;
         if (inpPrevYear) inpPrevYear.value = curCatYear;
-        if (chkAutoArch) chkAutoArch.checked = true;
+        if (chkAutoArch) chkAutoArch.checked = isYearUpgrade;
         if (lblMsg) {
           lblMsg.textContent = `確定將「${file.name}」（約 ${estCount.toLocaleString()} 筆）匯入為全公司共用「公司發行牌價表」，並同步至正式雲端資料庫嗎？`;
         }

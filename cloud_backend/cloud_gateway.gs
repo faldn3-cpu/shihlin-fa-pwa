@@ -607,6 +607,8 @@ function buildSlimPriceSnapshotItems_(productsArr) {
   for (var i = 0; i < arr.length; i++) {
     var p = arr[i];
     if (!p) continue;
+    // 排除已標記為舊版未列新表的型號，避免混入新年度快照
+    if (Number(p.is_discontinued) === 1 || String(p.stock_status || "").toUpperCase() === "DISCONTINUED") continue;
     var model = String(p.model_no || "").trim().toUpperCase();
     if (!model) continue;
     var lp = Number(p.list_price) || 0;

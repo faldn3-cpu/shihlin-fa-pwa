@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261231_v1_8_2" />
+  <link rel="stylesheet" href="css/style.css?v=20261231_v1_9_0" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -79,6 +79,13 @@
                 d="M20 6h-8l-2-2H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm0 12H4V8h16v10z" />
             </svg>
             <span>案件管理</span>
+          </button>
+          <button id="navItemCaseSummary" class="drawer-nav-item" type="button">
+            <svg class="icon-svg" viewBox="0 0 24 24">
+              <path
+                d="M3 5v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2zm12 4c0 1.66-1.34 3-3 3s-3-1.34-3-3 1.34-3 3-3 3 1.34 3 3zm4 10H5v-2h14v2zm0-4H5v-1h14v1z" />
+            </svg>
+            <span>案件彙總</span>
           </button>
           <button id="navItemQuotes" class="drawer-nav-item" type="button">
             <svg class="icon-svg" viewBox="0 0 24 24">
@@ -564,6 +571,90 @@
           </div>
         </div>
 
+      </section>
+
+      <!-- ====================================================================
+         獨立分頁：案件彙總 (進行中案件彙總表，含是否取單與是否出貨)
+         ==================================================================== -->
+      <section id="panelCaseSummary" class="hidden">
+        <div class="card">
+          <div class="card-header case-summary-header">
+            <div>
+              <h3 class="card-title">案件彙總</h3>
+              <p class="card-subtitle">集中追蹤進行中專案案件進度、取單與出貨狀態</p>
+            </div>
+            <button type="button" id="btnRefreshCaseSummary" class="fluent-btn">重新整理</button>
+          </div>
+
+          <div class="case-summary-stats" id="caseSummaryStatsRow">
+            <div class="cs-stat-card">
+              <div class="cs-stat-label">案件總數</div>
+              <div class="cs-stat-val" id="csStatTotalCount">0 筆</div>
+            </div>
+            <div class="cs-stat-card">
+              <div class="cs-stat-label">商機總金額</div>
+              <div class="cs-stat-val" id="csStatTotalWan">0 萬</div>
+            </div>
+            <div class="cs-stat-card is-won">
+              <div class="cs-stat-label">已取單</div>
+              <div class="cs-stat-val" id="csStatWonSummary">0 筆｜0 萬</div>
+            </div>
+            <div class="cs-stat-card is-shipped">
+              <div class="cs-stat-label">已出貨</div>
+              <div class="cs-stat-val" id="csStatShippedSummary">0 筆｜0 萬</div>
+            </div>
+          </div>
+
+          <div class="case-summary-toolbar">
+            <div class="cs-filter-item hidden" id="csManagerScopeWrap">
+              <label for="selectCsSalesScope" class="cs-filter-label">業務</label>
+              <select id="selectCsSalesScope" class="form-control cs-filter-select"></select>
+            </div>
+            <div class="cs-filter-item">
+              <label for="selectCsWonFilter" class="cs-filter-label">取單</label>
+              <select id="selectCsWonFilter" class="form-control cs-filter-select">
+                <option value="all">全部</option>
+                <option value="yes">已取單</option>
+                <option value="no">未取單</option>
+              </select>
+            </div>
+            <div class="cs-filter-item">
+              <label for="selectCsShipFilter" class="cs-filter-label">出貨</label>
+              <select id="selectCsShipFilter" class="form-control cs-filter-select">
+                <option value="all">全部</option>
+                <option value="yes">已出貨</option>
+                <option value="no">未出貨</option>
+              </select>
+            </div>
+            <div class="cs-filter-item cs-filter-search">
+              <input type="text" id="inputCsKeyword" class="form-control" placeholder="搜尋客戶、產品類別、狀況說明或依賴事項" />
+            </div>
+          </div>
+
+          <div class="table-responsive">
+            <table class="fluent-table case-summary-table">
+              <thead>
+                <tr>
+                  <th style="width:78px;">提出日期</th>
+                  <th style="width:76px;">業務</th>
+                  <th style="width:92px;">客戶名稱</th>
+                  <th style="width:160px;">產品類別</th>
+                  <th style="min-width:190px;">案件狀況說明</th>
+                  <th style="width:90px; text-align:right;">商機(萬)</th>
+                  <th style="width:78px; text-align:center;">取案時間</th>
+                  <th style="min-width:140px;">依賴事項</th>
+                  <th style="width:78px; text-align:center;">是否取單</th>
+                  <th style="width:78px; text-align:center;">是否出貨</th>
+                </tr>
+              </thead>
+              <tbody id="caseSummaryTableBody">
+                <tr>
+                  <td colspan="10" style="text-align:center; color:var(--text-tertiary); padding:20px;">尚無案件資料</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
       </section>
 
       <!-- ====================================================================
@@ -5476,6 +5567,76 @@
             </div>
             <div id="bodyDealToggle" class="extension-body">
               <div class="form-grid">
+                <div class="form-group">
+                  <label class="form-label" for="inputDealProposalDate">提出日期<span class="required">*</span></label>
+                  <input id="inputDealProposalDate" type="text" class="form-control" readonly placeholder="自動帶入（MM/DD）" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="inputDealClientShort">客戶名稱（四個字）<span class="required">*</span></label>
+                  <input id="inputDealClientShort" type="text" class="form-control" maxlength="10" placeholder="請填寫四個字簡稱" />
+                </div>
+                <div class="form-group" style="grid-column: span 2;">
+                  <label class="form-label" for="selectDealProdCatMid">產品類別（中分類）<span class="required">*</span></label>
+                  <select id="selectDealProdCatMid" class="form-control">
+                    <option value="">-- 請選擇產品類別 --</option>
+                    <option value="LEB (士林伺服)">LEB (士林伺服)</option>
+                    <option value="LNH (士林變頻器)" title="含：LNK (SD-INV/變頻器配件)">LNH (士林變頻器)</option>
+                    <option value="LCE (士林人機)">LCE (士林人機)</option>
+                    <option value="LPN (小型PLC_技提)" title="含：LPB (士林小型PLC)、LPD">LPN (小型PLC_技提)</option>
+                    <option value="LCA (三菱大型PLC)" title="含：LCG (三菱人機)、LCH (台製品端子臺/線材)、LCM (三菱運動控制器)">LCA (三菱大型PLC)</option>
+                    <option value="LPC (三菱小型PLC)">LPC (三菱小型PLC)</option>
+                    <option value="LEA (三菱伺服)">LEA (三菱伺服)</option>
+                    <option value="LNM (三菱變頻器)" title="含：LCR (機器人(ROBOT))">LNM (三菱變頻器)</option>
+                    <option value="LSA (松下感測器)" title="含：LSB (IDEC 台灣和泉)、LSP (松下雷射雕刻機)">LSA (松下感測器)</option>
+                    <option value="LTP (PBA 線性馬達 (碧綠威))" title="含：LTO (TOYO 線性馬達 (東佑達))">LTP (PBA 線性馬達 (碧綠威))</option>
+                    <option value="LER (減速機)">LER (減速機)</option>
+                    <option value="LFB (PATLITE警示燈/蜂鳴器)">LFB (PATLITE警示燈/蜂鳴器)</option>
+                    <option value="LWT (士林溫控器)">LWT (士林溫控器)</option>
+                  </select>
+                  <div id="lblDealProdCatHint" class="deal-cat-hint hidden"></div>
+                </div>
+                <div class="form-group" style="grid-column: span 2;">
+                  <label class="form-label" for="inputDealDetailDesc">案件狀況說明（規格/數量/案件名稱）<span class="required">*</span></label>
+                  <input id="inputDealDetailDesc" type="text" class="form-control" placeholder="例如：LNH 5.5KW x 10台／產線擴充案" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="inputDealOppWan">商機（萬元）<span class="required">*</span></label>
+                  <input id="inputDealOppWan" type="number" class="form-control" min="0" step="any" placeholder="請輸入商機金額（萬元）" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="selectDealCloseMonth">取案時間（月份）<span class="required">*</span></label>
+                  <select id="selectDealCloseMonth" class="form-control">
+                    <option value="">-- 請選擇月份 --</option>
+                    <option value="1月">1月</option>
+                    <option value="2月">2月</option>
+                    <option value="3月">3月</option>
+                    <option value="4月">4月</option>
+                    <option value="5月">5月</option>
+                    <option value="6月">6月</option>
+                    <option value="7月">7月</option>
+                    <option value="8月">8月</option>
+                    <option value="9月">9月</option>
+                    <option value="10月">10月</option>
+                    <option value="11月">11月</option>
+                    <option value="12月">12月</option>
+                    <option value="Q1">Q1</option>
+                    <option value="Q2">Q2</option>
+                    <option value="Q3">Q3</option>
+                    <option value="Q4">Q4</option>
+                    <option value="H1">H1</option>
+                    <option value="H2">H2</option>
+                  </select>
+                </div>
+                <div class="form-group" style="grid-column: span 2;">
+                  <label class="form-label" for="inputDealDependencies">依賴事項<span class="required">*</span></label>
+                  <input id="inputDealDependencies" type="text" class="form-control" placeholder="需協助支援事項；若無請填「無」" />
+                </div>
+                <div class="form-group" style="grid-column: span 2;">
+                  <label class="extension-checkbox-label" style="cursor:pointer;">
+                    <input id="checkDealIsWon" type="checkbox" />
+                    <span>已取單（選填）</span>
+                  </label>
+                </div>
                 <div class="form-group" style="grid-column: span 2;">
                   <label class="form-label">專案案場名稱<span class="required">*</span></label>
                   <input id="inputProjectName" type="text" class="form-control" placeholder="請輸入專案案場名稱" />
@@ -5977,13 +6138,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261231_v1_8_2"></script>
+  <script src="js/app.js?v=20261231_v1_9_0"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261231_v1_8_2')
+        navigator.serviceWorker.register('./sw.js?v=20261231_v1_9_0')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

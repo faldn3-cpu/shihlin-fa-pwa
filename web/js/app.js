@@ -14,9 +14,43 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.8.2";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-31 16:40:00";
-  const SYSTEM_APP_RELEASE_NOTES = "簡化日報彈窗為「客戶拜訪／非拜訪行程」兩頁，將「休假」移至行程類別第一項、行程說明改為非必填，並隱藏重複的拜訪日期與業務姓名欄（日期改顯示於彈窗標題列）";
+  const SYSTEM_APP_VERSION = "v1.9.0";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-31 17:45:00";
+  const SYSTEM_APP_RELEASE_NOTES = "新增獨立【案件彙總】頁面（含是否取單與是否出貨即時勾選與統計篩選），並於「同時建立進行中專案案件」補齊 8 項必填／自動帶入欄位與 13 項產品類別中分類（含同列歸屬子項浮顯提示）";
+
+  // 進行中案件與【案件彙總】共用之 13 個產品別中分類（同列歸屬子項用於浮顯提示）
+  const DEAL_MID_PRODUCT_CATEGORY_SUBS = {
+    "LNH (士林變頻器)": "LNK (SD-INV/變頻器配件)",
+    "LPN (小型PLC_技提)": "LPB (士林小型PLC)、LPD",
+    "LCA (三菱大型PLC)": "LCG (三菱人機)、LCH (台製品端子臺/線材)、LCM (三菱運動控制器)",
+    "LNM (三菱變頻器)": "LCR (機器人(ROBOT))",
+    "LSA (松下感測器)": "LSB (IDEC 台灣和泉)、LSP (松下雷射雕刻機)",
+    "LTP (PBA 線性馬達 (碧綠威))": "LTO (TOYO 線性馬達 (東佑達))"
+  };
+
+  function getDealProdCatSubHint(catVal) {
+    const k = String(catVal || "").trim();
+    const sub = DEAL_MID_PRODUCT_CATEGORY_SUBS[k] || "";
+    return sub ? `含：${sub}` : "";
+  }
+
+  function formatDealProposalMmDd(rawDate) {
+    const s = String(rawDate || "").trim();
+    const m = s.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (m) return `${String(parseInt(m[2], 10)).padStart(2, "0")}/${String(parseInt(m[3], 10)).padStart(2, "0")}`;
+    const m2 = s.match(/^(\d{1,2})\/(\d{1,2})$/);
+    if (m2) return `${String(parseInt(m2[1], 10)).padStart(2, "0")}/${String(parseInt(m2[2], 10)).padStart(2, "0")}`;
+    return "";
+  }
+
+  function suggestFourCharClientName(rawCust) {
+    const clean = String(rawCust || "")
+      .replace(/股份有限公司|有限公司|實業|企業|工業|科技|機械|電機|自動化|國際/g, "")
+      .replace(/\s+/g, "")
+      .trim();
+    const base = clean || String(rawCust || "").replace(/\s+/g, "").trim();
+    return base.slice(0, 4);
+  }
 
   /**
    * 全站共用 iOS Safari 相容時間解析：將空白分隔之 "YYYY-MM-DD HH:mm:ss" 轉為標準 "T" 格式後解析
@@ -3465,7 +3499,16 @@ document.addEventListener("DOMContentLoaded", () => {
             comp_annual_wan: bodyObj.comp_annual_wan !== "" && bodyObj.comp_annual_wan !== undefined ? Number(bodyObj.comp_annual_wan) : "",
             est_deal_date: String(bodyObj.est_deal_date || "").trim(),
             est_amount: Math.max(0, Number(bodyObj.est_amount) || 0),
-            stage: "報價推進中",
+            proposal_date: String(bodyObj.proposal_date || formatDealProposalMmDd(rep.report_date || rep.created_at)).trim(),
+            client_short_name: String(bodyObj.client_short_name || "").trim(),
+            product_category_mid: String(bodyObj.product_category_mid || "").trim(),
+            case_detail_desc: String(bodyObj.case_detail_desc || "").trim(),
+            opportunity_wan: bodyObj.opportunity_wan !== undefined && bodyObj.opportunity_wan !== "" ? (Number(bodyObj.opportunity_wan) || 0) : Math.round((Math.max(0, Number(bodyObj.est_amount) || 0)) / 100) / 100,
+            close_month: String(bodyObj.close_month || bodyObj.est_deal_date || "").trim(),
+            deal_dependencies: String(bodyObj.deal_dependencies || bodyObj.dependencies || "").trim(),
+            is_won: Number(bodyObj.is_won) === 1 || bodyObj.is_won === true ? 1 : 0,
+            is_shipped: Number(bodyObj.is_shipped) === 1 || bodyObj.is_shipped === true ? 1 : 0,
+            stage: Number(bodyObj.is_won) === 1 || bodyObj.is_won === true ? "已取單" : "報價推進中",
             created_at: rep.created_at
           };
           store.deals_by_sales[sName].unshift(newDeal);
@@ -3592,7 +3635,16 @@ document.addEventListener("DOMContentLoaded", () => {
               comp_annual_wan: patchFields.comp_annual_wan !== "" && patchFields.comp_annual_wan !== undefined ? Number(patchFields.comp_annual_wan) : "",
               est_deal_date: String(patchFields.est_deal_date || "").trim(),
               est_amount: Math.max(0, Number(patchFields.est_amount) || 0),
-              stage: "報價推進中",
+              proposal_date: String(patchFields.proposal_date || formatDealProposalMmDd(updated.report_date || nowStamp)).trim(),
+              client_short_name: String(patchFields.client_short_name || "").trim(),
+              product_category_mid: String(patchFields.product_category_mid || "").trim(),
+              case_detail_desc: String(patchFields.case_detail_desc || "").trim(),
+              opportunity_wan: patchFields.opportunity_wan !== undefined && patchFields.opportunity_wan !== "" ? (Number(patchFields.opportunity_wan) || 0) : Math.round((Math.max(0, Number(patchFields.est_amount) || 0)) / 100) / 100,
+              close_month: String(patchFields.close_month || patchFields.est_deal_date || "").trim(),
+              deal_dependencies: String(patchFields.deal_dependencies || patchFields.dependencies || "").trim(),
+              is_won: Number(patchFields.is_won) === 1 || patchFields.is_won === true ? 1 : 0,
+              is_shipped: Number(patchFields.is_shipped) === 1 || patchFields.is_shipped === true ? 1 : 0,
+              stage: Number(patchFields.is_won) === 1 || patchFields.is_won === true ? "已取單" : "報價推進中",
               created_at: nowStamp
             };
             store.deals_by_sales[sName].unshift(newDeal);
@@ -7235,6 +7287,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const navItemHome = document.getElementById("navItemHome");
   const navItemCases = document.getElementById("navItemCases");
+  const navItemCaseSummary = document.getElementById("navItemCaseSummary");
   const navItemQuotes = document.getElementById("navItemQuotes");
   const navItemSpecials = document.getElementById("navItemSpecials");
   const navItemForecast = document.getElementById("navItemForecast");
@@ -7247,6 +7300,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const panelHome = document.getElementById("panelHome");
   const panelCases = document.getElementById("panelCases");
+  const panelCaseSummary = document.getElementById("panelCaseSummary");
   const panelQuotes = document.getElementById("panelQuotes");
   const panelSpecials = document.getElementById("panelSpecials");
   const panelForecast = document.getElementById("panelForecast");
@@ -7259,6 +7313,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const navItems = [
     { btn: navItemHome, panel: panelHome },
     { btn: navItemCases, panel: panelCases },
+    { btn: navItemCaseSummary, panel: panelCaseSummary },
     { btn: navItemQuotes, panel: panelQuotes },
     { btn: navItemSpecials, panel: panelSpecials },
     { btn: navItemForecast, panel: panelForecast },
@@ -7591,6 +7646,9 @@ document.addEventListener("DOMContentLoaded", () => {
         renderCasesManagerScopeBar();
         loadDailyReports();
         loadDeals();
+      } else if (activePanel === panelCaseSummary) {
+        setSidebarMode(false);
+        loadAndRenderCaseSummaryPage();
       } else if (activePanel === panelDriverMgmt) {
         setSidebarMode(false);
         const curSales = localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "";
@@ -14582,9 +14640,295 @@ document.addEventListener("DOMContentLoaded", () => {
     if (bodyOppToggle) bodyOppToggle.classList.remove("expanded");
     if (checkCreateDeal) checkCreateDeal.checked = false;
     if (bodyDealToggle) bodyDealToggle.classList.remove("expanded");
+    const dealPropEl = document.getElementById("inputDealProposalDate");
+    if (dealPropEl) dealPropEl.value = formatDealProposalMmDd(safePreset);
+    const dealShortEl = document.getElementById("inputDealClientShort");
+    if (dealShortEl) { dealShortEl.value = ""; delete dealShortEl.dataset.manualEdited; }
+    const dealCatEl = document.getElementById("selectDealProdCatMid");
+    if (dealCatEl) dealCatEl.value = "";
+    const dealCatHintEl = document.getElementById("lblDealProdCatHint");
+    if (dealCatHintEl) { dealCatHintEl.textContent = ""; dealCatHintEl.classList.add("hidden"); }
+    const dealDescEl = document.getElementById("inputDealDetailDesc");
+    if (dealDescEl) { dealDescEl.value = ""; delete dealDescEl.dataset.manualEdited; }
+    const dealOppEl = document.getElementById("inputDealOppWan");
+    if (dealOppEl) { dealOppEl.value = ""; delete dealOppEl.dataset.manualEdited; }
+    const dealCloseEl = document.getElementById("selectDealCloseMonth");
+    if (dealCloseEl) { dealCloseEl.value = ""; delete dealCloseEl.dataset.manualEdited; }
+    const dealDepEl = document.getElementById("inputDealDependencies");
+    if (dealDepEl) { dealDepEl.value = ""; delete dealDepEl.dataset.manualEdited; }
+    const dealWonEl = document.getElementById("checkDealIsWon");
+    if (dealWonEl) dealWonEl.checked = false;
     setDailyReportEntryMode("visit", { isEdit: false });
     if (typeof syncDesktopDateButtons === "function") syncDesktopDateButtons();
   }
+
+  // 自動將上方日報與 CRM 商機已填寫的重複資訊複製到「進行中專案案件」（不覆蓋使用者已手動修改的欄位）
+  function syncDealAutoFieldsFromParentForm(forceOverwriteEmptyOnly = true) {
+    const repDate = document.getElementById("inputReportDate")?.value || "";
+    const propEl = document.getElementById("inputDealProposalDate");
+    if (propEl) propEl.value = formatDealProposalMmDd(repDate);
+
+    const custFull = String(inputDailyCustomerSearch?.value || "").trim();
+    const shortEl = document.getElementById("inputDealClientShort");
+    if (shortEl && custFull && (!forceOverwriteEmptyOnly || (!shortEl.dataset.manualEdited && !shortEl.value.trim()))) {
+      shortEl.value = suggestFourCharClientName(custFull);
+    }
+
+    const oppWanSrc = String(document.getElementById("inputEstScale")?.value || "").trim();
+    const dealOppEl = document.getElementById("inputDealOppWan");
+    if (dealOppEl && oppWanSrc && (!forceOverwriteEmptyOnly || (!dealOppEl.dataset.manualEdited && !dealOppEl.value.trim()))) {
+      dealOppEl.value = oppWanSrc;
+    }
+
+    const estMonthSrc = String(document.getElementById("inputEstQuarter")?.value || "").trim();
+    const dealCloseEl = document.getElementById("selectDealCloseMonth");
+    if (dealCloseEl && estMonthSrc && (!forceOverwriteEmptyOnly || (!dealCloseEl.dataset.manualEdited && !dealCloseEl.value))) {
+      dealCloseEl.value = estMonthSrc;
+    }
+
+    const depSrc = String(document.getElementById("inputCrmDependencies")?.value || "").trim();
+    const dealDepEl = document.getElementById("inputDealDependencies");
+    if (dealDepEl && depSrc && (!forceOverwriteEmptyOnly || (!dealDepEl.dataset.manualEdited && !dealDepEl.value.trim()))) {
+      dealDepEl.value = depSrc;
+    }
+
+    const projSrc = String(document.getElementById("inputProjectName")?.value || "").trim();
+    const sumSrc = String(document.getElementById("textContentSummary")?.value || "").trim();
+    const dealDescEl = document.getElementById("inputDealDetailDesc");
+    if (dealDescEl && (projSrc || sumSrc) && (!forceOverwriteEmptyOnly || (!dealDescEl.dataset.manualEdited && !dealDescEl.value.trim()))) {
+      dealDescEl.value = projSrc || sumSrc;
+    }
+  }
+
+  ["inputDealClientShort", "inputDealDetailDesc", "inputDealOppWan", "selectDealCloseMonth", "inputDealDependencies"].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const markEdited = () => { el.dataset.manualEdited = "1"; };
+    el.addEventListener("input", markEdited);
+    el.addEventListener("change", markEdited);
+  });
+
+  const selDealCatMidInit = document.getElementById("selectDealProdCatMid");
+  if (selDealCatMidInit) {
+    selDealCatMidInit.addEventListener("change", () => {
+      const hintEl = document.getElementById("lblDealProdCatHint");
+      const hintTxt = getDealProdCatSubHint(selDealCatMidInit.value);
+      selDealCatMidInit.title = hintTxt || selDealCatMidInit.value || "";
+      if (hintEl) {
+        hintEl.textContent = hintTxt;
+        hintEl.classList.toggle("hidden", !hintTxt);
+      }
+    });
+  }
+
+  if (checkCreateDeal) {
+    checkCreateDeal.addEventListener("change", () => {
+      if (checkCreateDeal.checked) syncDealAutoFieldsFromParentForm(true);
+    });
+  }
+  ["inputDailyCustomerSearch", "inputEstScale", "inputEstQuarter", "inputCrmDependencies", "inputProjectName", "textContentSummary"].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const onSrcChange = () => {
+      if (checkCreateDeal && checkCreateDeal.checked) syncDealAutoFieldsFromParentForm(true);
+    };
+    el.addEventListener("change", onSrcChange);
+    if (id === "inputProjectName" || id === "inputEstScale" || id === "inputCrmDependencies") {
+      el.addEventListener("blur", onSrcChange);
+    }
+  });
+
+  // ============================================================================
+  // 獨立頁面：【案件彙總】（含是否取單／是否出貨即時勾選與嚴格身分隔離）
+  // ============================================================================
+  let caseSummaryCache = [];
+  let caseSummarySelectedScope = "";
+
+  function clearCaseSummaryUIState() {
+    caseSummaryCache = [];
+    caseSummarySelectedScope = "";
+    const tbody = document.getElementById("caseSummaryTableBody");
+    if (tbody) tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; color:var(--text-tertiary); padding:20px;">尚無案件資料</td></tr>';
+    const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
+    setTxt("csStatTotalCount", "0 筆");
+    setTxt("csStatTotalWan", "0 萬");
+    setTxt("csStatWonSummary", "0 筆｜0 萬");
+    setTxt("csStatShippedSummary", "0 筆｜0 萬");
+  }
+
+  function renderCaseSummaryScopeSelect() {
+    const wrap = document.getElementById("csManagerScopeWrap");
+    const sel = document.getElementById("selectCsSalesScope");
+    if (!wrap || !sel) return;
+    const realSales = getRealLoggedInSalesName();
+    const canPick = canUseCasesManagerScope();
+    if (!canPick) {
+      wrap.classList.add("hidden");
+      caseSummarySelectedScope = realSales;
+      return;
+    }
+    const list = getCasesViewableSalesList();
+    if (!caseSummarySelectedScope) caseSummarySelectedScope = "ALL";
+    const opts = [`<option value="ALL">轄區全員</option>`]
+      .concat(list.map(name => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`));
+    sel.innerHTML = opts.join("");
+    sel.value = (caseSummarySelectedScope === "ALL" || list.includes(caseSummarySelectedScope)) ? caseSummarySelectedScope : "ALL";
+    caseSummarySelectedScope = sel.value;
+    wrap.classList.remove("hidden");
+  }
+
+  function getCaseSummaryDealWan(d) {
+    if (d && d.opportunity_wan !== undefined && d.opportunity_wan !== "" && Number(d.opportunity_wan) >= 0) {
+      return Number(d.opportunity_wan) || 0;
+    }
+    return Math.round(((Number(d?.est_amount) || 0) / 10000) * 100) / 100;
+  }
+
+  function renderCaseSummaryTableAndStats() {
+    const tbody = document.getElementById("caseSummaryTableBody");
+    if (!tbody) return;
+    const realSales = getRealLoggedInSalesName();
+    const wonFilter = document.getElementById("selectCsWonFilter")?.value || "all";
+    const shipFilter = document.getElementById("selectCsShipFilter")?.value || "all";
+    const kw = (document.getElementById("inputCsKeyword")?.value || "").trim().toLowerCase();
+
+    const filtered = (caseSummaryCache || []).filter(d => {
+      if (!d) return false;
+      const isWon = Number(d.is_won) === 1 || d.is_won === true;
+      const isShip = Number(d.is_shipped) === 1 || d.is_shipped === true;
+      if (wonFilter === "yes" && !isWon) return false;
+      if (wonFilter === "no" && isWon) return false;
+      if (shipFilter === "yes" && !isShip) return false;
+      if (shipFilter === "no" && isShip) return false;
+      if (kw) {
+        const hay = [
+          d.sales_name, d.client_short_name, d.customer_name,
+          d.product_category_mid, d.case_detail_desc, d.project_name,
+          d.deal_dependencies, d.close_month
+        ].join(" ").toLowerCase();
+        if (!hay.includes(kw)) return false;
+      }
+      return true;
+    });
+
+    let totalWan = 0, wonCnt = 0, wonWan = 0, shipCnt = 0, shipWan = 0;
+    filtered.forEach(d => {
+      const wan = getCaseSummaryDealWan(d);
+      totalWan += wan;
+      if (Number(d.is_won) === 1 || d.is_won === true) { wonCnt += 1; wonWan += wan; }
+      if (Number(d.is_shipped) === 1 || d.is_shipped === true) { shipCnt += 1; shipWan += wan; }
+    });
+    const fmtWan = (v) => (Math.round(v * 100) / 100).toLocaleString();
+    const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
+    setTxt("csStatTotalCount", `${filtered.length} 筆`);
+    setTxt("csStatTotalWan", `${fmtWan(totalWan)} 萬`);
+    setTxt("csStatWonSummary", `${wonCnt} 筆｜${fmtWan(wonWan)} 萬`);
+    setTxt("csStatShippedSummary", `${shipCnt} 筆｜${fmtWan(shipWan)} 萬`);
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; color:var(--text-tertiary); padding:20px;">查無符合條件的案件紀錄</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = filtered.map(d => {
+      const dealId = Number(d.id) || 0;
+      const isOwn = String(d.sales_name || "").trim() === realSales;
+      const propDate = d.proposal_date || formatDealProposalMmDd(d.created_at) || "-";
+      const custShort = d.client_short_name || suggestFourCharClientName(d.customer_name) || "-";
+      const catMid = d.product_category_mid || "-";
+      const catSubHint = getDealProdCatSubHint(catMid);
+      const desc = d.case_detail_desc || d.project_name || "-";
+      const wanVal = getCaseSummaryDealWan(d);
+      const closeMo = d.close_month || d.est_deal_date || "-";
+      const deps = d.deal_dependencies || "-";
+      const isWon = Number(d.is_won) === 1 || d.is_won === true;
+      const isShip = Number(d.is_shipped) === 1 || d.is_shipped === true;
+
+      return `
+        <tr data-cs-deal-id="${dealId}">
+          <td style="font-family:monospace; white-space:nowrap;">${escapeHtml(propDate)}</td>
+          <td>${escapeHtml(d.sales_name || "")}</td>
+          <td title="${escapeHtml(d.customer_name || "")}"><strong>${escapeHtml(custShort)}</strong></td>
+          <td title="${escapeHtml(catSubHint || catMid)}">${escapeHtml(catMid)}</td>
+          <td>${escapeHtml(desc)}</td>
+          <td style="text-align:right; font-family:Consolas, monospace;">${fmtWan(wanVal)}</td>
+          <td style="text-align:center;">${escapeHtml(closeMo)}</td>
+          <td>${escapeHtml(deps)}</td>
+          <td style="text-align:center;">
+            ${isOwn
+              ? `<input type="checkbox" class="cs-toggle-chk cs-toggle-won" data-deal-id="${dealId}" ${isWon ? "checked" : ""} aria-label="是否取單" />`
+              : `<span class="cs-badge ${isWon ? "is-yes" : ""}">${isWon ? "已取單" : "未取單"}</span>`}
+          </td>
+          <td style="text-align:center;">
+            ${isOwn
+              ? `<input type="checkbox" class="cs-toggle-chk cs-toggle-ship" data-deal-id="${dealId}" ${isShip ? "checked" : ""} aria-label="是否出貨" />`
+              : `<span class="cs-badge ${isShip ? "is-ship" : ""}">${isShip ? "已出貨" : "未出貨"}</span>`}
+          </td>
+        </tr>
+      `;
+    }).join("");
+
+    const bindToggle = (selector, fieldName, labelText) => {
+      tbody.querySelectorAll(selector).forEach(chk => {
+        chk.addEventListener("change", async () => {
+          const dealId = Number(chk.getAttribute("data-deal-id") || "0");
+          const newVal = chk.checked ? 1 : 0;
+          const prevVal = newVal ? 0 : 1;
+          const patch = { [fieldName]: newVal };
+          if (fieldName === "is_won") patch.stage = newVal ? "已取單" : "報價推進中";
+          chk.disabled = true;
+          try {
+            const resp = await fetch(`/api/deals/${encodeURIComponent(dealId)}`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(patch)
+            });
+            const res = await resp.json();
+            if (!resp.ok || res.status !== "success") throw new Error(res.detail || "更新失敗");
+            const idx = caseSummaryCache.findIndex(x => Number(x?.id) === dealId);
+            if (idx !== -1) caseSummaryCache[idx] = { ...caseSummaryCache[idx], ...patch };
+            renderCaseSummaryTableAndStats();
+            showAuthToast(`已更新「${labelText}」狀態（背景自動同步雲端）`);
+          } catch (err) {
+            chk.checked = Boolean(prevVal);
+            showAuthToast(`更新失敗：${err?.message || err}`);
+          } finally {
+            chk.disabled = false;
+          }
+        });
+      });
+    };
+    bindToggle(".cs-toggle-won", "is_won", "是否取單");
+    bindToggle(".cs-toggle-ship", "is_shipped", "是否出貨");
+  }
+
+  async function loadAndRenderCaseSummaryPage() {
+    const realSales = getRealLoggedInSalesName();
+    if (!realSales) {
+      clearCaseSummaryUIState();
+      return;
+    }
+    renderCaseSummaryScopeSelect();
+    const targetScope = canUseCasesManagerScope() ? (caseSummarySelectedScope || "ALL") : realSales;
+    try {
+      const resp = await fetch(`/api/deals?sales_name=${encodeURIComponent(targetScope)}`);
+      if (!resp.ok) throw new Error("無法載入案件彙總資料");
+      const list = await resp.json();
+      caseSummaryCache = Array.isArray(list) ? list : [];
+      renderCaseSummaryTableAndStats();
+    } catch (err) {
+      showAuthToast(`載入案件彙總失敗：${err?.message || err}`);
+    }
+  }
+
+  document.getElementById("btnRefreshCaseSummary")?.addEventListener("click", loadAndRenderCaseSummaryPage);
+  document.getElementById("selectCsSalesScope")?.addEventListener("change", (e) => {
+    caseSummarySelectedScope = e.target.value || "ALL";
+    loadAndRenderCaseSummaryPage();
+  });
+  document.getElementById("selectCsWonFilter")?.addEventListener("change", renderCaseSummaryTableAndStats);
+  document.getElementById("selectCsShipFilter")?.addEventListener("change", renderCaseSummaryTableAndStats);
+  document.getElementById("inputCsKeyword")?.addEventListener("input", renderCaseSummaryTableAndStats);
 
   // 開啟「新增 / 修改客戶拜訪日報」彈出視窗
   function openDailyReportModal(presetDate = "", editRecord = null) {
@@ -14753,6 +15097,7 @@ document.addEventListener("DOMContentLoaded", () => {
     closeEditDealModal();
     closeConfirmCasesDeleteModal();
     closeCasesTrashModal();
+    clearCaseSummaryUIState();
     resetDailyReportFormState(formatYmdDashLocal(new Date()));
     if (dailyReportsTableBody) {
       dailyReportsTableBody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:var(--text-tertiary); padding:16px;">目前尚無日報紀錄，請點擊「新增拜訪日報」建立。</td></tr>';
@@ -16600,13 +16945,37 @@ document.addEventListener("DOMContentLoaded", () => {
         shihlin_usage_prod: isNonVisitMode ? "" : (document.getElementById("inputShihlinUsageProd")?.value.trim() || ""),
         shihlin_annual_wan: isNonVisitMode ? "" : (shihlinWanRaw !== "" ? (parseFloat(shihlinWanRaw) || 0) : ""),
         comp_annual_wan: isNonVisitMode ? "" : (compWanRaw !== "" ? (parseFloat(compWanRaw) || 0) : ""),
-        est_deal_date: isNonVisitMode ? "" : estQuarterVal,
-        est_amount: isNonVisitMode ? 0 : parseWanInputToYuan(estScaleWan)
+        est_deal_date: isNonVisitMode ? "" : (document.getElementById("selectDealCloseMonth")?.value || estQuarterVal),
+        est_amount: isNonVisitMode ? 0 : parseWanInputToYuan(
+          document.getElementById("inputDealOppWan")?.value !== ""
+            ? (parseFloat(document.getElementById("inputDealOppWan").value) || 0)
+            : estScaleWan
+        ),
+        proposal_date: isNonVisitMode ? "" : (document.getElementById("inputDealProposalDate")?.value || formatDealProposalMmDd(reportDateVal)),
+        client_short_name: isNonVisitMode ? "" : (document.getElementById("inputDealClientShort")?.value.trim() || ""),
+        product_category_mid: isNonVisitMode ? "" : (document.getElementById("selectDealProdCatMid")?.value || ""),
+        case_detail_desc: isNonVisitMode ? "" : (document.getElementById("inputDealDetailDesc")?.value.trim() || ""),
+        opportunity_wan: isNonVisitMode ? 0 : (parseFloat(document.getElementById("inputDealOppWan")?.value || "") || 0),
+        close_month: isNonVisitMode ? "" : (document.getElementById("selectDealCloseMonth")?.value || ""),
+        deal_dependencies: isNonVisitMode ? "" : (document.getElementById("inputDealDependencies")?.value.trim() || ""),
+        is_won: isNonVisitMode ? 0 : (document.getElementById("checkDealIsWon")?.checked ? 1 : 0),
+        is_shipped: 0
       };
 
-      if (payload.create_deal && !payload.project_name) {
-        showAuthToast("請填寫專案案場名稱");
-        return;
+      if (payload.create_deal) {
+        if (!payload.proposal_date) { showAuthToast("缺少提出日期，請重新開啟彈窗"); return; }
+        if (!payload.client_short_name) { showAuthToast("請填寫進行中案件「客戶名稱（四個字）」"); document.getElementById("inputDealClientShort")?.focus(); return; }
+        if (!payload.product_category_mid) { showAuthToast("請選擇進行中案件「產品類別（中分類）」"); document.getElementById("selectDealProdCatMid")?.focus(); return; }
+        if (!payload.case_detail_desc) { showAuthToast("請填寫進行中案件「案件狀況說明」"); document.getElementById("inputDealDetailDesc")?.focus(); return; }
+        const rawOppWanStr = String(document.getElementById("inputDealOppWan")?.value ?? "").trim();
+        if (rawOppWanStr === "" || Number.isNaN(Number(rawOppWanStr)) || Number(rawOppWanStr) < 0) {
+          showAuthToast("請填寫進行中案件「商機（萬元）」");
+          document.getElementById("inputDealOppWan")?.focus();
+          return;
+        }
+        if (!payload.close_month) { showAuthToast("請選擇進行中案件「取案時間（月份）」"); document.getElementById("selectDealCloseMonth")?.focus(); return; }
+        if (!payload.deal_dependencies) { showAuthToast("請填寫進行中案件「依賴事項」（無則填「無」）"); document.getElementById("inputDealDependencies")?.focus(); return; }
+        if (!payload.project_name) { showAuthToast("請填寫專案案場名稱"); document.getElementById("inputProjectName")?.focus(); return; }
       }
 
       if (editingDailyReportCtx && (payload.create_opportunity || payload.create_deal)) {
@@ -16682,6 +17051,15 @@ document.addEventListener("DOMContentLoaded", () => {
             putBody.comp_annual_wan = payload.comp_annual_wan;
             putBody.est_deal_date = payload.est_deal_date;
             putBody.est_amount = payload.est_amount;
+            putBody.proposal_date = payload.proposal_date;
+            putBody.client_short_name = payload.client_short_name;
+            putBody.product_category_mid = payload.product_category_mid;
+            putBody.case_detail_desc = payload.case_detail_desc;
+            putBody.opportunity_wan = payload.opportunity_wan;
+            putBody.close_month = payload.close_month;
+            putBody.deal_dependencies = payload.deal_dependencies;
+            putBody.is_won = payload.is_won;
+            putBody.is_shipped = payload.is_shipped;
           }
 
           const putResp = await fetch(`/api/daily-reports/${encodeURIComponent(beforeSnap.id)}`, {
@@ -37547,8 +37925,40 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-31）｜精簡日報彈窗為 2 頁極簡版（休假併入非拜訪行程、行程說明免必填）</span>
-        <span class="help-changelog-tag">最新版本・操作極簡化</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-31）｜新增獨立【案件彙總】頁面並補齊進行中案件 8 項必填自動帶入欄位與 13 項產品類別</span>
+        <span class="help-changelog-tag">最新版本・次版號進位・獨立功能模組</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>對齊 Excel 案件彙總格式</strong>：於日報表單「同時建立進行中專案案件」補齊提出日期、客戶名稱（四字）、產品類別（中分類 13 項）、案件狀況說明、商機（萬元）、取案時間（月份）、依賴事項與已取單勾選；重複欄位自動從上方日報／CRM 商機帶入。<br>
+          2. <strong>獨立追蹤取單與出貨</strong>：新增左側獨立頁面【案件彙總】，集中顯示上述欄位並提供「是否取單」與「是否出貨」即時勾選、統計與篩選。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：左側導覽列新增 <code>#navItemCaseSummary</code> 與獨立區塊 <code>#panelCaseSummary</code>；於 <code>#bodyDealToggle</code> 補齊 8 項案件欄位與 13 個主產品別下拉選單（含歸屬子項 <code>title</code> 浮顯）；更新資源參數至 <code>?v=20261231_v1_9_0</code>。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.9.0</code>；新增常數 <code>DEAL_MID_PRODUCT_CATEGORY_SUBS</code>、函式 <code>getDealProdCatSubHint</code>、<code>formatDealProposalMmDd</code>、<code>suggestFourCharClientName</code>、<code>syncDealAutoFieldsFromParentForm</code>、<code>clearCaseSummaryUIState</code>、<code>renderCaseSummaryScopeSelect</code>、<code>renderCaseSummaryTableAndStats</code>、<code>loadAndRenderCaseSummaryPage</code>；擴充 <code>/api/daily-reports</code> POST/PUT 建立 Deal 與 <code>dailyReportForm</code> 必填防呆；於 <code>clearDailyReportsUIState</code> 連動清空彙總畫面；同步更新 <code>HELP_CHANGELOG_HTML</code>。<br>
+          3. <code>web/css/style.css</code>：新增 <code>.deal-cat-hint</code>、<code>.case-summary-stats</code>、<code>.case-summary-toolbar</code>、<code>.case-summary-table</code> 與狀態徽章樣式（深淺雙模、iPhone 16px）。<br>
+          4. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.9.0</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>業務隔離與防殘留</strong>：一般業務僅可檢視並勾選本人案件的「是否取單／是否出貨」；主管可切換轄區全員唯讀追蹤，切換身分／登出時強制清空暫存。<br>
+          2. <strong>不影響共用 OGSM 與 CRM 試算表</strong>：所有新增欄位與狀態均儲存於本系統業務個人隔離庫（隨 <code>persistLocalDelta</code> 自動背景同步雲端），不更動既有共用試算表結構。<br>
+          3. <strong>必填規則</strong>：勾選建立進行中專案案件時，除「已取單」外其餘欄位皆須填寫（依賴事項若無可填「無」）；13 個中分類選項同列歸屬子項以提示文字與滑鼠浮顯標示。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 舊有專案案件無新欄位時，【案件彙總】會自動以原有 <code>created_at</code>、<code>customer_name</code>、<code>project_name</code> 與 <code>est_amount</code> 安全回退呈現，並預設未取單／未出貨。<br>
+          2. 本版未動後端 <code>cloud_backend/cloud_gateway.gs</code>，無須重新部署 Google Apps Script。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.8.2（2026-12-31）｜精簡日報彈窗為 2 頁極簡版（休假併入非拜訪行程、行程說明免必填）</span>
+        <span class="help-changelog-tag">操作極簡化</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

@@ -19658,3 +19658,146 @@ html[data-theme="dark"] .status-pill.is-other {
   }
 }
 
+/* 進行中案件產品類別提示與【案件彙總】獨立頁面樣式 (v1.9.0) */
+.deal-cat-hint {
+  margin-top: 5px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 0.78rem;
+  background: var(--bg-surface-secondary);
+  color: var(--text-secondary);
+  border-left: 3px solid var(--color-accent);
+}
+
+.case-summary-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.case-summary-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.cs-stat-card {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--bg-surface-secondary);
+  border: 1px solid var(--border-color);
+}
+
+.cs-stat-card.is-won {
+  border-left: 3px solid #2563eb;
+}
+
+.cs-stat-card.is-shipped {
+  border-left: 3px solid #16a34a;
+}
+
+.cs-stat-label {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+.cs-stat-val {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.case-summary-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.cs-filter-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cs-filter-label {
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.cs-filter-select {
+  width: auto;
+  min-width: 100px;
+}
+
+.cs-filter-search {
+  flex: 1;
+  min-width: 200px;
+}
+
+.cs-toggle-chk {
+  width: 18px;
+  height: 18px;
+  cursor: pointer;
+  accent-color: var(--color-accent);
+}
+
+.cs-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  background: var(--bg-surface-secondary);
+  color: var(--text-secondary);
+}
+
+.cs-badge.is-yes {
+  background: #dbeafe;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.cs-badge.is-ship {
+  background: #dcfce7;
+  color: #15803d;
+  font-weight: 600;
+}
+
+html[data-theme="dark"] .cs-badge.is-yes {
+  background: rgba(37, 99, 235, 0.28);
+  color: #93c5fd;
+}
+
+html[data-theme="dark"] .cs-badge.is-ship {
+  background: rgba(22, 163, 74, 0.28);
+  color: #86efac;
+}
+
+@media (max-width: 900px) {
+  .case-summary-stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 767px) {
+  #inputDealClientShort,
+  #selectDealProdCatMid,
+  #inputDealDetailDesc,
+  #inputDealOppWan,
+  #selectDealCloseMonth,
+  #inputDealDependencies,
+  #selectCsSalesScope,
+  #selectCsWonFilter,
+  #selectCsShipFilter,
+  #inputCsKeyword {
+    font-size: 16px;
+  }
+}
+
+

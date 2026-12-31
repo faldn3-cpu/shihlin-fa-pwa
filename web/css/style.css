@@ -14975,11 +14975,30 @@ html[data-theme="dark"] .daily-cal-event-chip {
 .daily-report-modal-dialog {
   max-width: 780px;
   width: 100%;
+  height: min(86vh, 840px);
   max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.daily-report-modal-dialog .fluent-modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+#dailyReportForm {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 100%;
 }
 
 .daily-report-modal-actions {
-  margin-top: 16px;
+  margin-top: auto;
+  padding-top: 16px;
   display: flex;
   justify-content: flex-end;
   gap: 8px;
@@ -17606,6 +17625,10 @@ html[data-theme="dark"] .daily-edit-funnel-hint.is-warn,
   .daily-report-modal-dialog {
     max-height: calc(100vh - 20px);
     max-height: calc(100dvh - 20px);
+  }
+
+  .daily-report-modal-dialog {
+    height: min(92dvh, 840px);
   }
 
   .fluent-modal-body {

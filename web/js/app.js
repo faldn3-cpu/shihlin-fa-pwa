@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.8.0";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-30 17:48:00";
-  const SYSTEM_APP_RELEASE_NOTES = "新增日報「休假（支援多日區間跳過六日）」與「非拜訪行程」快速填報模式，維持共用 OGSM 行動方案欄為「電話聯繫 & 報價事宜 & 其他」，並連動月曆分類統計、標籤配色與 LINE 匯報自然格式輸出";
+  const SYSTEM_APP_VERSION = "v1.8.1";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-31 13:40:00";
+  const SYSTEM_APP_RELEASE_NOTES = "日報彈窗改為固定高度防止切換分頁上下跳動、停用點擊空白背景自動關閉避免誤關，並隱藏客戶拜訪頁面的「行動方案」下拉選單（預設自動帶入出差到客戶端拜訪並保留既有紀錄原值）";
 
   /**
    * 全站共用 iOS Safari 相容時間解析：將空白分隔之 "YYYY-MM-DD HH:mm:ss" 轉為標準 "T" 格式後解析
@@ -15146,13 +15146,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if (btnCancelDailyReportModal) {
     btnCancelDailyReportModal.addEventListener("click", closeDailyReportModal);
   }
-  if (modalDailyReportForm) {
-    modalDailyReportForm.addEventListener("click", (e) => {
-      if (e.target === modalDailyReportForm) {
-        closeDailyReportModal();
-      }
-    });
-  }
+  // 停用點擊彈窗外灰色背景自動關閉，避免填寫日報時手滑誤關遺失內容
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && modalDailyReportForm && !modalDailyReportForm.classList.contains("hidden")) {
       const scPopup = document.getElementById("pysideSingleCalendarPopup");
@@ -37705,8 +37699,39 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-30）｜新增日報「休假（多日區間）」與「非拜訪行程」快速填報模式</span>
-        <span class="help-changelog-tag">最新版本・次版號進位・100%相容共用OGSM試算表</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-31）｜日報彈窗固定高度不跳動、防誤關與精簡隱藏「行動方案」</span>
+        <span class="help-changelog-tag">最新版本・操作體驗優化</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>防止誤點空白處關閉遺失內容</strong>：原本點擊彈窗外灰色遮罩會直接關閉日報彈窗，填寫過程中容易誤觸關閉。<br>
+          2. <strong>消除三頁切換跳動感</strong>：原本三個分頁高度依欄位多寡伸縮，切換「客戶拜訪／休假／非拜訪行程」時標題與按鈕位置上下劇烈跳動。<br>
+          3. <strong>精簡重複欄位</strong>：因已有獨立的「休假」與「非拜訪行程」頁面，依需求隱藏第一頁「客戶拜訪」的「行動方案」下拉選單。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：將「行動方案」群組改為永久隱藏（<code>class="form-group hidden"</code>，保留 <code>#selectVisitType</code> 元素供程式預設值與編輯舊紀錄使用）；資源參數更新至 <code>?v=20261231_v1_8_1</code>。<br>
+          2. <code>web/css/style.css</code>：於 <code>.daily-report-modal-dialog</code> 設定固定高度（桌機 <code>min(86vh, 840px)</code>、手機 <code>min(92dvh, 840px)</code>），搭配彈性捲動內容區與貼底操作按鈕列，使三個分頁標題與按鈕位置完全固定。<br>
+          3. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.8.1</code>；移除 <code>modalDailyReportForm</code> 點擊背景關閉監聽（僅保留右上角關閉鈕、取消鈕與 <code>Esc</code>）；同步更新 <code>HELP_CHANGELOG_HTML</code>。<br>
+          4. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.8.1</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>共用 OGSM 相容性不變</strong>：隱藏「行動方案」選單後，新增客戶拜訪預設寫入 <code>出差到客戶端拜訪</code>；休假與非拜訪行程仍固定寫入 <code>電話聯繫 &amp; 報價事宜 &amp; 其他</code>；編輯舊紀錄時會自動保留原本的 <code>action_plan</code> 不會被覆蓋。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 請勿將「行動方案」欄位外層加回 <code>daily-visit-only</code> class，否則切換回「客戶拜訪」時會被 <code>setDailyReportEntryMode</code> 重新顯示。<br>
+          2. 本版未動後端 <code>cloud_backend/cloud_gateway.gs</code>，無須重新部署 Google Apps Script。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.8.0（2026-12-30）｜新增日報「休假（多日區間）」與「非拜訪行程」快速填報模式</span>
+        <span class="help-changelog-tag">次版號進位・100%相容共用OGSM試算表</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">

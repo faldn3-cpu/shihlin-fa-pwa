@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261230_v1_8_0" />
+  <link rel="stylesheet" href="css/style.css?v=20261231_v1_8_1" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -5347,7 +5347,7 @@
               <input id="inputPhone" type="text" class="form-control" readonly placeholder="選擇客戶後顯示" />
             </div>
 
-            <div class="form-group daily-visit-only">
+            <div class="form-group hidden" aria-hidden="true">
               <label class="form-label">行動方案<span class="required">*</span></label>
               <select id="selectVisitType" class="form-control">
                 <option value="出差到客戶端拜訪">出差到客戶端拜訪</option>
@@ -6001,13 +6001,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261230_v1_8_0"></script>
+  <script src="js/app.js?v=20261231_v1_8_1"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261230_v1_8_0')
+        navigator.serviceWorker.register('./sw.js?v=20261231_v1_8_1')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

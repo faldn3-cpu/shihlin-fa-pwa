@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon-v2.png" />
 
   <!-- 核心微軟現代辦公風格樣式表 (相對路徑支援 GitHub Pages) -->
-  <link rel="stylesheet" href="css/style.css?v=20261231_v1_8_1" />
+  <link rel="stylesheet" href="css/style.css?v=20261231_v1_8_2" />
 
   <!-- Google Identity Services 官方驗證腳本 -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -5246,55 +5246,31 @@
       </div>
       <div class="fluent-modal-body">
         <form id="dailyReportForm" novalidate>
-          <!-- 行程類型 3 選 1 快速切換（休假／非拜訪會自動隱藏客戶與商機欄位） -->
+          <!-- 行程類型 2 選 1 切換（客戶拜訪 / 非拜訪行程，含休假） -->
           <div class="daily-mode-switch" id="dailyEntryModeSwitch" role="tablist" aria-label="行程類型">
             <button type="button" class="daily-mode-btn active" data-entry-mode="visit" role="tab" aria-selected="true">客戶拜訪</button>
-            <button type="button" class="daily-mode-btn" data-entry-mode="leave" role="tab" aria-selected="false">休假</button>
             <button type="button" class="daily-mode-btn" data-entry-mode="other" role="tab" aria-selected="false">非拜訪行程</button>
           </div>
 
           <div class="form-grid">
-            <div class="form-group">
+            <!-- 隱藏日期與業務姓名（自動帶入所點日期與當前登入業務，日期於標題列顯示） -->
+            <div class="form-group hidden" aria-hidden="true">
               <label class="form-label" id="lblReportDate">拜訪日期<span class="required">*</span></label>
               <input id="inputReportDate" type="date" class="form-control pyside-hidden-date-input" required />
               <button type="button" id="btnDate_inputReportDate" class="pyside-date-btn form-control"
                 data-target-input="inputReportDate">請選擇日期 ▼</button>
             </div>
 
-            <div class="form-group">
+            <div class="form-group hidden" aria-hidden="true">
               <label class="form-label">業務姓名<span class="required">*</span></label>
               <input id="inputSalesName" type="text" class="form-control" value="" required />
-            </div>
-
-            <!-- 休假專屬精簡欄位 -->
-            <div class="form-group daily-leave-only hidden" id="grpLeaveEndDate">
-              <label class="form-label" for="inputLeaveEndDate">休假結束日期（選填）</label>
-              <input id="inputLeaveEndDate" type="date" class="form-control" />
-            </div>
-
-            <div class="form-group daily-leave-only hidden" id="grpLeaveType">
-              <label class="form-label" for="selectLeaveType">假別<span class="required">*</span></label>
-              <select id="selectLeaveType" class="form-control">
-                <option value="特休">特休</option>
-                <option value="休假（不註記假別）">休假（不註記假別）</option>
-                <option value="病假">病假</option>
-                <option value="事假">事假</option>
-                <option value="公假">公假</option>
-                <option value="補休">補休</option>
-                <option value="其他">其他</option>
-              </select>
-            </div>
-
-            <div class="form-group daily-leave-only hidden" id="grpLeaveDeputy" style="grid-column: 1 / -1;">
-              <label class="form-label" for="inputLeaveDeputy">職務代理人 / 備註（選填）</label>
-              <input id="inputLeaveDeputy" type="text" class="form-control" placeholder="例如：代理人 王小明（請勿填寫就醫或隱私細節）" />
-              <div class="daily-mode-hint">送出時會自動跳過六日（單次最多 14 天），寫入共用日報時行動方案將維持計入「電話聯繫 &amp; 報價事宜 &amp; 其他」。</div>
             </div>
 
             <!-- 非拜訪行程專屬精簡欄位 -->
             <div class="form-group daily-other-only hidden" id="grpOtherCategory" style="grid-column: 1 / -1;">
               <label class="form-label" for="selectOtherCategory">行程類別<span class="required">*</span></label>
               <select id="selectOtherCategory" class="form-control">
+                <option value="休假">休假</option>
                 <option value="內勤／報價處理">內勤／報價處理</option>
                 <option value="部門會議">部門會議</option>
                 <option value="教育訓練">教育訓練</option>
@@ -6001,13 +5977,13 @@
   </div>
 
   <!-- 引用前端主腳本 (相對路徑) -->
-  <script src="js/app.js?v=20261231_v1_8_1"></script>
+  <script src="js/app.js?v=20261231_v1_8_2"></script>
 
   <!-- 註冊 Service Worker 實現 PWA 手機安裝為 App 與離線快取 -->
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261231_v1_8_1')
+        navigator.serviceWorker.register('./sw.js?v=20261231_v1_8_2')
           .then(function (reg) {
             reg.update();
             console.log('[PWA] Service Worker 註冊成功，範疇：', reg.scope);

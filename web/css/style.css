@@ -19564,7 +19564,7 @@ html[data-theme="dark"] .qpc-replacement-btn:hover {
 /* 日報行程類型切換（客戶拜訪 / 休假 / 非拜訪行程）與月曆配色 (v1.8.0) */
 .daily-mode-switch {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 6px;
   padding: 4px;
   margin-bottom: 14px;
@@ -19653,9 +19653,6 @@ html[data-theme="dark"] .status-pill.is-other {
     font-size: 0.92rem;
   }
 
-  #inputLeaveEndDate,
-  #selectLeaveType,
-  #inputLeaveDeputy,
   #selectOtherCategory {
     font-size: 16px;
   }

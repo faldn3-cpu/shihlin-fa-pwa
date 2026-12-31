@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============================================================================
   // 全系統唯一版本總開關 (修改此處即可自動同步畫面所有可見版本文字)
   // ============================================================================
-  const SYSTEM_APP_VERSION = "v1.8.1";
-  const SYSTEM_APP_RELEASE_DATE = "2026-12-31 13:40:00";
-  const SYSTEM_APP_RELEASE_NOTES = "日報彈窗改為固定高度防止切換分頁上下跳動、停用點擊空白背景自動關閉避免誤關，並隱藏客戶拜訪頁面的「行動方案」下拉選單（預設自動帶入出差到客戶端拜訪並保留既有紀錄原值）";
+  const SYSTEM_APP_VERSION = "v1.8.2";
+  const SYSTEM_APP_RELEASE_DATE = "2026-12-31 16:40:00";
+  const SYSTEM_APP_RELEASE_NOTES = "簡化日報彈窗為「客戶拜訪／非拜訪行程」兩頁，將「休假」移至行程類別第一項、行程說明改為非必填，並隱藏重複的拜訪日期與業務姓名欄（日期改顯示於彈窗標題列）";
 
   /**
    * 全站共用 iOS Safari 相容時間解析：將空白分隔之 "YYYY-MM-DD HH:mm:ss" 轉為標準 "T" 格式後解析
@@ -14071,10 +14071,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const canEdit = isDailyReportOwnedByCurrentUser(r);
     const repId = Number(r.id) || 0;
-    const entryMeta = parseDailyReportEntryMeta(r);
-    const pillClass = entryMeta.mode === "leave" ? "status-pill is-leave" : (entryMeta.mode === "other" ? "status-pill is-other" : "status-pill");
-    const pillText = entryMeta.mode === "leave" ? "休假" : (entryMeta.mode === "other" ? "非拜訪" : vType);
-    const cardExtraCls = entryMeta.mode === "leave" ? " is-leave" : (entryMeta.mode === "other" ? " is-other" : "");
+    const entryType = classifyDailyReportEntryType(r);
+    const pillClass = entryType === "leave" ? "status-pill is-leave" : (entryType === "other" ? "status-pill is-other" : "status-pill");
+    const pillText = entryType === "leave" ? "休假" : (entryType === "other" ? "非拜訪" : vType);
+    const cardExtraCls = entryType === "leave" ? " is-leave" : (entryType === "other" ? " is-other" : "");
 
     return `
       <div class="daily-cal-detail-card${cardExtraCls}">
@@ -14088,7 +14088,7 @@ document.addEventListener("DOMContentLoaded", () => {
             ` : ""}
           </div>
         </div>
-        ${entryMeta.mode === "visit" ? `
+        ${entryType === "visit" ? `
         <div class="daily-cal-detail-meta">
           <span>聯絡人：${contact}</span>
           ${sales ? `<span>業務：${sales}</span>` : ""}
@@ -14437,18 +14437,17 @@ document.addEventListener("DOMContentLoaded", () => {
     return "visit";
   }
 
-  // 解析既有紀錄的行程模式、類別與代理人備註，供編輯還原與 LINE 匯報使用
+  // 產生彈窗標題（帶入所選日期，方便確認未點錯日）
+  function buildDailyModalTitleText(baseTitle, ymdStr) {
+    const norm = normalizeDailyReportYmd(ymdStr || document.getElementById("inputReportDate")?.value || "");
+    return norm ? `${baseTitle}｜${norm.replace(/-/g, "/")}` : baseTitle;
+  }
+
+  // 解析既有紀錄的行程模式、類別與代理人備註，供編輯還原與 LINE 匯報使用（向下相容舊 [休假] 特休）
   function parseDailyReportEntryMeta(rec) {
     const cname = String(rec?.customer_name || "").trim();
-    const summary = String(rec?.content_summary || "").trim();
     if (cname.startsWith("[休假]")) {
-      const leaveType = cname.replace(/^\[休假\]\s*/, "").trim() || "特休";
-      let deputy = "";
-      const m = summary.match(/代理人[：:]\s*(.+)$/);
-      if (m) deputy = m[1].trim();
-      else if (summary && summary !== leaveType && !summary.startsWith(leaveType)) deputy = summary;
-      else if (summary.includes("｜")) deputy = summary.split("｜").slice(1).join("｜").replace(/^代理人[：:]\s*/, "").trim();
-      return { mode: "leave", leaveType, otherCategory: "", deputy };
+      return { mode: "other", leaveType: "休假", otherCategory: "休假", deputy: "" };
     }
     if (cname.startsWith("[非拜訪]")) {
       const otherCategory = cname.replace(/^\[非拜訪\]\s*/, "").trim() || "內勤／報價處理";
@@ -14457,39 +14456,12 @@ document.addEventListener("DOMContentLoaded", () => {
     return { mode: "visit", leaveType: "", otherCategory: "", deputy: "" };
   }
 
-  // 產生起迄日期區間內的工作日清單（自動跳過六日，單次上限 14 天防手滑大量寫入）
-  function buildWorkdayListInRange(startYmd, endYmd, maxDays = 14) {
-    const sNorm = normalizeDailyReportYmd(startYmd);
-    const eNorm = normalizeDailyReportYmd(endYmd || startYmd);
-    if (!sNorm || !eNorm) return { ok: false, error: "請選擇有效的起迄日期", dates: [] };
-    if (eNorm < sNorm) return { ok: false, error: "結束日期不可早於開始日期", dates: [] };
-    const sp = sNorm.split("-").map(n => parseInt(n, 10));
-    const ep = eNorm.split("-").map(n => parseInt(n, 10));
-    const cur = new Date(sp[0], sp[1] - 1, sp[2]);
-    const end = new Date(ep[0], ep[1] - 1, ep[2]);
-    const calendarSpan = Math.round((end - cur) / 86400000) + 1;
-    if (calendarSpan > maxDays) {
-      return { ok: false, error: `單次休假區間最多 ${maxDays} 天，請分段填寫`, dates: [] };
-    }
-    const dates = [];
-    while (cur <= end) {
-      const wd = cur.getDay();
-      if (wd !== 0 && wd !== 6) {
-        dates.push(formatYmdDashLocal(cur));
-      }
-      cur.setDate(cur.getDate() + 1);
-    }
-    if (dates.length === 0) {
-      return { ok: false, error: "所選區間皆為週六或週日，無需填寫工作日休假", dates: [] };
-    }
-    return { ok: true, error: "", dates };
-  }
-
-  // 切換日報彈窗填報模式（客戶拜訪 / 休假 / 非拜訪行程）
+  // 切換日報彈窗填報模式（客戶拜訪 / 非拜訪行程，休假併入非拜訪行程類別）
   function setDailyReportEntryMode(mode, opts = {}) {
-    const safeMode = (mode === "leave" || mode === "other") ? mode : "visit";
+    const safeMode = mode === "other" ? "other" : "visit";
     currentDailyEntryMode = safeMode;
     const isEdit = Boolean(opts.isEdit || editingDailyReportCtx);
+    const activeDate = normalizeDailyReportYmd(editingDailyReportCtx?.report_date || document.getElementById("inputReportDate")?.value || "");
 
     document.querySelectorAll("#dailyEntryModeSwitch .daily-mode-btn").forEach(btn => {
       const active = btn.getAttribute("data-entry-mode") === safeMode;
@@ -14500,15 +14472,11 @@ document.addEventListener("DOMContentLoaded", () => {
     document.querySelectorAll("#dailyReportForm .daily-visit-only").forEach(el => {
       el.classList.toggle("hidden", safeMode !== "visit");
     });
-    document.querySelectorAll("#dailyReportForm .daily-leave-only").forEach(el => {
-      const isEndGroup = el.id === "grpLeaveEndDate";
-      el.classList.toggle("hidden", safeMode !== "leave" || (isEndGroup && isEdit));
-    });
     document.querySelectorAll("#dailyReportForm .daily-other-only").forEach(el => {
       el.classList.toggle("hidden", safeMode !== "other");
     });
     document.querySelectorAll("#dailyReportForm .daily-visit-or-other").forEach(el => {
-      el.classList.toggle("hidden", safeMode === "leave");
+      el.classList.remove("hidden");
     });
 
     const funnelWrap = document.getElementById("dailyReportFunnelToggles");
@@ -14521,37 +14489,34 @@ document.addEventListener("DOMContentLoaded", () => {
       closeDailyCustomerCompleter();
     }
 
-    const lblDate = document.getElementById("lblReportDate");
-    if (lblDate) {
-      lblDate.innerHTML = `${safeMode === "leave" ? (isEdit ? "休假日期" : "休假開始日期") : (safeMode === "other" ? "日期" : "拜訪日期")}<span class="required">*</span>`;
-    }
     const lblSum = document.getElementById("lblContentSummary");
     if (lblSum) {
-      lblSum.innerHTML = `${safeMode === "other" ? "行程說明" : "工作內容與洽談重點"}<span class="required">*</span>`;
+      lblSum.innerHTML = safeMode === "other"
+        ? `行程說明（選填）`
+        : `工作內容與洽談重點<span class="required">*</span>`;
     }
     const sumEl = document.getElementById("textContentSummary");
     if (sumEl) {
       sumEl.placeholder = safeMode === "other"
-        ? "簡述今日內勤、會議、教育訓練或活動內容"
+        ? "可留空，或簡述今日行程備註"
         : "記錄今日拜訪核心重點、拜訪目的或推進專案";
     }
     const actEl = document.getElementById("textActualResult");
     if (actEl) {
       actEl.placeholder = safeMode === "other"
-        ? "記錄實際完成狀況或後續待辦（選填）"
+        ? "記錄實際狀況或待辦（選填）"
         : "記錄實際拜訪行程、客戶回饋或目前案件進展";
     }
     const modalTitleEl = document.getElementById("modalDailyReportTitle");
-    if (modalTitleEl && !isEdit) {
-      modalTitleEl.textContent = safeMode === "leave"
-        ? "新增休假紀錄"
+    if (modalTitleEl) {
+      const base = isEdit
+        ? (safeMode === "other" ? "修改非拜訪行程" : "修改客戶拜訪日報")
         : (safeMode === "other" ? "新增非拜訪行程" : "新增客戶拜訪日報");
+      modalTitleEl.textContent = buildDailyModalTitleText(base, activeDate);
     }
     const submitBtnEl = document.getElementById("btnSubmitDailyReport");
     if (submitBtnEl && !isEdit) {
-      submitBtnEl.textContent = safeMode === "leave"
-        ? "儲存休假紀錄"
-        : (safeMode === "other" ? "儲存行程紀錄" : "儲存日報並連動");
+      submitBtnEl.textContent = safeMode === "other" ? "儲存行程紀錄" : "儲存日報並連動";
     }
   }
 
@@ -14569,14 +14534,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const safePreset = normalizeDailyReportYmd(presetDate) || formatYmdDashLocal(new Date());
     const reportDateEl = document.getElementById("inputReportDate");
     if (reportDateEl) reportDateEl.value = safePreset;
-    const leaveEndEl = document.getElementById("inputLeaveEndDate");
-    if (leaveEndEl) leaveEndEl.value = "";
-    const leaveTypeEl = document.getElementById("selectLeaveType");
-    if (leaveTypeEl) leaveTypeEl.value = "特休";
-    const leaveDepEl = document.getElementById("inputLeaveDeputy");
-    if (leaveDepEl) leaveDepEl.value = "";
     const otherCatEl = document.getElementById("selectOtherCategory");
-    if (otherCatEl) otherCatEl.value = "內勤／報價處理";
+    if (otherCatEl) otherCatEl.value = "休假";
     const curSales = (localStorage.getItem("shihlin_pwa_active_sales") || localStorage.getItem("saved_display_name") || "").trim();
     if (inputSalesName) {
       inputSalesName.value = curSales;
@@ -14729,23 +14688,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const actEl = document.getElementById("textActualResult");
       if (actEl) actEl.value = editRecord.actual_result || "";
       const parsedMeta = parseDailyReportEntryMeta(editRecord);
-      if (parsedMeta.mode === "leave") {
-        const leaveTypeEl = document.getElementById("selectLeaveType");
-        if (leaveTypeEl) {
-          const hasLt = Array.from(leaveTypeEl.options).some(o => o.value === parsedMeta.leaveType);
-          if (!hasLt) {
-            const optLt = document.createElement("option");
-            optLt.value = parsedMeta.leaveType;
-            optLt.textContent = parsedMeta.leaveType;
-            leaveTypeEl.appendChild(optLt);
-          }
-          leaveTypeEl.value = parsedMeta.leaveType;
-        }
-        const leaveDepEl = document.getElementById("inputLeaveDeputy");
-        if (leaveDepEl) leaveDepEl.value = parsedMeta.deputy || "";
-        if (modalTitleEl) modalTitleEl.textContent = "修改休假紀錄";
-        setDailyReportEntryMode("leave", { isEdit: true });
-      } else if (parsedMeta.mode === "other") {
+      if (parsedMeta.mode === "other") {
         const otherCatEl = document.getElementById("selectOtherCategory");
         if (otherCatEl) {
           const hasOc = Array.from(otherCatEl.options).some(o => o.value === parsedMeta.otherCategory);
@@ -14757,7 +14700,6 @@ document.addEventListener("DOMContentLoaded", () => {
           }
           otherCatEl.value = parsedMeta.otherCategory;
         }
-        if (modalTitleEl) modalTitleEl.textContent = "修改非拜訪行程";
         setDailyReportEntryMode("other", { isEdit: true });
       } else {
         setDailyReportEntryMode("visit", { isEdit: true });
@@ -15258,14 +15200,15 @@ document.addEventListener("DOMContentLoaded", () => {
         return lines;
       }
       reports.forEach(r => {
+        const entryType = classifyDailyReportEntryType(r);
         const meta = parseDailyReportEntryMeta(r);
-        if (meta.mode === "leave") {
-          const detail = cleanLineReportField(r.content_summary, meta.leaveType);
+        if (entryType === "leave") {
+          const detail = cleanLineReportField(r.content_summary, "休假");
           lines.push(`休假：${detail}`);
           lines.push(SEP);
           return;
         }
-        if (meta.mode === "other") {
+        if (entryType === "other") {
           const plan = cleanLineReportField(r.content_summary, "無");
           const actual = cleanLineReportField(r.actual_result, "");
           lines.push(`[非拜訪] ${meta.otherCategory}：${plan}`);
@@ -16563,43 +16506,16 @@ document.addEventListener("DOMContentLoaded", () => {
 
       let selectedCust = null;
       let customerName = "";
-      let leaveDatesToCreate = [reportDateVal];
 
-      if (entryMode === "leave") {
-        const leaveTypeVal = document.getElementById("selectLeaveType")?.value || "特休";
-        const deputyVal = document.getElementById("inputLeaveDeputy")?.value.trim() || "";
-        const leaveEndVal = document.getElementById("inputLeaveEndDate")?.value || "";
-        customerName = `[休假] ${leaveTypeVal}`;
-
-        if (!editingDailyReportCtx && leaveEndVal) {
-          const rangeRes = buildWorkdayListInRange(reportDateVal, leaveEndVal, 14);
-          if (!rangeRes.ok) {
-            showAuthToast(rangeRes.error);
-            return;
-          }
-          leaveDatesToCreate = rangeRes.dates;
-          if (leaveDatesToCreate.length > 1) {
-            const okBatch = await promptConfirmDeleteCustomer({
-              title: "確認建立多日休假紀錄",
-              message: `系統將跳過六日，一次建立 ${leaveDatesToCreate.length} 筆「${leaveTypeVal}」紀錄（${leaveDatesToCreate[0]} ～ ${leaveDatesToCreate[leaveDatesToCreate.length - 1]}），確定送出嗎？`,
-              confirmText: `確認建立 ${leaveDatesToCreate.length} 筆`
-            });
-            if (!okBatch) return;
-          }
+      if (entryMode === "other") {
+        const otherCatVal = document.getElementById("selectOtherCategory")?.value || "休假";
+        const otherSumEl = document.getElementById("textContentSummary");
+        const otherSumVal = otherSumEl?.value.trim() || "";
+        // 非拜訪行程（含休假）行程說明為非必填，留空時自動帶入類別名稱
+        if (!otherSumVal && otherSumEl) {
+          otherSumEl.value = otherCatVal;
         }
-        // 共用內容組裝於下方 payload
-        const leaveSummaryText = deputyVal ? `${leaveTypeVal}｜代理人：${deputyVal}` : leaveTypeVal;
-        if (document.getElementById("textContentSummary")) document.getElementById("textContentSummary").value = leaveSummaryText;
-        if (document.getElementById("textActualResult")) document.getElementById("textActualResult").value = leaveSummaryText;
-      } else if (entryMode === "other") {
-        const otherCatVal = document.getElementById("selectOtherCategory")?.value || "內勤／報價處理";
-        const otherSumVal = document.getElementById("textContentSummary")?.value.trim() || "";
-        if (!otherSumVal) {
-          showAuthToast("請填寫行程說明");
-          document.getElementById("textContentSummary")?.focus();
-          return;
-        }
-        customerName = `[非拜訪] ${otherCatVal}`;
+        customerName = otherCatVal === "休假" ? "[休假]" : `[非拜訪] ${otherCatVal}`;
       } else {
         const rawTypedCust = String(inputDailyCustomerSearch?.value || "").trim();
         const selectById = selectCustomer?.value
@@ -16645,7 +16561,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const estScaleWan = Number.isFinite(estScaleRawWan) && estScaleRawWan > 0 ? estScaleRawWan : 0;
       const estQuarterVal = document.getElementById("inputEstQuarter")?.value || "";
 
-      const isNonVisitMode = entryMode === "leave" || entryMode === "other";
+      const isNonVisitMode = entryMode === "other";
       const safeActionPlan = isNonVisitMode
         ? DAILY_REPORT_SHARED_OTHER_ACTION
         : (document.getElementById("selectVisitType")?.value || "出差到客戶端拜訪");
@@ -16888,74 +16804,6 @@ document.addEventListener("DOMContentLoaded", () => {
         const gwCfg = window.__shihlinDataGateway ? window.__shihlinDataGateway.getConfig() : null;
         const token = getStoredGoogleAccessToken();
         const isCloudReady = Boolean(gwCfg && gwCfg.mode === "cloud_drive" && gwCfg.url && token);
-
-        // 新增模式支援單筆或休假多日區間批次建立（逐筆送入既有背景上傳佇列）
-        if (entryMode === "leave" && leaveDatesToCreate.length > 1) {
-          const taskOwner = String(payload.sales_name || getCurrentActiveSalesOwner()).trim();
-          const createdCount = [];
-          for (let di = 0; di < leaveDatesToCreate.length; di += 1) {
-            const dYmd = leaveDatesToCreate[di];
-            const dayPayload = { ...payload, report_date: dYmd };
-            const dResp = await fetch("/api/daily-reports", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                ...dayPayload,
-                _pending_cloud_sync: isCloudReady
-              })
-            });
-            const dRes = await dResp.json();
-            if (!dResp.ok || dRes.status !== "success") {
-              throw new Error(dRes.detail || dRes.message || `儲存 ${dYmd} 休假紀錄失敗`);
-            }
-            const lRepId = Number(dRes.daily_report_id) || 0;
-            createdCount.push(dYmd);
-            if (isCloudReady) {
-              enqueueCasesCloudUploadSpec({
-                kind: "save_ogsm",
-                ownerSales: taskOwner,
-                localReportId: lRepId,
-                recordKey: lRepId > 0 ? `daily:${lRepId}` : "",
-                label: `上傳休假：${dYmd} ${dayPayload.customer_name}`,
-                gatewayPayload: {
-                  target_sales: dayPayload.sales_name,
-                  report_date: dYmd,
-                  customer_name: dayPayload.customer_name,
-                  client_type: dayPayload.client_type,
-                  content_summary: dayPayload.content_summary,
-                  actual_result: dayPayload.actual_result,
-                  client_owner: dayPayload.sales_name,
-                  industry_type: "",
-                  channel: "",
-                  comp_channel: "",
-                  action_plan: DAILY_REPORT_SHARED_OTHER_ACTION,
-                  is_lost_retrieved: "",
-                  product_series: "",
-                  expected_month: "",
-                  comp_brand: "",
-                  estimated_amount_wan: 0,
-                  dependencies: ""
-                }
-              });
-            }
-          }
-          const firstYmd = normalizeDailyReportYmd(leaveDatesToCreate[0]);
-          if (firstYmd) {
-            dailyCalSelectedDate = firstYmd;
-            const fp = firstYmd.split("-");
-            dailyCalViewYear = parseInt(fp[0], 10);
-            dailyCalViewMonth = parseInt(fp[1], 10);
-          }
-          closeDailyReportModal();
-          resetDailyReportFormState(firstYmd || formatYmdDashLocal(new Date()));
-          await loadDailyReports();
-          showAuthToast(
-            isCloudReady
-              ? `已建立 ${createdCount.length} 筆休假紀錄，正在背景上傳至 Google 日報表...`
-              : `已建立 ${createdCount.length} 筆休假紀錄`
-          );
-          return;
-        }
 
         const resp = await fetch("/api/daily-reports", {
           method: "POST",
@@ -37699,8 +37547,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     <div class="help-changelog-card">
       <div class="help-changelog-header">
-        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-31）｜日報彈窗固定高度不跳動、防誤關與精簡隱藏「行動方案」</span>
-        <span class="help-changelog-tag">最新版本・操作體驗優化</span>
+        <span class="help-changelog-ver">PWA ${SYSTEM_APP_VERSION}（2026-12-31）｜精簡日報彈窗為 2 頁極簡版（休假併入非拜訪行程、行程說明免必填）</span>
+        <span class="help-changelog-tag">最新版本・操作極簡化</span>
+      </div>
+      <div class="help-changelog-grid">
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【修改背景與解決痛點】</div>
+          1. <strong>去除過度正式的出差勤欄位</strong>：日報僅供業務日常行程記錄，無需填寫休假期間、假別與職務代理人。<br>
+          2. <strong>移除重複欄位</strong>：因從月曆點選日期開啟且登入身分固定為本人，隱藏「拜訪日期」與「業務姓名」輸入欄，改將日期直接顯示於彈窗標題列。<br>
+          3. <strong>快速留痕</strong>：將「休假」放回「非拜訪行程」下拉選單第一項，且「行程說明」改為非必填，點選後可直接存檔。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【異動檔案與核心函式／模組】</div>
+          1. <code>web/index.html</code>：<code>#dailyEntryModeSwitch</code> 改為 2 頁（客戶拜訪／非拜訪行程）；移除獨立休假輸入欄位；<code>#selectOtherCategory</code> 第一項新增「休假」；隱藏「拜訪日期」與「業務姓名」輸入框（保留供程式讀取）；更新資源參數為 <code>?v=20261231_v1_8_2</code>。<br>
+          2. <code>web/js/app.js</code>：升級 <code>SYSTEM_APP_VERSION</code> 至 <code>v1.8.2</code>；新增 <code>buildDailyModalTitleText</code>；精簡 <code>parseDailyReportEntryMeta</code>、<code>setDailyReportEntryMode</code>、<code>resetDailyReportFormState</code>、<code>openDailyReportModal</code> 與 <code>dailyReportForm</code> submit（移除多日休假批次建立與獨立 <code>leave</code> 模式，選休假自動寫入 <code>[休假]</code> 並保留月曆琥珀色標示與分開統計）；同步更新 <code>HELP_CHANGELOG_HTML</code>。<br>
+          3. <code>web/css/style.css</code>：<code>.daily-mode-switch</code> 改為 2 欄並清除廢棄休假輸入框規則。<br>
+          4. <code>web/sw.js</code>：同步更新 <code>CACHE_NAME</code> 為 <code>shihlin-fa-pwa-v1.8.2</code>。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【商業計算與資安防呆規則】</div>
+          1. <strong>共用 OGSM 相容性不變</strong>：休假與非拜訪之 <code>action_plan</code> 維持固定寫入 <code>電話聯繫 &amp; 報價事宜 &amp; 其他</code>；行程說明留空時自動帶入類別文字；舊 <code>[休假] 特休</code> 紀錄仍可正常辨識與編輯。
+        </div>
+        <div class="help-changelog-row">
+          <div class="help-changelog-label">【接手人員後續維護注意事項】</div>
+          1. 本版未動後端 <code>cloud_backend/cloud_gateway.gs</code>，無須重新部署 Google Apps Script。
+        </div>
+      </div>
+    </div>
+
+    <div class="help-changelog-card">
+      <div class="help-changelog-header">
+        <span class="help-changelog-ver">PWA v1.8.1（2026-12-31）｜日報彈窗固定高度不跳動、防誤關與精簡隱藏「行動方案」</span>
+        <span class="help-changelog-tag">操作體驗優化</span>
       </div>
       <div class="help-changelog-grid">
         <div class="help-changelog-row">
